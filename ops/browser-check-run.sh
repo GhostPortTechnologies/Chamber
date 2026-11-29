@@ -1,8 +1,14 @@
 #!/bin/bash
+# SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 # /opt/chamber-browsercheck/run.sh <app-dir> [keep-screenshots-dir]   (T-0173, called by chamber-deploy; safe to run by hand as root)
 # Starts a PRIVATE copy of the given app tree on 127.0.0.1 with throwaway data and test hooks, then lets a headless browser
 # (user chamber-check, which owns nothing and can read nothing of Chamber's) use it like a person. Exit 0 = every check passed.
 # The live service, its data and its secrets are not involved: the copy gets an empty environment and dummy Stripe values.
+# T-0369 (24 Nov 2026): the phone-size pass and the desktop-size pass are two runs of the same script against the same private
+# copy, one after the other, each with its own time limit (LIMIT below). Before, both shared one 300-second limit and the whole
+# check took 291 to 301 seconds. A tree whose tools/browser-check.js cannot run one size at a time (every version before T-0369,
+# so every rollback target) is checked exactly as before: one run, 300 seconds.
+# The last line printed is always "<n> passed, <m> failed" for the whole check; chamber-deploy reads that line and the exit code.
 set -uo pipefail
 APP=${1:?usage: run.sh <app-dir> [keep-screenshots-dir]}; KEEP=${2:-}; BC=/opt/chamber-browsercheck
 [ -f "$APP/tools/browser-check.js" ] || { echo "no tools/browser-check.js in $APP"; exit 2; }
@@ -21,5 +27,23 @@ SP=$!
 for i in $(seq 1 50); do curl -s -m 2 "http://127.0.0.1:$PORT/api/health" | grep -q '"ok":true' && break; sleep 0.2; done
 curl -s -m 2 "http://127.0.0.1:$PORT/api/health" | grep -q '"ok":true' || { echo "the private copy did not start:"; tail -5 "$W/server.log"; exit 1; }
 cd "$W/out" || exit 2
-sudo -u chamber-check env -i PATH="$PATH" HOME="$W/out" NODE_PATH="$BC/node_modules" PLAYWRIGHT_BROWSERS_PATH="$BC/browsers" \
-  timeout 300 node "$W/check.js" "http://127.0.0.1:$PORT" "$W/server.log" "$W/out"
+check() {   # check <limit in seconds> [phone|desktop]: one run of the script as chamber-check; without a size, the whole check
+  sudo -u chamber-check env -i PATH="$PATH" HOME="$W/out" NODE_PATH="$BC/node_modules" PLAYWRIGHT_BROWSERS_PATH="$BC/browsers" \
+    timeout -k 15 "$1" node "$W/check.js" "http://127.0.0.1:$PORT" "$W/server.log" "$W/out" ${2:+"$2"}   # T-0382: a pass that does not end when told to is killed 15 seconds later (exit code 137)
+}
+if ! grep -q 'T-0369: one size per run' "$W/check.js"; then check 300; exit $?; fi   # an older tree: one run, the old limit
+LIMIT=240; P=0; F=0
+for size in phone desktop; do
+  t0=$(date +%s); check "$LIMIT" "$size" 2>&1 | tee "$W/pass.log"; rc=${PIPESTATUS[0]}; el=$(( $(date +%s) - t0 ))
+  sum=$(grep -E '^[0-9]+ passed, [0-9]+ failed$' "$W/pass.log" | tail -1 || true)   # T-0382: the result line is looked for, so a line printed after it cannot hide it
+  if [ -n "$sum" ]; then p=${sum%% *}; f=${sum#*, }; f=${f%% *}; P=$((P + p)); F=$((F + f)); else f=0; fi
+  if [ "$rc" = 124 ]; then echo "  FAIL the $size pass did not finish within its limit of $LIMIT seconds"; F=$((F + 1))
+  elif [ "$rc" = 137 ]; then echo "  FAIL the $size pass did not finish within its limit of $LIMIT seconds and had to be killed, or was killed some other way such as the server running out of memory (exit code 137)"; F=$((F + 1))
+  elif [ -z "$sum" ]; then echo "  FAIL the $size pass ended without a result line (exit code $rc)"; F=$((F + 1))
+  elif [ "$rc" != 0 ] && [ "$f" = 0 ]; then echo "  FAIL the $size pass ended with exit code $rc although it counted no failure"; F=$((F + 1))
+  elif [ "$rc" = 0 ] && [ "$f" != 0 ]; then echo "  FAIL the $size pass counted $f failed but ended with exit code 0"; fi
+  echo "  time $size pass: $el of $LIMIT seconds"
+  [ $((el * 5)) -gt $((LIMIT * 4)) ] && echo "  note: the $size pass used more than 80% of its limit. Find the slow steps (the \"time\" lines above) before it fails on time."
+done
+echo "$P passed, $F failed"
+[ "$F" = 0 ]

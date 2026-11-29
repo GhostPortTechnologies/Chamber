@@ -8,7 +8,7 @@
 // so removing old entries by hand shows, which it did not before.
 // What this does NOT protect against: someone with full access to the server who rewrites the whole chain. Keep a copy of the
 // check value the account page shows (or of an export) somewhere else, and you can tell even then.
-// SPDX-License-Identifier: AGPL-3.0-only  |  Copyright (C) 2026 GhostPort Technologies
+// SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 'use strict';
 const crypto = require('crypto');
 function hash(r) { const { h, _where, ...rest } = r; return crypto.createHash('sha256').update(String(rest.prev || '') + '\n' + JSON.stringify(rest)).digest('hex'); }

@@ -11,7 +11,7 @@
 // `file` is the path of the old chamber.json; the database lives beside it as chamber.db. On first open an existing
 // chamber.json is imported once and renamed chamber.json.migrated.
 //
-// SPDX-License-Identifier: AGPL-3.0-only  |  Copyright (C) 2026 GhostPort Technologies
+// SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -71,7 +71,15 @@ function open(file) {
   if (!fcols.has('updated_by')) db.exec('ALTER TABLE files ADD COLUMN updated_by TEXT');
   db.exec(`CREATE TABLE IF NOT EXISTS file_versions (vid TEXT PRIMARY KEY, file_id TEXT NOT NULL, n INTEGER NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, sha256 TEXT, by TEXT NOT NULL, ts INTEGER NOT NULL);
            CREATE INDEX IF NOT EXISTS file_versions_file ON file_versions (file_id, n);`);   // T-0266: earlier versions; their bytes sit in files/<vid>
-  db.exec('CREATE TABLE IF NOT EXISTS folders (path TEXT PRIMARY KEY, by TEXT, ts INTEGER)');    // T-0149: so an empty folder exists before anything is put in it
+  db.exec('CREATE TABLE IF NOT EXISTS folders (path TEXT PRIMARY KEY, by TEXT, ts INTEGER)');
+  db.exec(`CREATE TABLE IF NOT EXISTS mention_inbox (username TEXT NOT NULL, msg_id TEXT NOT NULL, room TEXT NOT NULL, at INTEGER NOT NULL, reason TEXT NOT NULL,
+             PRIMARY KEY (username, msg_id));
+           CREATE INDEX IF NOT EXISTS mention_inbox_user_at ON mention_inbox (username, at);`);   // T-0332: agents' unread mentions (ids only) until they acknowledge them
+  db.exec('CREATE TABLE IF NOT EXISTS agent_away (username TEXT PRIMARY KEY, note TEXT NOT NULL, by TEXT, at INTEGER)');   // T-0333: note sealed as aw:<username>:note
+  db.exec('CREATE TABLE IF NOT EXISTS agent_connect (username TEXT PRIMARY KEY, serve_at INTEGER, post_at INTEGER)');   // T-0336: no text in it
+  db.exec(`CREATE TABLE IF NOT EXISTS sops (id TEXT PRIMARY KEY, title TEXT NOT NULL, text TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, pos INTEGER NOT NULL DEFAULT 0, preset TEXT, by TEXT, at INTEGER);
+           CREATE TABLE IF NOT EXISTS sop_log (n INTEGER PRIMARY KEY AUTOINCREMENT, version INTEGER NOT NULL, at INTEGER NOT NULL, by TEXT, action TEXT NOT NULL, sop_id TEXT, title TEXT, text TEXT);`);   // T-0342: the owner's SOPs and every change to them    // T-0149: so an empty folder exists before anything is put in it
+  db.exec('CREATE TABLE IF NOT EXISTS agent_health (username TEXT PRIMARY KEY, version TEXT, seen_at INTEGER, sops_version INTEGER, sops_at INTEGER, alerted_seen INTEGER)');   // T-0337: no text in it, so nothing to seal
   if (!cols.has('run')) db.exec('ALTER TABLE messages ADD COLUMN run TEXT');                    // T-0071: an agent's progress record {state, steps, tools, ...}
   if (!cols.has('updated')) db.exec('ALTER TABLE messages ADD COLUMN updated INTEGER');         // T-0071: last change of any kind (edit, delete, run), drives since= polling
   if (!cols.has('pinned')) db.exec('ALTER TABLE messages ADD COLUMN pinned TEXT');              // T-0069: JSON {by, at} when pinned in its room
@@ -170,17 +178,22 @@ function save(file, data) {
     const bumpSeq = db.prepare("UPDATE meta SET val = val + 1 WHERE key = 'messages_seq'");       // T-0086: next monotonic seq
     const readSeq = db.prepare("SELECT val FROM meta WHERE key = 'messages_seq'");
     const mi = db.prepare('INSERT OR IGNORE INTO messages (id, room, username, text, ts, type, mentions, reply_to, source, attachments, run, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-    for (const m of data.messages || []) if (!known.has(m.id)) { bumpSeq.run(); const seq = readSeq.get().val; mi.run(String(m.id), m.room || 'general', m.username, E(file, `m:${m.id}:text`, m.text || ''), m.ts || 0, m.type || 'message', JSON.stringify(m.mentions || []), m.reply_to || null, m.source || null, Array.isArray(m.attachments) && m.attachments.length ? E(file, `m:${m.id}:att`, JSON.stringify(m.attachments)) : null, m.run ? E(file, `m:${m.id}:run`, JSON.stringify(m.run)) : null, seq); known.add(m.id); }   // T-0064/T-0071/T-0086
+    for (const m of data.messages || []) if (!known.has(m.id)) { bumpSeq.run(); const seq = readSeq.get().val; const ins = mi.run(String(m.id), m.room || 'general', m.username, E(file, `m:${m.id}:text`, m.text || ''), m.ts || 0, m.type || 'message', JSON.stringify(m.mentions || []), m.reply_to || null, m.source || null, Array.isArray(m.attachments) && m.attachments.length ? E(file, `m:${m.id}:att`, JSON.stringify(m.attachments)) : null, m.run ? E(file, `m:${m.id}:run`, JSON.stringify(m.run)) : null, seq); known.add(m.id); if (ins.changes && (m.ts || 0) > Date.now() - INBOX_FRESH_MS) queueNew(db, m); }   // T-0064/T-0071/T-0086; T-0332: queue it for the agents it is for
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
 
-function messages(file, room, since, limit = 500) {
-  const db = open(file); since = since || 0;
-  return db.prepare('SELECT * FROM (SELECT * FROM messages WHERE room = ? AND (ts > ? OR COALESCE(updated, 0) > ? OR COALESCE(edited, 0) > ? OR COALESCE(deleted, 0) > ?) ORDER BY ts DESC LIMIT ?) ORDER BY ts ASC').all(room, since, since, since, since, limit).map(r => rowToMsg(r, file));
+function importMark(db) {                                            // T-0420: the highest seq the last import wrote, and when (0 and 0 when there was none)
+  const g = k => (db.prepare('SELECT val FROM meta WHERE key = ?').get(k) || {}).val || 0;
+  return { seq: g('import_seq'), at: g('import_at') };
 }
-function messagesSince(file, room, sinceSeq, limit = 500) {   // T-0086: forward-only cursor for connectors; returns only genuinely new posts (seq strictly greater), never an edited/reacted old message
-  const db = open(file); sinceSeq = sinceSeq || 0;
+function messages(file, room, since, limit = 500, newOnly = false) {   // T-0420: newOnly (an agent asking what changed since a time): imported history counts only if someone changed it here after the import
+  const db = open(file); since = since || 0;
+  const mk = newOnly && since ? importMark(db) : null, also = mk && mk.seq ? ' AND (seq > ? OR MAX(COALESCE(updated, 0), COALESCE(edited, 0), COALESCE(deleted, 0)) > ?)' : '';
+  return db.prepare('SELECT * FROM (SELECT * FROM messages WHERE room = ? AND (ts > ? OR COALESCE(updated, 0) > ? OR COALESCE(edited, 0) > ? OR COALESCE(deleted, 0) > ?)' + also + ' ORDER BY ts DESC LIMIT ?) ORDER BY ts ASC').all(room, since, since, since, since, ...(also ? [mk.seq, mk.at] : []), limit).map(r => rowToMsg(r, file));
+}
+function messagesSince(file, room, sinceSeq, limit = 500, newOnly = false) {   // T-0086: forward-only cursor for connectors; returns only genuinely new posts (seq strictly greater), never an edited/reacted old message
+  const db = open(file); sinceSeq = newOnly ? Math.max(sinceSeq || 0, importMark(db).seq) : (sinceSeq || 0);   // T-0420: for an agent, what an import wrote is history; "what is new" starts after it. People's reads are unchanged
   return db.prepare('SELECT * FROM messages WHERE room = ? AND seq > ? ORDER BY seq ASC LIMIT ?').all(room, sinceSeq, Math.min(limit, 500)).map(r => rowToMsg(r, file));
 }
 function maxSeq(file, room) {   // T-0086: the room's current highest seq, so a connector can init its cursor and advance even on an empty poll
@@ -200,6 +213,7 @@ function get(file, id) { const r = open(file).prepare('SELECT * FROM messages WH
 // correction yes, an agent's progress tick no. Pass `run: null` to clear a run record.
 function update(file, id, { text, type, run, mentions, pinned, markEdited } = {}) {
   const db = open(file); const now = Date.now(); const sets = ['updated = ?'], vals = [now];
+  const was = mentions !== undefined || type !== undefined ? db.prepare('SELECT type, mentions FROM messages WHERE id = ? AND deleted IS NULL').get(String(id)) : null;   // T-0332
   if (text !== undefined) { sets.push('text = ?'); vals.push(E(file, `m:${id}:text`, text)); }
   if (type !== undefined) { sets.push('type = ?'); vals.push(type); }
   if (run !== undefined) { sets.push('run = ?'); vals.push(run === null ? null : E(file, `m:${id}:run`, JSON.stringify(run))); }
@@ -207,12 +221,22 @@ function update(file, id, { text, type, run, mentions, pinned, markEdited } = {}
   if (pinned !== undefined) { sets.push('pinned = ?'); vals.push(pinned === null ? null : JSON.stringify(pinned)); }   // T-0069
   if (markEdited) { sets.push('edited = ?'); vals.push(now); }
   db.prepare(`UPDATE messages SET ${sets.join(', ')} WHERE id = ? AND deleted IS NULL`).run(...vals, String(id));
-  return get(file, id);
+  const m = get(file, id);
+  if (was && m && !m.deleted && (m.type || 'message') !== 'status') {     // T-0332: news for an agent only when it was not news before
+    if (was.type === 'status') queueNew(db, m);                         // a progress line became the answer
+    else if (mentions !== undefined) {                                  // an edit: only the names it added
+      let prev = []; try { prev = JSON.parse(was.mentions || '[]'); } catch { prev = []; }
+      const had = new Set(prev.map(x => String(x).toLowerCase()));
+      inboxQueue(db, m, mentions.map(String).filter(x => !had.has(x.toLowerCase())), () => 'edit');
+    }
+  }
+  return m;
 }
 function edit(file, id, text) { return update(file, id, { text, markEdited: true }); }   // T-0035: returns the updated message or null
 function remove(file, id) {                                          // T-0035: soft delete; the row stays so clients can blank it out
   const db = open(file); const now = Date.now();
   db.prepare("UPDATE messages SET text = '', deleted = ?, updated = ? WHERE id = ?").run(now, now, String(id));
+  db.prepare('DELETE FROM mention_inbox WHERE msg_id = ?').run(String(id));   // T-0332: a deleted message is nobody's news
   return get(file, id);
 }
 function ftsQuery(q) {                                               // user text -> safe FTS5 query: every word quoted, AND-ed, last word as prefix
@@ -292,6 +316,12 @@ function convertChatRest(file, direction) {
   try {
     const uf = db.prepare('UPDATE files SET name = ? WHERE id = ?');
     for (const r of db.prepare('SELECT id, name FROM files').all()) { const v = convertValue(ws, `f:${r.id}:name`, r.name, direction); if (v !== undefined) { uf.run(v, r.id); changed++; } }
+    const us = db.prepare('UPDATE sops SET title = ?, text = ? WHERE id = ?');   // T-0342: SOPs are sealed like messages
+    for (const r of db.prepare('SELECT id, title, text FROM sops').all()) { const a = convertValue(ws, `s:${r.id}:title`, r.title, direction), b = convertValue(ws, `s:${r.id}:text`, r.text, direction); if (a !== undefined || b !== undefined) { us.run(a === undefined ? r.title : a, b === undefined ? r.text : b, r.id); changed++; } }
+    const uw = db.prepare('UPDATE agent_away SET note = ? WHERE username = ?');   // T-0333
+    for (const r of db.prepare('SELECT username, note FROM agent_away').all()) { const v = convertValue(ws, `aw:${r.username}:note`, r.note, direction); if (v !== undefined) { uw.run(v, r.username); changed++; } }
+    const ul = db.prepare('UPDATE sop_log SET title = ?, text = ? WHERE n = ?');
+    for (const r of db.prepare('SELECT n, title, text FROM sop_log').all()) { const a = convertValue(ws, `sl:${r.n}:title`, r.title, direction), b = convertValue(ws, `sl:${r.n}:text`, r.text, direction); if (a !== undefined || b !== undefined) { ul.run(a === undefined ? r.title : a, b === undefined ? r.text : b, r.n); changed++; } }
     const ur = db.prepare('UPDATE rooms SET topic = ? WHERE key = ?');
     for (const r of db.prepare('SELECT key, topic FROM rooms').all()) { const v = convertValue(ws, `r:${r.key}:topic`, r.topic, direction); if (v !== undefined) { ur.run(v, r.key); changed++; } }
     db.exec('COMMIT');
@@ -505,17 +535,20 @@ function importWorkspaceData(file, chat, files) {
     const bump = db.prepare("UPDATE meta SET val = val + 1 WHERE key = 'messages_seq'");
     const rd = db.prepare("SELECT val FROM meta WHERE key = 'messages_seq'");
     const mi = db.prepare('INSERT OR IGNORE INTO messages (id, room, username, text, ts, type, mentions, reply_to, source, attachments, run, edited, deleted, updated, pinned, reactions, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-    const msgs = ((chat && chat.messages) || []).slice().sort((a, b) => (a.ts || 0) - (b.ts || 0));   // oldest first, so seq order matches time order
+    const now = Date.now(), past = v => (Number(v) > 0 ? Math.min(Number(v), now) : null);   // T-0420: no time the file gives is later than the import (a deletion with no time gets the import time)
+    const msgs = ((chat && chat.messages) || []).map(m => ({ ...m, ts: past(m.ts) || 0, edited: past(m.edited), updated: past(m.updated) })).sort((a, b) => (a.ts || 0) - (b.ts || 0));   // oldest first, so seq order matches time order
     let n = 0;
     for (const m of msgs) {
       bump.run(); const seq = rd.get().val;
       const info = mi.run(String(m.id), m.room || 'general', m.username || 'unknown', m.deleted ? '' : E(file, `m:${m.id}:text`, m.text || ''), m.ts || 0, m.type || 'message',
         JSON.stringify(m.mentions || []), m.reply_to || null, m.source || null,
         (Array.isArray(m.attachments) && m.attachments.length) ? E(file, `m:${m.id}:att`, JSON.stringify(m.attachments)) : null,
-        m.run ? E(file, `m:${m.id}:run`, JSON.stringify(m.run)) : null, m.edited || null, m.deleted ? (m.updated || m.ts || Date.now()) : null, m.updated || null,
+        m.run ? E(file, `m:${m.id}:run`, JSON.stringify(m.run)) : null, m.edited || null, m.deleted ? (m.updated || m.ts || now) : null, m.updated || null,
         m.pinned ? JSON.stringify(m.pinned) : null, (m.reactions && Object.keys(m.reactions).length) ? JSON.stringify(m.reactions) : null, seq);
       if (info.changes) n++;
     }
+    { const up = db.prepare('INSERT INTO meta (key, val) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET val = excluded.val');   // T-0420: everything up to here came from the file:
+      up.run('import_seq', rd.get().val); up.run('import_at', now); }                                                  // history, not news (messagesSince, messages)
     const fi = db.prepare('INSERT OR IGNORE INTO files (id, name, mime, size, sha256, by, ts, room, msg_id, folder) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     let nf = 0;
     for (const f of files || []) { const info = fi.run(String(f.id), E(file, `f:${f.id}:name`, f.name || ''), f.mime || 'application/octet-stream', f.size || 0, f.sha256 || null, f.by || '', f.ts || 0, f.room || null, f.msg_id || null, f.folder || null); if (info.changes) nf++; }
@@ -523,6 +556,101 @@ function importWorkspaceData(file, chat, files) {
     return { users: Object.keys((chat && chat.users) || {}).length, rooms: Object.keys((chat && chat.rooms) || {}).length, messages: n, fileRefs: nf };
   } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
-module.exports = { setCodec, convertChatBatch, convertChatRest, runsSince, archivePick, archiveRemove, archiveRowToMsg, load, loadLight, save, importChat, importFiles, importWorkspaceData, messages, messagesSince, maxSeq, before, get, edit, update, remove, search, pinnedIn, toggleReaction, repliesTo, setPrefs, maintenance, retention, deleteWorkspaceDb,
+// T-0332: agents' unread mentions. A message is for an agent when it @mentions it or is a DM to it, is not the agent's own and
+// is not a progress line. It is queued when saved, when an edit adds the mention, or when a progress line becomes the answer
+// (update()), and stays until the agent acknowledges it. Only ids are kept here; the text is read from messages when listed.
+const INBOX_FRESH_MS = 3600e3;                                       // older than this when first saved (imported history): not news
+function inboxQueue(db, m, names, reasonFor) {
+  if (!names.length) return;
+  const ai = new Map(db.prepare("SELECT username FROM users WHERE role = 'ai'").all().map(r => [String(r.username).toLowerCase(), r.username]));
+  const author = String(m.username || '').toLowerCase(), now = Date.now();
+  const ins = db.prepare('INSERT OR IGNORE INTO mention_inbox (username, msg_id, room, at, reason) VALUES (?, ?, ?, ?, ?)');
+  for (const n of new Set(names.map(x => String(x).toLowerCase()))) { const u = ai.get(n); if (u && n !== author) ins.run(u, String(m.id), String(m.room || 'general'), now, reasonFor(n)); }
+}
+function dmMembers(db, room) {
+  const r = db.prepare('SELECT dm FROM rooms WHERE key = ?').get(String(room));
+  try { const a = r && r.dm ? JSON.parse(r.dm) : null; return Array.isArray(a) ? a.map(String) : []; } catch { return []; }
+}
+function queueNew(db, m) {                                           // a message just saved, or a progress line that just became the answer
+  if (['status', 'system'].includes(m.type)) return;                    // T-0333: Chamber's own lines are nobody's mail
+  const mentions = (Array.isArray(m.mentions) ? m.mentions : []).map(String), named = new Set(mentions.map(x => x.toLowerCase()));
+  inboxQueue(db, m, [...mentions, ...dmMembers(db, m.room)], n => named.has(n) ? 'mention' : 'dm');
+}
+function inboxList(file, username, max = 1000) {                     // oldest first, each with the message as it is now; gone ones are dropped
+  const db = open(file), u = String(username), out = [], gone = [];
+  for (const r of db.prepare('SELECT msg_id, room, at, reason FROM mention_inbox WHERE username = ? ORDER BY at, msg_id LIMIT ?').all(u, max)) {
+    const m = get(file, r.msg_id);
+    if (!m || m.deleted) { gone.push(r.msg_id); continue; }
+    out.push({ id: r.msg_id, room: r.room, at: r.at, reason: r.reason, message: m });
+  }
+  if (gone.length) { const del = db.prepare('DELETE FROM mention_inbox WHERE username = ? AND msg_id = ?'); for (const id of gone) del.run(u, id); }
+  return out;
+}
+function inboxAck(file, username, { ids, upTo } = {}) {              // -> how many left the list
+  const db = open(file), u = String(username); let n = 0;
+  if (Array.isArray(ids)) { const del = db.prepare('DELETE FROM mention_inbox WHERE username = ? AND msg_id = ?'); for (const id of ids.slice(0, 500)) n += Number(del.run(u, String(id)).changes); }
+  if (Number.isFinite(upTo)) n += Number(db.prepare('DELETE FROM mention_inbox WHERE username = ? AND at <= ?').run(u, Math.floor(upTo)).changes);
+  return n;
+}
+function inboxCount(file, username) { return open(file).prepare('SELECT COUNT(*) AS n FROM mention_inbox WHERE username = ?').get(String(username)).n; }
+
+// T-0342: SOPs. Title and text are sealed like messages under the owner lock (keys s:<id>:title / s:<id>:text, history
+// sl:<n>:title / sl:<n>:text). Each change bumps meta sops_version and leaves a sop_log row with the text as it became.
+function sopsVersion(db) { const r = db.prepare("SELECT val FROM meta WHERE key = 'sops_version'").get(); return r ? r.val : 0; }
+function sopsBump(db) { db.prepare("INSERT INTO meta (key, val) VALUES ('sops_version', 1) ON CONFLICT(key) DO UPDATE SET val = val + 1").run(); return sopsVersion(db); }
+function sopsLog(db, file, version, by, action, id, title, text) {
+  const n = Number(db.prepare('INSERT INTO sop_log (version, at, by, action, sop_id) VALUES (?, ?, ?, ?, ?)').run(version, Date.now(), by || null, action, id).lastInsertRowid);
+  db.prepare('UPDATE sop_log SET title = ?, text = ? WHERE n = ?').run(title == null ? null : E(file, `sl:${n}:title`, title), text == null ? null : E(file, `sl:${n}:text`, text), n);
+}
+function sopsList(file) {
+  const db = open(file);
+  const sops = db.prepare('SELECT * FROM sops ORDER BY pos, at').all().map(r => ({ id: r.id, title: D(file, `s:${r.id}:title`, r.title), text: D(file, `s:${r.id}:text`, r.text), active: !!r.active, preset: r.preset || null, by: r.by || null, at: r.at || null }));
+  return { version: sopsVersion(db), sops };
+}
+function sopsSave(file, { id, title, text, active, preset }, by) {        // -> { id, version }
+  const db = open(file); db.exec('BEGIN IMMEDIATE');
+  try {
+    const now = Date.now(); let sid = id;
+    if (sid) db.prepare('UPDATE sops SET title = ?, text = ?, active = ?, by = ?, at = ? WHERE id = ?').run(E(file, `s:${sid}:title`, title), E(file, `s:${sid}:text`, text), active ? 1 : 0, by || null, now, sid);
+    else {
+      sid = 'S' + require('crypto').randomBytes(5).toString('hex');
+      const pos = Number(db.prepare('SELECT COALESCE(MAX(pos), 0) AS p FROM sops').get().p || 0) + 1;
+      db.prepare('INSERT INTO sops (id, title, text, active, pos, preset, by, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(sid, E(file, `s:${sid}:title`, title), E(file, `s:${sid}:text`, text), active ? 1 : 0, pos, preset || null, by || null, now);
+    }
+    const version = sopsBump(db); sopsLog(db, file, version, by, id ? (active ? 'changed' : 'changed, switched off') : 'added', sid, title, text);
+    db.exec('COMMIT'); return { id: sid, version };
+  } catch (e) { try { db.exec('ROLLBACK'); } catch { /* none open */ } throw e; }
+}
+function sopsRemove(file, id, by) {                                     // -> { version } or null when there is no such SOP
+  const db = open(file), r = db.prepare('SELECT * FROM sops WHERE id = ?').get(String(id)); if (!r) return null;
+  db.exec('BEGIN IMMEDIATE');
+  try { db.prepare('DELETE FROM sops WHERE id = ?').run(r.id); const version = sopsBump(db); sopsLog(db, file, version, by, 'removed', r.id, D(file, `s:${r.id}:title`, r.title), D(file, `s:${r.id}:text`, r.text)); db.exec('COMMIT'); return { version }; }
+  catch (e) { try { db.exec('ROLLBACK'); } catch { /* none open */ } throw e; }
+}
+function sopsHistory(file, limit = 30) {
+  return open(file).prepare('SELECT * FROM sop_log ORDER BY n DESC LIMIT ?').all(limit).map(r => ({ version: r.version, at: r.at, by: r.by, action: r.action, sop: r.sop_id,
+    title: r.title == null ? null : D(file, `sl:${r.n}:title`, r.title), text: r.text == null ? null : D(file, `sl:${r.n}:text`, r.text) }));
+}
+
+// T-0337: what each agent last ran and which SOP version it last fetched
+function healthPing(file, u, version) { open(file).prepare('INSERT INTO agent_health (username, version, seen_at) VALUES (?, ?, ?) ON CONFLICT(username) DO UPDATE SET version = COALESCE(excluded.version, version), seen_at = excluded.seen_at').run(String(u), version || null, Date.now()); }
+function healthSops(file, u, v) { open(file).prepare('INSERT INTO agent_health (username, sops_version, sops_at) VALUES (?, ?, ?) ON CONFLICT(username) DO UPDATE SET sops_version = excluded.sops_version, sops_at = excluded.sops_at').run(String(u), v, Date.now()); }
+function healthAlerted(file, u, seen) { open(file).prepare('INSERT INTO agent_health (username, alerted_seen) VALUES (?, ?) ON CONFLICT(username) DO UPDATE SET alerted_seen = excluded.alerted_seen').run(String(u), seen); }
+function awaySet(file, u, note, by) {                                 // T-0333: an empty note clears it
+  const db = open(file);
+  if (!note) return void db.prepare('DELETE FROM agent_away WHERE username = ?').run(String(u));
+  db.prepare('INSERT INTO agent_away (username, note, by, at) VALUES (?, ?, ?, ?) ON CONFLICT(username) DO UPDATE SET note = excluded.note, by = excluded.by, at = excluded.at').run(String(u), E(file, `aw:${u}:note`, note), by || null, Date.now());
+}
+function awayAll(file) { return new Map(open(file).prepare('SELECT * FROM agent_away').all().map(r => [r.username, D(file, `aw:${r.username}:note`, r.note)])); }
+function connectMark(file, u, col) {                                  // T-0336: col is 'serve_at' or 'post_at'
+  if (col !== 'serve_at' && col !== 'post_at') throw new Error('connectMark: ' + col);
+  open(file).prepare(`INSERT INTO agent_connect (username, ${col}) VALUES (?, ?) ON CONFLICT(username) DO UPDATE SET ${col} = excluded.${col}`).run(String(u), Date.now());
+}
+function connectGet(file, u) { return open(file).prepare('SELECT * FROM agent_connect WHERE username = ?').get(String(u)) || {}; }
+function postedSince(file, u, since) { return !!open(file).prepare('SELECT 1 FROM messages WHERE username = ? AND ts >= ? LIMIT 1').get(String(u), since); }
+function healthAll(file) { return new Map(open(file).prepare('SELECT * FROM agent_health').all().map(r => [r.username, r])); }
+function inboxSince(file, u, since) { return open(file).prepare('SELECT COUNT(*) AS n FROM mention_inbox WHERE username = ? AND at > ?').get(String(u), since).n; }
+
+module.exports = { connectMark, connectGet, postedSince, awaySet, awayAll, healthAlerted, healthPing, healthSops, healthAll, inboxSince, sopsList, sopsSave, sopsRemove, sopsHistory, inboxList, inboxAck, inboxCount, setCodec, convertChatBatch, convertChatRest, runsSince, archivePick, archiveRemove, archiveRowToMsg, load, loadLight, save, importChat, importFiles, importWorkspaceData, messages, messagesSince, maxSeq, before, get, edit, update, remove, search, pinnedIn, toggleReaction, repliesTo, setPrefs, maintenance, retention, deleteWorkspaceDb,
                    fileAdd, fileGet, filesAttach, filesForMsg, filesList, filesOrphans, fileDelete, filesBytes, fileNewVersion, fileVersions, fileVersionGet, fileVersionsTrim, fileVersionsDelete,   // T-0064
                    fileSetFolder, foldersList, folderAdd, folderRename, folderDelete, folderSharers, attachmentRemoved };        // T-0149

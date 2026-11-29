@@ -1,7 +1,7 @@
 // netguard.js (T-0235, pen test 2026-11-16): keep server-side requests that a user can aim (room mirrors) away from
 // private addresses. The address is checked when the connection is made, after the name is looked up, so a public-looking
 // name that points at 127.0.0.1, 10.x, 169.254.169.254 (cloud metadata) or similar is refused, also if it changes later.
-// SPDX-License-Identifier: AGPL-3.0-only  |  Copyright (C) 2026 GhostPort Technologies
+// SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 'use strict';
 const dns = require('dns');
 const net = require('net');

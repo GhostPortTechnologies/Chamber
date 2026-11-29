@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 // T-0241 part 1: the screen lock, shared by the app (/app), the Account page (/billing) and the Requests page (/requests).
 // The server decides when a session is locked (idle lock, lock on reopen, or "Lock now") and then answers 423 with
 // sessionLocked on every data call. This script only (1) tells the server the page is open and whether a person used it,
@@ -29,7 +30,7 @@
     for (const el of [...document.body.children]) el.style.display = 'none';
     const box = document.createElement('div');
     box.id = 'screen-lock'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-labelledby', 'sl-title');
-    box.style.cssText = 'position:fixed;inset:0;z-index:2147483647;overflow:auto;background:var(--bg,#0e1116);color:var(--text,#e6e6e6);font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif';
+    box.style.cssText = 'position:fixed;inset:0;z-index:2147483647;overflow:auto;box-sizing:border-box;padding:var(--sa-t,env(safe-area-inset-top,0px)) var(--sa-r,env(safe-area-inset-right,0px)) var(--sa-b,env(safe-area-inset-bottom,0px)) var(--sa-l,env(safe-area-inset-left,0px));background:var(--bg,#0e1116);color:var(--text,#e6e6e6);font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif';
     const field = 'display:block;width:100%;box-sizing:border-box;margin:6px 0 0;padding:10px 12px;font:inherit;color:inherit;background:var(--surface,#161b22);border:1px solid var(--line,#30363d);border-radius:var(--r,8px)';
     const btn = 'padding:9px 18px;font:inherit;font-weight:700;cursor:pointer;color:var(--accent-ink,#000);background:var(--accent,#2f81f7);border:0;border-radius:var(--r,8px)';
     box.innerHTML = `<main style="max-width:420px;margin:14vh auto 40px;padding:0 16px">`
@@ -86,7 +87,7 @@
     if (rcOpen) return rcOpen;
     rcOpen = new Promise(resolve => {
       const box = document.createElement('div'); box.id = 'recheck'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-labelledby', 'rc-title-x');
-      box.style.cssText = 'position:fixed;inset:0;z-index:2147483646;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.6);font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif';
+      box.style.cssText = 'position:fixed;inset:0;z-index:2147483646;display:grid;place-items:center;box-sizing:border-box;padding:calc(16px + var(--sa-t,env(safe-area-inset-top,0px))) calc(16px + var(--sa-r,env(safe-area-inset-right,0px))) calc(16px + var(--sa-b,env(safe-area-inset-bottom,0px))) calc(16px + var(--sa-l,env(safe-area-inset-left,0px)));background:rgba(0,0,0,.6);font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif';
       const field = 'display:block;width:100%;box-sizing:border-box;margin:6px 0 0;padding:10px 12px;font:inherit;color:inherit;background:var(--bg,#0e1116);border:1px solid var(--line,#30363d);border-radius:var(--r,8px)';
       const btn = 'padding:9px 18px;font:inherit;font-weight:700;cursor:pointer;color:var(--accent-ink,#000);background:var(--accent,#2f81f7);border:0;border-radius:var(--r,8px)';
       box.innerHTML = `<form style="width:100%;max-width:380px;box-sizing:border-box;padding:18px;background:var(--surface,#161b22);color:var(--text,#e6e6e6);border:1px solid var(--line,#30363d);border-radius:var(--r,8px)">`

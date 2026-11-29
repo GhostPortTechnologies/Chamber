@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 // tools/loadtest.js — load test for a Chamber instance (T-0038). Zero dependencies. Never point it at production.
 //
 //   node tools/loadtest.js --base http://127.0.0.1:PORT --token <session or chk_ token> [--sse 200] [--rate 50] [--agents 20] [--seconds 60]

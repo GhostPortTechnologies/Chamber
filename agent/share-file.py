@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 """Put a local file into the Chamber Files tab (T-0118).
 
 Why this exists: POSTing to /api/files only creates a PENDING upload, and anything no

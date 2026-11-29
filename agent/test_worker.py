@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 """Unit tests for chamber-worker's triage (T-0151). Stdlib only, Python 3.9+. Run: python3 agent/test_worker.py
 
 Imports agent/chamber-worker.py as a module against a throwaway git repo, with no model available, so every
 decision here comes from the rules and the parser; the model path is covered by the 'unsure' fallbacks.
 """
 import importlib.util, os, subprocess, sys, tempfile
+# T-0393: everything this run, and what it starts, puts in the temp folder goes into one folder of its own, removed at the end
+# (only by this process: a forked child that exits must not remove its parent's folder)
+import atexit as _atexit, shutil as _shutil
+_RUN_TMP, _RUN_PID = tempfile.mkdtemp(prefix="chamber-testrun-"), os.getpid(); os.environ["TMPDIR"] = _RUN_TMP; tempfile.tempdir = _RUN_TMP
+_atexit.register(lambda: os.getpid() == _RUN_PID and _shutil.rmtree(_RUN_TMP, True))
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TMP = tempfile.mkdtemp(prefix="chamber-worker-test-")
@@ -134,13 +140,14 @@ ghs = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GHH); threading.Thread(t
 fake = os.path.join(PRT, "fakeclaude")
 open(fake, "w").write("#!/usr/bin/env python3\nimport json, os, time\ntime.sleep(float(os.environ.get('FAKE_SLEEP', '0')))\n"
                       "open(os.environ['FAKE_ENV_OUT'], 'w').write('\\n'.join(sorted(os.environ)))\n"
+                      "import sys; open(os.environ['FAKE_ENV_OUT'] + '.args', 'w').write(' '.join(sys.argv[1:]))\n"
                       "open('app.py', 'w').write('x = 2\\n')\nprint(json.dumps({'type': 'result', 'result': 'Changed app.py.\\nTested.\\nLook at x.', 'total_cost_usd': 0.01}))\n")
 os.chmod(fake, 0o755)
 os.environ.update({"WORKER_MODE": "pr", "WORKER_GITHUB_TOKEN": "gh-test-key", "WORKER_GITHUB_API": "http://127.0.0.1:%d" % ghs.server_address[1], "WORKER_GITHUB_REPO": "o/r",
                    "WORKER_REPO": CLONE, "WORKER_CLAUDE": fake, "WORKER_HOME": os.path.join(PRT, "home"), "WORKER_PARALLEL": "9", "FAKE_ENV_OUT": os.path.join(PRT, "env.txt")})
 os.environ.pop("WORKER_SERVICE", None)
 WP = load(); calls = []
-WP.api = lambda m, p, b=None: (calls.append((m, p, b)), {})[1]
+WP.api = lambda m, p, b=None: (calls.append((m, p, b)), {"version": 7, "sops": [{"title": "Pull request rule", "text": "Always explain the diff.", "active": True}]} if p == "/api/sops" else {})[1]
 WP.ticket = lambda verb, tid, **kw: (calls.append(("ticket", verb, tid, kw)), True)[1]
 WP.say = lambda text: calls.append(("say", text)); WP.presence = lambda *a, **k: None
 check("pull-request mode starts without WORKER_SERVICE; parallel is capped at 5; live mode stays one at a time", WP.MODE == "pr" and WP.PARALLEL == 5 and W.PARALLEL == 1)
@@ -150,6 +157,7 @@ pushed = subprocess.run(["git", "-C", ORIGIN, "show", "chamber/T-0042:app.py"], 
 post = GH["posts"][0] if GH["posts"] else ("", {}, "")
 check("an approved ticket becomes a pushed branch and a pull request into main, and the ticket records it", ok and pushed == "x = 2\n" and post[0] == "/repos/o/r/pulls" and post[1].get("head") == "chamber/T-0042" and post[1].get("base") == "main" and post[2] == "Bearer gh-test-key" and ("POST", "/api/tickets/T-0042/pr", info) in calls and info and info["state"] == "open", (ok, msg[:200], post[:2]))
 check("nothing is deployed: the clone's own checkout is unchanged", open(os.path.join(CLONE, "app.py")).read() == "x = 1\n")
+check("1.13.1: a pull-request job really hands the SOPs to the AI", "Always explain the diff." in open(os.environ["FAKE_ENV_OUT"] + ".args").read())
 check("the GitHub key never reaches the AI's environment", "WORKER_GITHUB_TOKEN" not in open(os.environ["FAKE_ENV_OUT"]).read().split("\n"))
 st = {"done": {}, "prs": {"T-0042": info}}
 WP.poll_prs(st); still = "T-0042" in st["prs"]
@@ -320,5 +328,14 @@ _bad = _w("http://chamber.example.com")
 check("the ticket worker refuses an http:// Chamber address at start and says why; the rule itself lets https, this machine and a vouched-for address through",
       _bad.returncode != 0 and "must start with https://" in _bad.stderr + _bad.stdout and W.url_problem("https://chamber.example.com") == "" and W.url_problem("http://localhost:3000") == "" and W.url_problem("http://10.0.0.5") != "", (_bad.returncode, (_bad.stderr + _bad.stdout)[:160]))
 
+print("SOPs (T-0342)")
+os.environ["WORKER_SERVICE"] = "test-service"   # popped above for the pull-request mode tests
+W342 = load()
+W342.api = lambda method, path, body=None: {"version": 2, "sops": [{"title": "Secrets", "text": "Never paste keys.", "active": True}, {"title": "Off rule", "text": "x", "active": False}]}
+_b342 = W342.sops_block()
+def _boom342(method, path, body=None): raise RuntimeError("HTTP Error 404: Not Found")
+W342.api = _boom342
+check("1.13.0: the worker puts the owner's switched-on SOPs (with the version) after its own rules in the job, and nothing when Chamber has none or cannot be asked",
+      "(version 2)" in _b342 and "## Secrets" in _b342 and "Never paste keys." in _b342 and "Off rule" not in _b342 and W342.sops_block() == "" and "+ sops_block()" in open(os.path.join(HERE, "chamber-worker.py")).read())
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

@@ -17,7 +17,7 @@ Sign in:  chamber login https://chamber.ghostporttechnologies.com        (asks f
   chamber search <words...> [--from u] [--room r]
 
 Config lives in ~/.config/chamber/config.json (mode 600). Exit code 0 on success, 1 on an error, 2 on usage.
-SPDX-License-Identifier: AGPL-3.0-only  |  Copyright (C) 2026 GhostPort Technologies
+SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 """
 import json, os, sys, time, getpass, urllib.request, urllib.error, urllib.parse, mimetypes
 

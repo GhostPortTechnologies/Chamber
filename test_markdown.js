@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 // test_markdown.js — fixtures for public/markdown.js (T-0068): markdown, syntax colours, language guess, task boxes, secret guard.
 // Run: node test_markdown.js   (exit 0 = all green). test_isolation.js requires this file and folds the result into its count.
 'use strict';

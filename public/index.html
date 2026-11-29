@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- SPDX-License-Identifier: AGPL-3.0-only | Copyright (C) 2026 GhostPort Technologies -->
+<!-- SPDX-License-Identifier: FSL-1.1-ALv2 | Copyright (C) 2026 GhostPort Technologies -->
 <!-- T-0065: one design system for the app. Tokens in :root, components (.btn .field .modal .pill .empty), no inline styles. -->
 <html lang="en">
 <head>
@@ -76,6 +76,7 @@
   .pill { display: inline-block; font-size: 10px; line-height: 16px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--text-dim); vertical-align: middle; white-space: nowrap; }
   .pill.ok { color: var(--accent); border-color: var(--accent-line); } .pill.warn { color: var(--warn); border-color: rgba(255, 171, 64, .4); } .pill.bad { color: var(--danger); border-color: rgba(255, 107, 107, .4); }
   .sa-item { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 0 0 8px; overflow-wrap: anywhere; } .sa-item.sa-off { opacity: .65; } .sa-btns { display: flex; gap: 6px; margin-top: 6px; } #standing-count { margin-left: 4px; }  /* T-0200 */
+  .ask-item.ask-late { border-color: var(--line-strong); } .ask-item pre.ask-late-cmd { max-height: 3.2em; overflow: hidden; }   /* T-0335 */
   #ask-bar { margin: 6px 12px 0; display: flex; flex-direction: column; gap: 6px; } #ask-bar[hidden] { display: none; } .ask-item { border: 1px solid var(--accent-line); border-radius: 10px; padding: 8px 10px; font-size: 13px; overflow-wrap: anywhere; } .ask-item pre { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; } .ask-item .ask-btns { display: flex; gap: 8px; margin-top: 6px; align-items: center; flex-wrap: wrap; }  /* T-0188 */
   .empty { color: var(--text-dim); font-size: 12px; padding: 14px; text-align: center; border: 1px dashed var(--line); border-radius: var(--r); }
   .empty b { color: var(--text); }
@@ -118,6 +119,7 @@
   /* T-0155: who does it */
   .forb { display: inline-block; font-size: 9px; font-weight: 700; letter-spacing: .12em; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--text-dim); vertical-align: middle; margin: 0 0 6px; }
   .forb-human { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); } .forb-agent { border-color: var(--line-strong); color: var(--text); background: var(--bg); } .forb-unset { border-style: dashed; color: var(--danger); border-color: var(--danger); }
+  .forb.forb-unset { border: 1px solid var(--line-strong); color: var(--text-dim); background: none; }   /* T-0339: neutral, not an error */
   #tm-id-title .forb { margin: 0 0 0 8px; font-size: 9px; }
   .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: var(--r); overflow: hidden; } .seg button { all: unset; cursor: pointer; padding: 0 10px; height: 28px; font-size: 11px; color: var(--text-dim); } .seg button + button { border-left: 1px solid var(--line-strong); } .seg button.active { background: var(--accent-soft); color: var(--accent); }
   .forpick-opt { text-transform: none !important; letter-spacing: 0 !important; flex-wrap: wrap; } .forpick-opt b { font-size: 13px; } .forpick-opt .dim { flex-basis: 100%; padding-left: 22px; }   /* T-0180 */
@@ -271,7 +273,17 @@
 
   /* ── Chat: composer ─────────────────────────────────────────────────────────── */
   .composer { background: var(--surface); border-top: 1px solid var(--line); flex-shrink: 0; padding: 8px 16px 8px; }
-  .composer .ctx { font-size: 11px; color: var(--text-dim); padding: 0 0 6px; display: flex; align-items: center; gap: 8px; } .composer .ctx a { color: var(--accent); cursor: pointer; text-decoration: none; margin-left: auto; }
+  .composer .ctx { font-size: 11px; color: var(--text-dim); padding: 0 0 6px; display: flex; align-items: center; gap: 8px; }
+#reply-hint.show { font-size: 12px; color: var(--text); background: var(--surface-2, var(--surface)); border: 1px solid var(--accent-line); border-left: 3px solid var(--accent); border-radius: var(--r); padding: 4px 4px 4px 10px; margin-bottom: 6px; }   /* T-0341 */
+#reply-hint .rh-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#reply-hint .reply-x { all: unset; cursor: pointer; flex-shrink: 0; min-width: 36px; min-height: 32px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--r); color: var(--text-dim); font-size: 14px; }
+#reply-hint .reply-x:hover, #reply-hint .reply-x:focus-visible { color: var(--text); background: var(--bg); }
+@media (max-width: 760px) { #reply-hint .reply-x { min-width: 44px; min-height: 44px; } }
+.msg .stub-line { display: none; }   /* T-0341: a reply shown as one line when its thread is collapsed */
+:root[data-threads=collapse] .msg.reply-stub { display: block; padding-top: 2px; padding-bottom: 2px; }
+:root[data-threads=collapse] .msg.reply-stub > :not(.stub-line) { display: none; }
+:root[data-threads=collapse] .msg.reply-stub > .stub-line { display: block; font-size: 12px; color: var(--text-dim); padding-left: 44px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg .stub-line a { color: var(--accent); cursor: pointer; } .composer .ctx a { color: var(--accent); cursor: pointer; text-decoration: none; margin-left: auto; }
   #wrap-hint, #editing-hint, #reply-hint { display: none; } #wrap-hint.show, #editing-hint.show, #reply-hint.show { display: flex; }
   #attach-bar { display: none; flex-wrap: wrap; gap: 6px; padding-bottom: 8px; } #attach-bar.show { display: flex; }
   .chip { display: inline-flex; align-items: center; gap: 6px; max-width: 260px; padding: 4px 6px 4px 8px; border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--bg); font-size: 11px; position: relative; overflow: hidden; }
@@ -308,7 +320,14 @@
   .aw-row[hidden] { display: none !important; } .aw-more { margin-top: 8px; } .aw-more summary { cursor: pointer; } .aw-more[open] summary { margin-bottom: 8px; }
   .start-next { display: none; } #start-card:has(~ #chat-view:not(.active)) .start-steps { display: none; } #start-card:has(~ #chat-view:not(.active)) .start-next { display: inline; }
   .start-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } .start-head .btn { margin-left: auto; }
-  .start-steps { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; } @media (max-width: 820px) { .start-steps { grid-template-columns: 1fr; } }
+  .start-paths { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } .start-acts { display: flex; flex-wrap: wrap; gap: 8px; } .start-acts .btn { margin-top: 8px; }   /* T-0343 */
+  .start-change { font-size: 12px; color: var(--text-dim); cursor: pointer; text-decoration: underline; } .start-look { margin: 8px 0 0; } .start-look a { color: var(--accent); }
+  .start-focus { display: block; margin-top: 8px; font-size: 12px; } .start-all { color: var(--accent); cursor: pointer; text-decoration: underline; } .start-steps li.later { opacity: .7; }
+  :root.focus:not(.focus-more) nav.tabs .tab:not([data-view=chat]):not([data-view=tickets]):not([data-view=reviews]):not(#tab-more) { display: none; }
+  :root.focus:not(.focus-more) #chips { display: none !important; }
+  #tab-more[hidden] { display: none; } :root.focus-more #tab-more { color: var(--accent); }
+  .show-me { outline: 3px solid var(--accent) !important; outline-offset: 3px; box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 28%, transparent) !important; }
+  .start-steps { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; } @media (max-width: 820px) { .start-steps { grid-template-columns: 1fr; } }
   .start-steps li { display: flex; gap: 8px; align-items: flex-start; padding: 8px; border: 1px solid var(--line); border-radius: var(--r); min-width: 0; } .start-steps li.next { border-color: var(--accent); } .start-steps li.done { opacity: .75; }
   .start-steps .btn { margin-top: 8px; } .start-mark { flex: none; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line-strong); display: inline-flex; align-items: center; justify-content: center; font-size: 12px; } li.done .start-mark { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
   .start-light { display: inline-block; font-size: 11px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--text-dim); } .start-light.on { color: var(--accent); border-color: var(--accent); }
@@ -454,6 +473,8 @@
   .run-steps li span:last-child { overflow: hidden; text-overflow: ellipsis; }
   .run-steps li .mk { flex: none; width: 12px; text-align: center; color: var(--text-faint); } .run-steps li.ok .mk { color: var(--accent); } .run-steps li.bad .mk { color: var(--danger); } .run-steps li.now { color: var(--text); }
   .run-steps li.more { color: var(--text-faint); }
+  .ldot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; border: 1px solid var(--text-faint); }
+  .ldot.l-now { background: var(--accent); border-color: var(--accent); } .ldot.l-hour { background: var(--warn); border-color: var(--warn); }
   .run-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; font-size: 11px; color: var(--text-faint); }
   .run-foot a { color: var(--text-dim); cursor: pointer; text-decoration: none; } .run-foot a:hover { color: var(--text); text-decoration: underline; }
   .run-foot .state-stopped { color: var(--warn); } .run-foot .state-failed { color: var(--danger); }
@@ -466,6 +487,15 @@
   .user-item .agent-state.working { color: var(--accent); } .user-item .agent-state.error { color: var(--danger); }
   /* T-0072: vibe-coder mode — recipe chips, Build dialog, plain-words tab on diffs, voice input */
   .chips { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 8px; align-items: center; } .chips[hidden] { display: none; }
+  .thread-state { padding: 14px 12px; color: var(--text-dim); font-size: 13px; } .thread-state .btn { margin-left: 8px; }   /* T-0345 */
+  .msg.ask-msg .text pre, .msg.ask-msg .text pre code { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+  #sugg-toggle { display: none; }
+  @media (max-width: 760px) {
+    #tag-row, #thread-tags, #chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+    #tag-row > *, #thread-tags > *, #chips > * { flex-shrink: 0; white-space: nowrap; }
+    :root:not(.sugg-open) #chips { display: none; }
+    #sugg-toggle { display: inline-block; } #tag-row:has(+ #chips[hidden]) #sugg-toggle, :root.focus:not(.focus-more) #sugg-toggle { display: none; }
+  }
   .chips button { all: unset; cursor: pointer; font: inherit; font-size: 11px; color: var(--text-dim); border: 1px solid var(--line-strong); border-radius: 999px; padding: 3px 10px; background: var(--bg); line-height: 1.4; }
   .chips button:hover, .chips button:focus-visible { color: var(--text); border-color: var(--accent-line); outline: none; }
   .chips button.build { color: var(--accent); border-color: var(--accent-line); } .chips button.x { border: 0; padding: 3px 6px; color: var(--text-faint); }
@@ -549,7 +579,9 @@
     nav.tabs { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding: 0 4px; gap: 0; } nav.tabs::-webkit-scrollbar { display: none; }   /* [changed] T-0135: one row (wrapping cost a whole row on phones). T-0108's concern - a tab hidden with no cue - is kept by the edge fade below */
     nav.tabs.more-r { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); }   /* alpha mask, not a colour */
     nav.tabs.more-l { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); }
-    nav.tabs.more-l.more-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent); }
+    nav.tabs.more-r::after { content: '\203A'; position: sticky; right: 0; flex: 0 0 24px; margin-left: -24px; align-self: stretch; display: flex; align-items: center; justify-content: center; font-size: 22px; color: var(--accent); background: var(--surface); pointer-events: none; }   /* T-0339: an arrow; the fade alone read as cut off */
+    nav.tabs.more-r:not(.more-l) { -webkit-mask-image: none; mask-image: none; }
+    nav.tabs.more-l.more-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 36px, #000); mask-image: linear-gradient(to right, transparent, #000 36px, #000); }
     nav.tabs button { padding: 12px 8px; letter-spacing: .06em; white-space: nowrap; flex-shrink: 0; min-height: 44px; }
     .sidebar { position: fixed; top: 0; bottom: 0; left: 0; width: min(300px, 84vw); z-index: 90; transform: translateX(-104%); transition: transform .2s ease-out; border-right: 1px solid var(--line-strong); box-shadow: var(--shadow); padding-top: 8px; }
     .sidebar.open { transform: none; }
@@ -562,7 +594,8 @@
     .composer { padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); } .composer .hint { display: none; }
     .input-bar textarea, .login-box input, .login-box select, .form input, .form textarea, .form select, .code-input, #new-room input, #ask-modal textarea { font-size: 16px; }
     #tickets-view, #reviews-view, #activity-view, #files-view { padding: 8px; gap: 8px; }
-    .kanban, .reviews-grid { grid-template-columns: 1fr; overflow-y: auto; } .kanban-col, .review-col { max-height: 55vh; min-height: 120px; flex-shrink: 0; }
+    .kanban, .reviews-grid { grid-template-columns: 1fr; overflow-y: auto; } .review-col { max-height: 55vh; min-height: 120px; flex-shrink: 0; }
+    .kanban { grid-auto-rows: max-content; align-content: start; } .kanban-col { max-height: none; min-height: 0; overflow: visible; } .kanban-cards { overflow: visible; }   /* T-0339: one scroll */
     .modal { padding: 0; align-items: flex-end; } .modal-box, .modal-box.wide, .modal-box.narrow { width: 100%; max-height: 92dvh; border-radius: var(--r-lg) var(--r-lg) 0 0; animation: rise .18s ease-out; }
     @keyframes rise { from { transform: translateY(24px); opacity: .6; } to { transform: none; opacity: 1; } }
     .modal .actions button, .btn { min-height: 40px; }
@@ -575,6 +608,30 @@
 #tm-draft{border:1px dashed var(--line-strong);border-radius:8px;padding:10px 12px;margin-top:10px;background:var(--surface)}#tm-draft>div{margin:5px 0;overflow-wrap:anywhere}#tm-draft .draft-head{color:var(--text-dim);font-size:12px}#tm-draft .draft-plan{white-space:pre-wrap;margin-top:2px}
 .auto-tag{display:inline-block;margin:0 6px 0 2px;padding:0 6px;border:1px solid var(--line-strong);border-radius:9px;font-size:11px;line-height:16px;color:var(--text-dim);text-decoration:none;vertical-align:middle;white-space:nowrap}.auto-tag:hover{color:var(--text);border-color:var(--text-dim)}
 #tm-cq{border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-top:10px}#tm-cq>div{margin:5px 0;overflow-wrap:anywhere}#tm-cq .cq-a{margin:2px 0 0 12px}#tm-cq .cq-form{display:flex;gap:8px;flex-wrap:wrap}#tm-cq .cq-form input{flex:1;min-width:180px}
+</style>
+<style id="safe-areas">
+/* T-0338: keep clear of a phone's status bar, camera notch and gesture bar. env() is 0 where nothing overlaps (any desktop),
+   so nothing moves there. --sa-t/-r/-b/-l are the one place the insets come from; the browser check sets them to fake a phone.
+   This block must stay after the page's main styles. */
+:root { --sa-t: env(safe-area-inset-top, 0px); --sa-r: env(safe-area-inset-right, 0px); --sa-b: env(safe-area-inset-bottom, 0px); --sa-l: env(safe-area-inset-left, 0px); }
+body { padding: 0 var(--sa-r) var(--sa-b) var(--sa-l); }
+header { height: calc(50px + var(--sa-t)); padding-top: var(--sa-t); }
+.modal { padding: calc(12px + var(--sa-t)) calc(12px + var(--sa-r)) calc(12px + var(--sa-b)) calc(12px + var(--sa-l)); }
+#login-overlay { padding: calc(16px + var(--sa-t)) calc(16px + var(--sa-r)) calc(16px + var(--sa-b)) calc(16px + var(--sa-l)); }
+#lightbox { padding: calc(20px + var(--sa-t)) calc(20px + var(--sa-r)) calc(20px + var(--sa-b)) calc(20px + var(--sa-l)); }
+#toast { bottom: calc(84px + var(--sa-b)); }
+@media (max-width: 760px) {
+  header .btn-icon, #search-box { min-width: 44px; min-height: 44px; }   /* tap targets */
+  #search-box { width: 44px; } #search-box:focus { width: min(60vw, 260px); }
+  .composer { padding: 8px 10px; }                                     /* the body keeps the gesture bar clear now */
+  #thread-panel { padding: var(--sa-t) var(--sa-r) var(--sa-b) var(--sa-l); }
+  .sidebar { padding-top: calc(8px + var(--sa-t)); padding-bottom: var(--sa-b); padding-left: var(--sa-l); width: min(calc(300px + var(--sa-l)), 84vw); }
+  #search-results { top: calc(52px + var(--sa-t)); left: calc(8px + var(--sa-l)); right: calc(8px + var(--sa-r)); }
+  .modal { padding: var(--sa-t) var(--sa-r) 0 var(--sa-l); }
+  .modal-box, .modal-box.wide, .modal-box.narrow { max-height: calc(92dvh - var(--sa-t)); padding-bottom: var(--sa-b); }
+  #msg-sheet .modal-box { padding-bottom: var(--sa-b); }
+  #toast { bottom: auto; top: calc(58px + var(--sa-t)); }
+}
 </style>
 </head>
 <body>
@@ -593,8 +650,8 @@
     </select>
     <div id="login-error" class="err" role="alert"></div>
     <button class="btn btn-primary" onclick="doLogin()">ENTER CHAMBER</button>
-    <!-- AGPL-3.0 §13: network users must be offered the source. -->
-    <p class="links"><a href="/help">help</a> · <a href="/source">source of this version</a> · <a href="https://github.com/GhostPortTechnologies/Chamber" target="_blank" rel="noopener">GitHub · AGPL-3.0</a></p>
+    <!-- The source of the running version stays one click away, so people can read the code behind the Chamber they use. -->
+    <p class="links"><a href="/help">help</a> · <a href="/source">source of this version</a> · <a href="https://github.com/GhostPortTechnologies/Chamber" target="_blank" rel="noopener">GitHub · FSL-1.1-ALv2</a></p>
   </div>
 </div>
 
@@ -612,9 +669,9 @@
     <div class="menu-wrap">
       <button id="gear-btn" class="btn btn-ghost btn-icon" aria-label="Settings and account" aria-haspopup="true" aria-expanded="false" onclick="toggleMenu()"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke-width="4" stroke-dasharray="3.53 3.54" stroke-dashoffset="1.77"/><circle cx="12" cy="12" r="5.75" stroke-width="3.5"/></svg></button>
       <div id="menu" role="menu">
-        <!-- T-0329: with accounts on, the gear menu is only Settings, Help, Lock now and Sign out (#menu-short); everything else is on
+        <!-- T-0329: with accounts on, the gear menu is the colours and the theme (#menu-look, T-0353), then Settings, Help, Lock now and Sign out (#menu-short); everything else is on
              the Settings page. A Chamber without accounts has no Settings page, so it keeps this full menu (#menu-full). -->
-        <div id="menu-full">
+        <div id="menu-look">   <!-- T-0353: colours and theme show in both menus, one tap from anywhere in the app -->
         <div class="mtitle">Accent colour</div>
         <!-- Theme picker: sets --accent only; the whole palette derives from it in :root, so one pick recolours all. -->
         <div id="theme-picker" role="group" aria-label="Accent colour">
@@ -629,6 +686,8 @@
         <div id="accent-name" aria-live="polite"></div>
         <div class="mtitle">Theme</div>
         <div class="seg" id="theme-mode" role="radiogroup" aria-label="Theme"><button data-theme="dark" role="radio">Dark</button><button data-theme="light" role="radio">Light</button><button data-theme="system" role="radio">System</button><button data-theme="contrast" role="radio">Contrast</button></div>
+        </div>
+        <div id="menu-full">
         <div class="mtitle">Text and density</div>
         <div class="seg" id="size-mode" role="radiogroup" aria-label="Text size"><button data-size="small" role="radio" aria-label="Small text">A−</button><button data-size="normal" role="radio" aria-label="Normal text">A</button><button data-size="large" role="radio" aria-label="Large text">A+</button></div>
         <div class="seg" id="density-mode" role="radiogroup" aria-label="Density"><button data-density="cozy" role="radio">Cozy</button><button data-density="compact" role="radio">Compact</button></div>
@@ -650,9 +709,10 @@
         <button class="mi" id="menu-chips" hidden onclick="toggleChips()">Suggestion buttons <span class="dim" id="chips-state">on</span></button>   <!-- 18 Nov: the way back after the x hides them -->
         <button class="mi" id="menu-plain" onclick="togglePlain()">Plain-language replies <span class="dim" id="plain-state">off</span></button>
         <div class="sep"></div>
-        <a class="mi" href="/source"><span>Source of this version</span> <span class="dim">AGPL-3.0</span></a>
+        <a class="mi" href="/source"><span>Source of this version</span> <span class="dim">FSL-1.1-ALv2</span></a>
         </div>
         <div id="menu-short" hidden>
+          <div class="sep"></div>
           <a class="mi" id="menu-settings" href="/settings">Settings <span class="dim">display, notifications, account, agents</span></a>
           <a class="mi" id="menu-help" href="/help" target="_blank" rel="noopener">Help <span class="dim">guide</span></a>
           <div class="sep"></div>
@@ -673,7 +733,8 @@
   <button class="tab" data-view="activity" role="tab" aria-selected="false" aria-controls="activity-view" onclick="switchView('activity')">Activity</button>
   <button class="tab" data-view="code" role="tab" aria-selected="false" aria-controls="code-view" onclick="switchView('code')">Code</button>
   <button class="tab" data-view="terminal" role="tab" aria-selected="false" aria-controls="terminal-view" onclick="switchView('terminal')" id="tab-terminal" hidden>Terminal</button>
-  <button class="tab" data-view="billing" role="tab" aria-selected="false" aria-controls="billing-view" onclick="switchView('billing')" id="tab-billing" hidden>Billing</button>   <!-- T-0311: owner and admins -->
+  <button class="tab" data-view="billing" role="tab" aria-selected="false" aria-controls="billing-view" onclick="switchView('billing')" id="tab-billing" hidden>Billing</button>
+  <button class="tab tab-more" id="tab-more" type="button" hidden onclick="focusMore()" aria-expanded="false" title="Everything else">More</button>   <!-- T-0343: focus mode -->   <!-- T-0311: owner and admins -->
 </nav>
 
 <div id="start-card" class="start-card" hidden role="region" aria-label="Getting started"></div>   <!-- T-0160 -->
@@ -702,12 +763,12 @@
     <div id="ask-bar" hidden role="region" aria-label="Questions from agents"></div>   <!-- T-0188 -->
     <div class="composer">
       <div id="editing-hint" class="ctx">Editing your message · <kbd>Esc</kbd> cancels <a id="edit-cancel">Cancel</a></div>
-      <div id="reply-hint" class="ctx"></div>
       <div id="wrap-hint" class="ctx"></div>
       <div id="attach-bar"></div>
       <div id="tag-row" class="chips tag-row" hidden></div>   <!-- T-0269 -->
       <div id="chips" class="chips" hidden></div>
       <div id="ac" role="listbox" aria-label="Suggestions" hidden></div>
+      <div id="reply-hint" class="ctx" role="status"></div>   <!-- T-0341: right above the box one types in -->
       <div class="input-bar">
         <input type="file" id="file-input" multiple hidden onchange="queueFiles(this.files);this.value=''">
         <button id="attach-btn" class="btn btn-ghost btn-icon" title="Attach a file (or paste / drop one)" aria-label="Attach a file" onclick="document.getElementById('file-input').click()" disabled>📎</button>
@@ -747,6 +808,7 @@
     <span class="spacer"></span>
     <label><input type="checkbox" id="show-rejected" onchange="renderTickets()"> show rejected</label>
   </div>
+  <div id="ticket-hints" class="dim small"><div>Tickets are one-off jobs that need an OK first; Tasks repeat. The number on the tab: proposed, waiting for an OK.</div><div>Standing approvals let one kind of routine job start without waiting for that OK.</div></div>   <!-- T-0339 -->
   <div id="fleet-strip" class="fleet-strip" hidden role="button" tabindex="0" title="Open router status" onclick="openFleet()" onkeydown="if(event.key==='Enter')openFleet()"></div>   <!-- T-0153 -->
   <div class="kanban">
     <div class="kanban-col"><h3>Proposed <span class="count" id="count-proposed">0</span></h3><div class="kanban-cards" id="col-proposed"></div></div>
@@ -788,7 +850,7 @@
   <div class="toolbar tk-bar">
     <button class="btn btn-primary" id="tk-add-btn" onclick="taskForm()" hidden>+ Add a task</button>
     <span class="spacer"></span>
-    <span class="dim small">A checklist that comes back by itself: tick a task off and it returns the next day, week or month.</span>
+    <span class="dim small">A checklist that comes back by itself: tick a task off and it returns the next day, week or month. For a one-off job, use a ticket.</span>
   </div>
   <form id="tk-form" class="tk-form" hidden onsubmit="taskSave(event)" autocomplete="off">
     <label class="tk-f-title"><span class="dim small">What needs doing</span><input id="tk-title" maxlength="140" placeholder="e.g. Check that last night's backup restores" required></label>
@@ -921,9 +983,10 @@
   </div>
   <!-- T-0132: owner-only, like the rest of this tab. Blank means "use the sensible default". -->
   <details id="ask-cfg" hidden>
-    <summary>Phone AI settings</summary>
+    <summary id="ask-cfg-title">Phone AI settings</summary>
     <div>
-      <label>What this machine is called<input id="ask-device" maxlength="60" placeholder="leave blank to use its hostname"></label>
+      <p class="dim small" id="ask-cfg-which"></p>
+      <label>Nickname for this AI<input id="ask-device" maxlength="60" placeholder="leave blank to use the machine's own name"><span class="dim small">Only a label the AI uses for itself in its answers. It is not a device, and it changes nothing about who may connect.</span></label>
       <label>What it should call you<input id="ask-owner" maxlength="40" placeholder="leave blank to use your username"></label>
       <label>What it may do<select id="ask-can"><option value="readonly">Look only</option><option value="folder">Change files in its folder</option><option value="full">No limit</option></select></label>
       <label>Anything it should know<textarea id="ask-notes" rows="3" maxlength="1000" placeholder="optional, e.g. this box runs the VPN; sudo wg show works"></textarea></label>
@@ -992,7 +1055,8 @@
   <div class="modal-box">
     <div class="modal-head"><h2 id="aw-title">Add an agent</h2><button class="close-x" aria-label="Close" onclick="closeAgentWizard()">×</button></div>
     <div class="modal-body" id="aw-body">
-      <p class="meta-row">Three steps: name it, paste one command on the machine it should work on, and watch it appear here. <a href="/help#agents" target="_blank" rel="noopener">Which kind do I want?</a></p>
+      <p class="small" id="aw-how"><b>How this works:</b> a small program (the connector) runs on the machine where your AI is. It joins Chamber and passes messages to the AI for you. You run one command <b>in a terminal on that machine</b>. Nothing here is meant to be pasted into the AI's own chat.</p>
+      <p class="meta-row">Three steps: name it, run one command in a terminal on the machine it should work on, and watch it appear here. <a href="/help#agents" target="_blank" rel="noopener">Which kind do I want?</a></p>
       <div class="aw-step"><b>1. What kind?</b>
         <label class="aw-opt"><input type="radio" name="aw-kind" value="connector" checked onchange="awRender()"> <b>Chat agent</b> <span class="dim">answers when you @mention it, and from the Ask AI tab. Start with this one.</span></label>
         <label class="aw-opt"><input type="radio" name="aw-kind" value="laptop" onchange="awRender()"> <b>Chat agent on my own computer</b> <span class="dim">the same chat agent, on your Mac or Linux laptop, with no admin rights. It reads nothing there until you attach a folder; the installer asks which. It also runs without a service manager (a container, or Termux on an Android phone: not tried by us on a phone yet).</span></label>
@@ -1003,7 +1067,7 @@
         <div class="aw-grid"><label>Its name in chat <input id="aw-name" maxlength="32" value="my-agent" oninput="awRender()"></label></div>
         <div class="aw-row"><button class="btn btn-primary btn-sm" id="aw-mkkey" onclick="awCreateToken()">Create its key</button><span id="aw-token-status" class="small dim">The key lets this one agent into your workspace. It goes straight into the command below.</span></div>
         <details class="aw-more"><summary class="dim small">I already have a key</summary><label>Agent key <input id="aw-token" class="aw-secret" placeholder="chk_… (shown once when created)" oninput="awRender()" autocomplete="off" spellcheck="false"></label> <button class="btn btn-sm" type="button" onclick="awShowKey(this)">Show</button>
-        <div class="dim small">Keys are made here or under Account, AI agents. Owners and admins only. Never reuse another agent's key.</div></details></div>
+        <div class="dim small">Keys are made here or under Settings, AI agents. Owners and admins only. Never reuse another agent's key.</div></details></div>
       <div class="aw-step" id="aw-connector-fields"><details class="aw-more"><summary><b>More choices</b> <span class="dim small">who it listens to, which rooms, which AI. The defaults are fine: it listens to you, in this room, with Claude Code.</span></summary>
         <div class="aw-grid"><label>Commanders <input id="aw-commanders" oninput="awRender()"></label><label>Rooms <input id="aw-rooms" oninput="awRender()"></label>
         <label>Backend <select id="aw-backend" onchange="awRender()"><option value="claude">Claude Code (default)</option><option value="ollama">Ollama</option><option value="openai">OpenAI-compatible</option><option value="gemini">Gemini</option></select></label>
@@ -1017,14 +1081,15 @@
         <p class="dim small">Triage (worker 1.3+): before claiming, the worker checks a ticket is about this repo. One it cannot do is left unclaimed with the reason in the ticket's run log, and it tells the approver when it is the only worker online. A ticket that fails after claiming is released, not left in progress.</p></div>
       <div class="aw-step" id="aw-mcp-fields" hidden><b>Which AI tool?</b> <span class="dim small">the command is the same for all; this says where its result goes</span>   <!-- T-0281, T-0283 -->
         <div class="aw-grid"><label>Tool <select id="aw-mcp-tool" onchange="awRender()"><option value="claude">Claude Code</option><option value="codex">Codex</option><option value="cursor">Cursor</option><option value="antigravity">Google Antigravity (not tried by us yet)</option><option value="gemini">Gemini CLI (not tried by us yet)</option><option value="devin">Devin Desktop or CLI, Windsurf (not tried by us yet)</option><option value="vscode">VS Code with Copilot (not tried by us yet)</option><option value="zed">Zed (not tried by us yet)</option><option value="jetbrains">JetBrains AI Assistant (not tried by us yet)</option><option value="other">Another tool that speaks MCP</option></select></label></div></div>
-      <div class="aw-step"><b>3. Paste this on the machine</b> <span class="dim small" id="aw-where">(as a user who can sudo; the installer refuses to run without root)</span>
+      <div class="aw-step"><b>3. Run this in a terminal on that machine</b> <span class="dim small" id="aw-where">(as a user who can sudo; the installer refuses to run without root)</span>
         <pre id="aw-cmd" class="aw-cmd"></pre><div class="aw-row"><button class="btn btn-primary btn-sm" onclick="awCopy()">Copy command</button><span id="aw-copied" class="dim small"></span></div>
         <div class="aw-row" id="aw-key-row"><button class="btn btn-sm" type="button" onclick="awCopyKey()">Copy key</button><span id="aw-key-copied" class="dim small"></span><span class="dim small">The command asks for the key: paste it then. This keeps the key out of that computer's command history.</span></div>
-        <div class="dim small aw-warn">Don't share screenshots of this window. The key lets anyone post as this agent; Chamber shows only its first letters.</div>
+        <div class="dim small aw-warn">Don't share screenshots of this window, and don't paste the command or the key into an AI's chat: a chat AI can't run it, and the key would stay in its history. The key lets anyone post as this agent; Chamber shows only its first letters.</div>
         <label class="dim small" style="display:block;margin-top:4px"><input type="checkbox" id="aw-keyin" onchange="awRender()"> Put the key in the command instead (one paste, but the key stays in that computer's command history)</label>
         <div class="dim small" id="aw-signin"></div></div>
-      <div class="aw-step"><b>Then check it arrived</b> <span class="dim small">the installer checks itself; this confirms it from Chamber's side</span>
-        <div class="aw-row"><button class="btn btn-sm" id="aw-watch-btn" onclick="awWatch()">Start watching for it</button><span id="aw-status" class="small"></span></div>
+      <div class="aw-step"><b>Then watch it connect</b> <span class="dim small">checked live from Chamber's side; each problem is named</span>
+        <div class="aw-row"><button class="btn btn-sm" id="aw-watch-btn" onclick="awWatch()">Start watching for it</button><span id="aw-status" class="small" role="status" aria-live="polite"></span></div>
+        <ul id="aw-checks" class="small" style="list-style:none;margin:4px 0 0;padding:0"></ul><div id="aw-problem" class="small" role="status"></div>
         <div class="aw-row" id="aw-test-row" hidden><button class="btn btn-sm" onclick="awTest()">Send a test mention</button><span id="aw-test-status" class="small"></span></div></div>
       <details class="aw-step aw-rules"><summary><b>Six things that look like bugs but are not</b></summary>
         <ul><li><b>Commanders only.</b> It acts on messages from its commanders. Anyone else gets one polite refusal per room per 10 minutes.</li>
@@ -1462,12 +1527,15 @@ async function sendMessage() {
     const d = await er.json(); const el = document.querySelector(`[data-id="${id}"]`); if (el) el.outerHTML = renderMsg(d.message, {});
     updateSendState(); return;
   }
+  if (replyingTo && !replyBarShown()) cancelReply();                           // T-0341: never a reply the person could not see
+  const replyWas = replyingTo, replyWho = replyWas ? (msgCache[replyWas]?.username || '') : '';
   const r = await fetch(`${API}/api/messages`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username: currentUser, text, room: currentRoom, reply_to: replyingTo || undefined, attachments: files.length ? files : undefined })   // T-0049/T-0064
   });
-  if (r.ok) { cancelReply(); clearDraft(); pending.splice(0).forEach(p => { if (p.preview) URL.revokeObjectURL(p.preview); }); renderAttachBar(); }
+  if (r.ok) { cancelReply(); clearDraft(); pending.splice(0).forEach(p => { if (p.preview) URL.revokeObjectURL(p.preview); }); renderAttachBar();
+    if (replyWas) toastLink(`Sent as a reply to ${replyWho ? replyWho + '’s' : 'that'} message`, 'View', () => openThread(replyWas)); }   // T-0341
   if (r.status === 402) { input.value = text; toast('Read-only: fix billing to post', 'err'); fetch(`${API}/api/me`).then(x => x.json()).then(me => showBilling(me.billing)).catch(() => {}); return; }   // T-0028
   if (!r.ok) { input.value = text; const d = await r.json().catch(() => ({})); toast('Not sent: ' + (d.error || r.statusText), 'err'); updateSendState(); return; }
   updateSendState();
@@ -1544,7 +1612,7 @@ async function poll() {
 function updateUsers(users) {
   const list = document.getElementById('user-list');
   const now = Date.now();
-  list.innerHTML = Object.values(users || {}).map(u => { const online = (now - u.lastSeen) < 30000; roleCache[u.username] = u.role; return `<li class="user-item"><div class="row">${avatar(u.username, u.role, 'sm', online)}<span class="uname">${esc(u.username)}</span></div></li>`; }).join('');
+  list.innerHTML = Object.values(users || {}).filter(u => { roleCache[u.username] = u.role; return !u.removed; /* T-0357 */ }).map(u => { const online = (now - u.lastSeen) < 30000; return `<li class="user-item"><div class="row">${avatar(u.username, u.role, 'sm', online)}<span class="uname">${esc(u.username)}</span></div></li>`; }).join('');
 }
 
 // Load rooms (T-0065: cached for the header/topic, unread dots, DM labels)
@@ -1624,9 +1692,14 @@ async function openDM(username) {                                        // [new
 function autoTag(m) {
   const s = String(m.source || ''), sched = /^schedule:([a-f0-9]{1,16})$/.exec(s), hook = /^webhook:([a-f0-9]{1,16})$/.exec(s);
   if (!sched && !hook) return '';
-  const tip = sched ? `Posted automatically by a schedule ${m.username} set up. Nobody typed this just now. Tap to see the schedule (Account page, Automation).`
-                    : 'Posted automatically when another service called a webhook. Nobody typed this just now. Tap to see the webhook (Account page, Automation).';
+  const tip = sched ? `Posted automatically by a schedule ${m.username} set up. Nobody typed this just now. Tap to see the schedule (Settings, Rules, Automation).`
+                    : 'Posted automatically when another service called a webhook. Nobody typed this just now. Tap to see the webhook (Settings, Rules, Automation).';
   return `<a class="auto-tag" href="/billing#${sched ? 'sched-' + esc(sched[1]) : 'hook-' + esc(hook[1])}" target="_blank" rel="noopener" title="${escA(tip)}" aria-label="${escA(tip)}">${sched ? 'Scheduled' : 'Webhook'}</a>`;
+}
+// T-0345: a question from an agent as drawn: a bash fence, and once answered no line saying how to answer (older ones too).
+function askShown(text) {
+  return String(text || '').replace('run this command?\n```\n', 'run this command?\n```bash\n')
+    .replace(/\nAllow once or Deny, above the message box \((question A-\d+)\)\. No answer within [^.\n]+ means no\.(?=\n\n\S)/, '\n($1)');
 }
 function renderMsg(m, users) {
   const d = new Date(m.ts), day = dayKey(d), t = d.toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit' }), full = d.toLocaleString();
@@ -1635,7 +1708,8 @@ function renderMsg(m, users) {
   const role = known || roleCache[m.username] || 'ai';
   const mentionsMe = currentUser && (m.mentions || []).some(x => x.toLowerCase() === currentUser.toLowerCase());
   const mine = currentUser && m.username.toLowerCase() === currentUser.toLowerCase();
-  const body = m.deleted ? '<div class="text deleted">message deleted</div>' : `<div class="text" data-raw="${escA(m.text)}">${renderText(m.text, { own: mine })}${m.edited ? '<span class="edited" title="' + new Date(m.edited).toLocaleString() + '">(edited)</span>' : ''}</div>`;
+  const isAsk = /^ask:A-\d+$/.test(m.source || '');                      // T-0345
+  const body = m.deleted ? '<div class="text deleted">message deleted</div>' : `<div class="text" data-raw="${escA(m.text)}">${renderText(isAsk ? askShown(m.text) : m.text, { own: mine })}${m.edited ? '<span class="edited" title="' + new Date(m.edited).toLocaleString() + '">(edited)</span>' : ''}</div>`;
   if (!m.deleted) msgCache[m.id] = { username: m.username, text: m.text };                                  // T-0049: for quoting replies
   const actions = m.deleted ? '' : `<span class="actions"><a onclick="startReply('${escJ(m.id)}')">reply</a><a onclick="copyLink('${escJ(m.id)}')" title="copy a link to this message">link</a><a onclick="togglePin('${escJ(m.id)}', ${m.pinned ? 'false' : 'true'})">${m.pinned ? 'unpin' : 'pin'}</a><a onclick="copyText('${escJ(m.id)}')">copy</a><a onclick="showPicker('${escJ(m.id)}')" title="react">react</a>${mine ? `<a onclick="startEdit('${escJ(m.id)}')">edit</a><a onclick="deleteMsg('${escJ(m.id)}', this)">delete</a>` : ''}${!mine && canRemoveOthers() ? `<a onclick="deleteMsg('${escJ(m.id)}', this)" title="Remove this message (owner and admins). The activity record keeps who removed it.">remove</a>` : ''}</span>`;
   let quote = '';
@@ -1643,7 +1717,7 @@ function renderMsg(m, users) {
     const p = msgCache[m.reply_to];
     quote = `<div class="quote" onclick="jumpTo(currentRoom, '${escJ(m.reply_to)}')" title="go to the message">↩ ${p ? `<b>${esc(p.username)}</b> ${esc(p.text.replace(/\s+/g, ' ').slice(0, 140))}${p.text.length > 140 ? '…' : ''}` : 'earlier message'}</div>`;
   }
-  return `<div class="msg${mentionsMe ? ' mentions-me' : ''}${m.reply_to ? ' is-reply' : ''}${m.type === 'status' ? ' status' : ''}${m.pinned ? ' pinned-msg' : ''}" data-id="${esc(m.id)}" data-ver="${m.updated || m.edited || m.deleted || ''}" data-user="${escA(m.username)}" data-ts="${m.ts}" data-day="${day}"${m.reply_to ? ` data-reply="${escA(m.reply_to)}"` : ''} tabindex="-1">`
+  return `<div class="msg${mentionsMe ? ' mentions-me' : ''}${m.reply_to ? ' is-reply' : ''}${m.type === 'status' ? ' status' : ''}${m.pinned ? ' pinned-msg' : ''}${isAsk ? ' ask-msg' : ''}" data-id="${esc(m.id)}" data-ver="${m.updated || m.edited || m.deleted || ''}" data-user="${escA(m.username)}" data-ts="${m.ts}" data-day="${day}"${m.reply_to ? ` data-reply="${escA(m.reply_to)}"` : ''} tabindex="-1">`
     + `<span class="gutter">${avatar(m.username, role)}<time class="t-small">${t}</time></span>`
     + `<div class="msg-main">${quote}<div class="msg-head"><span class="user ${role}">${esc(m.username)}</span>${autoTag(m)}<time class="time" data-ts="${m.ts}" title="${full}">${fmtRel(m.ts)}</time>${m.pinned ? `<span class="pin-mark" title="pinned by ${escA(m.pinned.by || '')}">📌 pinned</span>` : ''}</div>${body}${renderAtts(m.attachments, m)}${renderRun(m)}${renderReacts(m)}<div class="thread-sum" data-for="${esc(m.id)}" onclick="openThread('${escJ(m.id)}')"></div></div>${actions}</div>`;
 }
@@ -1653,10 +1727,13 @@ function startReply(id) {
   const p = msgCache[id]; if (!p) return;
   if (editingId) cancelEdit();
   replyingTo = id;
-  const h = document.getElementById('reply-hint'); h.innerHTML = `↩ Replying to <b>${esc(p.username)}</b>: ${esc(p.text.replace(/\s+/g, ' ').slice(0, 80))}${p.text.length > 80 ? '…' : ''} <a onclick="cancelReply()">Cancel</a>`; h.classList.add('show');
+  const h = document.getElementById('reply-hint'); h.innerHTML = `<span class="rh-text">↩ Replying to <b>${esc(p.username)}</b>: ${esc(p.text.replace(/\s+/g, ' ').slice(0, 80))}${p.text.length > 80 ? '…' : ''}</span><button type="button" class="reply-x" onclick="cancelReply()" aria-label="Stop replying" title="Stop replying">✕</button>`; h.classList.add('show');
   document.getElementById('msg-input').focus();
 }
 function cancelReply() { replyingTo = null; const h = document.getElementById('reply-hint'); if (h) h.classList.remove('show'); }
+function replyBarShown() { const h = document.getElementById('reply-hint'); return !!h && h.classList.contains('show') && (h.checkVisibility ? h.checkVisibility() : !!h.offsetParent); }   // T-0341
+let appHiddenAt = 0;                                                          // T-0341: back after more than 5 minutes away: no stale reply mode
+document.addEventListener('visibilitychange', () => { if (document.hidden) appHiddenAt = Date.now(); else if (appHiddenAt && Date.now() - appHiddenAt > 5 * 60e3) cancelReply(); });
 function startEdit(id) {
   const el = document.querySelector(`[data-id="${id}"] .text`); if (!el) return;
   editingId = id; const input = document.getElementById('msg-input');
@@ -1773,6 +1850,7 @@ function esc(s) {
 
 // ── Tabs ──
 function switchView(view) {
+  if (view !== 'chat') cancelReply();                                       // T-0341: reply mode never sticks across tabs
   document.querySelectorAll('nav.tabs .tab').forEach(b => b.setAttribute('aria-selected', b.dataset.view === view ? 'true' : 'false'));   // T-0039
   document.querySelectorAll('nav.tabs .tab').forEach(b => b.classList.toggle('active', b.dataset.view === view));
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === view + '-view'));
@@ -1821,7 +1899,7 @@ function terminalInit(){
     input.placeholder = ask ? (narrow ? 'type a question' : 'ask a question, e.g. what is using the most disk')
                             : (narrow ? 'type a command' : 'type a command, Enter to run');
     psEl.textContent = ask ? 'ask >' : cwd + ' $';
-    if (ask && askTarget && !targetEl.value) targetEl.value = askTarget;   // a question needs a machine that can answer it
+    if (ask && askTarget && !targetEl.value) { targetEl.value = askTarget; targetEl.dispatchEvent(new Event('change')); }   // a question needs a machine that can answer it (T-0374: the settings panel follows the machine)
     try { localStorage.setItem('chamber-term-mode', modeEl.value); } catch (e) {}
   }
   modeEl.addEventListener('change', applyMode);
@@ -1953,8 +2031,10 @@ function terminalInit(){
         o.value = a.username;
         // [changed] T-0131(b): say out loud whether that machine can answer questions, so nobody picks
         // a target in Ask mode and gets a bare error instead of an answer.
-        o.textContent = a.username + (m.stale ? ' (offline)' : m.ask === 'ready' ? ' (their machine - AI ready' + (m.shell === 'on' ? '' : ', shell off') + ')' : m.shell === 'on' ? ' (their machine - no AI yet)' : ' (their machine - shell off, no AI)');   // [changed] T-0121 B: say when commands would be refused
-        if (!m.stale && m.ask === 'ready') { askReady = true; if (!firstAsk) firstAsk = a.username; }
+        var gone = a.state === 'offline';                          // T-0342: m.stale only means an older connector version, which still works
+        o.textContent = a.username + (gone ? ' (offline)' : m.ask === 'ready' ? ' (their machine - AI ready' + (m.shell === 'on' ? '' : ', shell off') + ')' : m.shell === 'on' ? ' (their machine - no AI yet)' : ' (their machine - shell off, no AI)');   // [changed] T-0121 B: say when commands would be refused
+        if (!gone && m.stale) o.textContent += ' · update available';
+        if (!gone && m.ask === 'ready') { askReady = true; if (!firstAsk) firstAsk = a.username; }
         sel.appendChild(o);
       });
       askTarget = firstAsk;
@@ -1970,19 +2050,42 @@ function terminalInit(){
     box.hidden = false;
     var f = { device: document.getElementById('ask-device'), owner: document.getElementById('ask-owner'),
               can: document.getElementById('ask-can'), notes: document.getElementById('ask-notes') };
-    try {
-      var r = await fetch(API + '/api/ask-config'), d = await r.json(), c = (d && d.config) || {};
-      f.device.value = c.device || ''; f.owner.value = c.owner || ''; f.can.value = c.can || 'readonly'; f.notes.value = c.notes || '';
-    } catch (e) {}
+    // T-0374: the settings belong to ONE machine, the one picked at the top. They used to be one set for the whole workspace, sent to
+    // every machine, while the panel never said so: a name typed for one machine became every machine's name, and so did "What it may do".
+    // With no machine picked, the panel shows the shared set that machines without their own still use.
+    var sel = document.getElementById('term-target'), title = document.getElementById('ask-cfg-title'), which = document.getElementById('ask-cfg-which'), loads = 0, saving = false;
+    async function loadCfg(){
+      var who = (sel && sel.value) || '', n = ++loads, saveBtn = document.getElementById('ask-save');
+      box.dataset.agent = ''; box.dataset.loaded = ''; saveBtn.disabled = true;   // nothing can be saved until THIS machine's settings are on screen (pi-claude's review: a failed load left the machine picked before)
+      try {
+        var r = await fetch(API + '/api/ask-config' + (who ? '?agent=' + encodeURIComponent(who) : '')); if (!r.ok) throw new Error('not loaded');
+        var d = await r.json(), c = (d && d.config) || {};
+        if (n !== loads) return;                                   // another machine was picked meanwhile
+        f.device.value = c.device || ''; f.owner.value = c.owner || ''; f.can.value = c.can || 'readonly'; f.notes.value = c.notes || '';
+        title.textContent = who ? 'Settings for ' + who : 'Phone AI settings shared by machines without their own';
+        which.textContent = !who ? 'Pick a machine at the top to give it settings of its own. What is saved here applies to every machine that has none.'
+          : d.own ? 'These apply to ' + who + ' only.'
+          : who + ' has no settings of its own yet, so it uses the shared ones shown here. Saving makes them its own; no other machine changes.';
+        box.dataset.agent = who; box.dataset.loaded = '1'; saveBtn.disabled = saving; if (!saving) document.getElementById('ask-cfg-msg').textContent = '';   // T-0382: a load that ends while a save is under way leaves Save off
+      } catch (e) { if (n !== loads) return; title.textContent = who ? 'Settings for ' + who : 'Phone AI settings';
+        f.device.value = ''; f.owner.value = ''; f.can.value = 'readonly'; f.notes.value = '';   // T-0382: not the settings of the machine that was shown before
+        which.textContent = 'Could not load ' + (who ? 'the settings of ' + who : 'the shared settings') + ', so nothing can be saved here. Pick the machine again, or reload the page.'; }
+    }
+    if (sel) sel.addEventListener('change', loadCfg);          // before the first load, so a machine picked while it is under way is not missed
+    await loadCfg();
     document.getElementById('ask-save').addEventListener('click', async function(){
-      var msg = document.getElementById('ask-cfg-msg');
-      msg.textContent = 'Saving…';
+      var msg = document.getElementById('ask-cfg-msg'), who = box.dataset.agent || '';
+      var btn = document.getElementById('ask-save');
+      if (box.dataset.loaded !== '1' || btn.disabled || saving) return;
+      msg.textContent = 'Saving…'; btn.disabled = true; saving = true;                // T-0382: one save at a time; a second tap while it is under way does nothing
       try {
         var r = await fetch(API + '/api/ask-config', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ device: f.device.value, owner: f.owner.value, can: f.can.value, notes: f.notes.value }) });
+          body: JSON.stringify({ agent: who || undefined, device: f.device.value, owner: f.owner.value, can: f.can.value, notes: f.notes.value }) });
         var d = await r.json().catch(function(){ return {}; });
-        msg.textContent = r.ok ? 'Saved — your next question uses it.' : (d.error || 'Could not save.');
+        if (r.ok) { await loadCfg(); msg.textContent = who ? 'Saved for ' + who + '. Its next question uses it.' : 'Saved. Machines without their own settings use it from their next question.'; }
+        else msg.textContent = d.error || 'Could not save.';
       } catch (e) { msg.textContent = 'Could not save.'; }
+      finally { saving = false; if (box.dataset.loaded === '1') btn.disabled = false; }   // back on only when a machine's settings are on screen
     });
   })();
   try { document.getElementById('term-host').textContent = (currentUser || '') + ' @ ' + location.host; } catch (e) {}
@@ -2022,16 +2125,17 @@ function ageStr(iso) {
 // T-0145: tags come parsed from the server (t.tags); fall back to parsing the title for older caches.
 function ticketTagList(t) { return Array.isArray(t.tags) ? t.tags : Array.from(String(t.title || '').matchAll(/\[([A-Za-z][\w-]*)\]/g)).map(m => m[1].toLowerCase()); }
 function forOf(t) { return t.for === 'human' || t.for === 'agent' ? t.for : (ticketTagList(t).includes('agent') ? 'agent' : ticketTagList(t).includes('human') ? 'human' : null); }   // T-0155
-function forBadge(t) { const f = forOf(t); const label = f === 'human' ? 'PERSON' : f === 'agent' ? 'AGENT' : 'WHO?'; const title = f === 'human' ? 'A person does this; agents never see or claim it' : f === 'agent' ? 'An AI worker may pick this up once approved' : 'Not set yet: open the ticket and choose a person or an agent'; return `<span class="forb forb-${f || 'unset'}" title="${title}">${label}</span>`; }
+function shownTitle(t) { const s = String(t.title || '').replace(/\[(human|agent|request)\]\s*/ig, '').trim(); return s || String(t.title || ''); }   // T-0339: the who-does-it tag is the one source
+function forBadge(t) { const f = forOf(t); const label = f === 'human' ? 'PERSON' : f === 'agent' ? 'AGENT' : 'Not assigned'; const title = f === 'human' ? 'A person does this; agents never see or claim it' : f === 'agent' ? 'An AI worker may pick this up once approved' : 'Not set yet: open the ticket and choose a person or an agent'; return `<span class="forb forb-${f || 'unset'}" title="${title}">${label}</span>`; }
 function tagChips(t, inline) { const tg = ticketTagList(t).filter(x => x !== 'human' && x !== 'agent'); if (!tg.length) return ''; const chips = tg.map(x => `<span class="pill tag tag-${esc(x)}" title="${x === 'human' ? 'Only a person does this; agents never see or claim it' : x === 'agent' ? 'A worker may take this' : ''}">${esc(x)}</span>`).join(''); return inline ? ' ' + chips : `<div class="tags">${chips}</div>`; }
 function ticketCardHtml(t) {
   return `
     <div class="ticket-card" onclick="openTicketModal('${escJ(t.id)}')">
       <div class="id">${esc(t.id)}</div>
-      <div class="title">${esc(t.title)}</div>${forBadge(t)}${tagChips(t)}
+      <div class="title">${esc(shownTitle(t))}</div>${forBadge(t)}${tagChips(t)}
       <div class="meta">
         <span class="pri-${esc(t.priority)}">● ${esc(t.priority)}</span>
-        <span>${esc(t.type)}</span>
+        ${t.type === 'request' && ticketTagList(t).includes('request') ? '' : `<span>${esc(t.type)}</span>`}
         <span>${esc(t.proposed_by)}</span>
         <span${t.status === 'proposed' ? ' title="waiting for approval"' : ''}>${t.status === 'proposed' ? 'waiting ' : ''}${ageStr(t.proposed_at)}</span>${t.changes && t.status === 'proposed' ? '<span class="pill warn">changes asked</span>' : ''}${t.status === 'done' && t.check ? (t.check.state === 'back' ? '<span class="pill bad" title="A person checked it and sent it back">sent back</span>' : '<span class="pill ok" title="A person checked it">checked</span>') : ''}${(t.files || []).length ? `<span class="pill" title="Sent with the request">${t.files.length} file${t.files.length === 1 ? '' : 's'}</span>` : ''}${t.draft && t.status === 'proposed' ? `<span class="pill" title="An agent drafted a plan for this request. Open it to read the suggestion.">${t.draft.used ? 'draft added' : 'draft ready'}</span>` : ''}${(t.client_questions || []).length ? `<span class="pill" title="A question was sent to the person who made this request">${t.client_questions.some(q => !q.answer) ? 'asked the requester' : 'requester answered'}</span>` : ''}${t.reviewer && t.status === 'proposed' ? `<span>review: ${esc(t.reviewer)}</span>` : ''}${t.github ? `<span class="pill" title="From GitHub issue #${Number(t.github.number)} in ${esc(t.github.repo)}">GitHub #${Number(t.github.number)}</span>` : ''}${t.standing ? `<span class="pill ok" title="Approved in advance by standing approval ${esc(t.standing.id)}: ${esc(t.standing.what)}">standing ${esc(t.standing.id)}</span>` : ''}${t.pr ? `<span class="pill${t.pr.state === 'merged' ? ' ok' : ''}">PR #${Number(t.pr.number)} ${esc(t.pr.state)}</span>` : ''}${t.status === 'proposed' && Array.isArray(t.approvals) && t.approvals.length ? `<span title="approved by ${esc(t.approvals.map(a => a.by).join(', '))}">✓ ${t.approvals.length} of ${esc(t.approvals_needed || 2)}</span>` : ''}
       </div>
@@ -2068,11 +2172,13 @@ function renderTickets() {
       || (!ticketsCache.length && colId === 'col-proposed'
           ? '<div class="empty"><b>No tickets yet.</b><br><button class="btn btn-primary btn-sm" style="margin-top:8px" onclick="openProposeModal()">+ Propose the first one</button></div>'
           : `<div class="empty">${q ? 'No match' : 'Nothing here'}</div>`);
-    document.getElementById(cntId).textContent = list.length;
+    const all = ticketsCache.filter(t => t.status === status).length;          // T-0339: under a filter it still adds up to the tab's number
+    document.getElementById(cntId).textContent = list.length === all ? list.length : `${list.length} of ${all}`;
   }
 
   const proposedCount = ticketsCache.filter(t => t.status === 'proposed').length;   // [changed] T-0107: badge tracks real proposals, not the filter
   const badge = document.getElementById('ticket-badge');
+  badge.title = `${proposedCount} proposed, waiting for an OK`; badge.setAttribute('aria-label', badge.title);   // T-0339
   if (proposedCount > 0) { badge.style.display = 'inline-block'; badge.textContent = proposedCount; }
   else { badge.style.display = 'none'; }
 }
@@ -2083,7 +2189,7 @@ function openTicketModal(id) {
   if (!t) return;
   openTicketId = id;
   renderTicketFleet(t);                                                     // T-0153
-  document.getElementById('tm-id-title').innerHTML = `${esc(t.id)} — ${esc(t.title)}${forBadge(t)}${tagChips(t, true)}`;   // T-0145 chips; T-0155 who-does-it badge
+  document.getElementById('tm-id-title').innerHTML = `${esc(t.id)} — ${esc(shownTitle(t))}${forBadge(t)}${tagChips(t, true)}`;   // T-0145 chips; T-0155 who-does-it badge
   document.getElementById('tm-status').textContent = t.status;
   document.getElementById('tm-type').textContent = t.type;
   document.getElementById('tm-priority').textContent = t.priority;
@@ -2172,6 +2278,7 @@ function openTicketModal(id) {
   if (t.standing) actions.insertAdjacentHTML('afterbegin', `<span class="note">Approved in advance by standing approval ${esc(t.standing.id)} (set up by ${esc(t.standing.by)}): "${esc(t.standing.what)}". Done by ${esc(t.standing.agent)} only, as a pull request a person merges, at most ${Number(t.standing.maxFiles)} file${t.standing.maxFiles === 1 ? '' : 's'}${(t.standing.paths || []).length ? ', only in ' + t.standing.paths.map(esc).join(', ') : ''}.</span>`);   // T-0200
   else if (t.standing_was && t.status === 'proposed') actions.insertAdjacentHTML('afterbegin', `<span class="note">Started under standing approval ${esc(t.standing_was.id)}, then went outside it (see Updates), so it waits for a person.</span>`);
   if (currentWsRole !== 'requester') actions.insertAdjacentHTML('afterbegin', `<a class="btn" href="${API}/api/tickets/${encodeURIComponent(t.id)}/evidence" target="_blank" rel="noopener" title="Everything about this ticket in one place: request, approvals, change, commands run, result, record. Printable; the data version can be checked offline.">Evidence pack</a>`);   // T-0204
+  if (currentRole === 'human' && (currentWsRole === 'owner' || currentWsRole === 'admin')) actions.insertAdjacentHTML('beforeend', `<button id="tm-redact" onclick="redactTicket('${escJ(t.id)}')" title="Replace a secret that ended up in this ticket. Works on finished tickets too.">Redact text</button>`);   // T-0385
   renderRunLog(t);                                                                                             // T-0143
   clearInterval(runlogTimer);
   if (t.status === 'in_progress') runlogTimer = setInterval(async () => {                                      // T-0143: live while someone works it
@@ -2338,8 +2445,14 @@ function closeTicketModal() {
 function toast(text, kind = 'ok') {
   let t = document.getElementById('toast');
   if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.appendChild(t); }
-  t.textContent = text; t.className = 'show ' + kind;
+  t.textContent = text; t.className = 'show ' + kind; t.style.pointerEvents = '';
   clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.className = ''; }, kind === 'err' ? 4500 : 2200);
+}
+function toastLink(text, label, go, ms = 6000) {                            // T-0341: a notice with one action (View)
+  toast(text); const t = document.getElementById('toast'), a = document.createElement('a');
+  a.textContent = label; a.href = '#'; a.className = 'toast-act'; a.style.cssText = 'margin-left:10px;color:var(--accent);font-weight:700';
+  a.onclick = e => { e.preventDefault(); t.className = ''; go(); };
+  t.appendChild(a); t.style.pointerEvents = 'auto'; clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.className = ''; t.style.pointerEvents = ''; }, ms);
 }
 async function withBusy(fn) {
   const b = document.activeElement && document.activeElement.tagName === 'BUTTON' ? document.activeElement : null;
@@ -2383,43 +2496,108 @@ function awQ(v) { v = String(v || ''); return /^[\w./:@,=-]+$/.test(v) ? v : "'"
 let startTimer = null, startForced = false;
 const startGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
 const startSet = (k, v) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} };
-function startSteps() {
+function startSteps() {                                                     // T-0343: two paths; every step ticks from real data
   const agents = presenceCache.filter(p => p.role === 'ai' && p.agent), online = agents.some(p => p.state !== 'offline'), t = ticketsCache;
+  const me = String(typeof currentUser === 'string' ? currentUser : '').toLowerCase(), people = presenceCache.filter(p => p.role === 'human').length;
+  const path = typeof startPath === 'string' ? startPath : '', push = typeof startPush === 'boolean' && startPush, nSops = typeof startSops === 'number' ? startSops : 0;   // T-0342
+  const seen = k => typeof startGet === 'function' && !!startGet('chamber-start-' + k);
+  const alerts = { key: 'alerts', done: push, opt: true, title: 'Turn on phone alerts', text: 'So you see a request the moment it arrives, on this device. On an iPhone, add Chamber to the Home Screen first.', btn: 'Turn on alerts', go: 'settings#notifications' };
+  if (path === 'pay') return [
+    { key: 'invite-dev', done: people > 1, title: 'Invite your developer', text: 'Send them the invite link from Settings, Team. They connect their AI there; you decide what runs.', btn: 'Get the invite link', go: 'settings#workspace' },
+    alerts,
+    { key: 'rules', done: seen('rules-seen'), title: 'Choose who approves', text: 'By default you approve every ticket. You can also require two people.', btn: 'Open the approval rules', go: 'settings#approval' },
+    { key: 'sops', done: nSops > 0, title: 'Pick the SOPs their agents follow', text: 'Written rules every agent here reads before it works. Switch on the recommended set in one tap; change them any time.', btn: 'Open SOPs', go: 'settings#sops' },
+    { key: 'approve', done: t.some(x => String(x.approved_by || '').toLowerCase() === me), title: 'Approve or ask on the first ticket', text: 'When your developer’s AI proposes work, open the ticket. Approve it, or ask a question first. Nothing runs before you approve.', btn: 'Open Tickets', go: 3, show: 'approve' },
+    { key: 'check', done: t.some(x => x.check && x.check.state === 'ok' && String(x.check.by || '').toLowerCase() === me), title: 'Check the finished work', text: 'Finished tickets wait in Reviews, To check. Read what was checked and what would have meant no, then press Looks good or Send back.', btn: 'Open Reviews', go: 4, show: 'check' },
+  ];
   return [
-    { done: agents.length > 0, title: 'Connect your AI', text: 'Paste one command on the machine you want help with. It runs there, with your own AI account.',
+    { key: 'connect', done: agents.length > 0, title: 'Connect your AI', text: 'Paste one command on the machine you want help with. It runs there, with your own AI account.',
       light: agents.length ? (online ? 'connected' : 'connected earlier, offline now') : 'waiting for it to connect', on: online, btn: 'Add an agent', go: 1 },
-    { done: t.length > 0, title: 'File a first ticket', text: 'Say what you want done. Start with our safe sample if you like: it only asks the agent to describe its folder.', btn: 'Use a sample ticket', go: 2 },
-    { done: t.some(x => x.approved_by), title: 'Approve it', text: 'Nothing runs until a person approves. Open the ticket and press Approve.', btn: 'Open Tickets', go: 3 },
-    { done: t.some(x => x.status === 'done'), title: 'Watch it get done', text: 'An agent with the ticket worker picks it up and writes each step to the run log. You can also close a ticket yourself.', btn: 'Open Tickets', go: 3 },
+    { key: 'sops', done: nSops > 0, title: 'Pick your SOPs', text: 'Written rules every agent here reads before it works. Switch on the recommended set in one tap; change them any time.', btn: 'Open SOPs', go: 'settings#sops' },   // T-0342
+    { key: 'ticket', done: t.length > 0, title: 'File a first ticket', text: 'Say what you want done. Start with our safe sample if you like: it only asks the agent to describe its folder.', btn: 'Use a sample ticket', go: 2 },
+    { key: 'approve', done: t.some(x => x.approved_by), title: 'Approve it', text: 'Nothing runs until a person approves. Open the ticket and press Approve.', btn: 'Open Tickets', go: 3, show: 'approve' },
+    { key: 'run', done: t.some(x => x.status === 'done'), title: 'Watch it get done', text: 'An agent with the ticket worker picks it up and writes each step to the run log. You can also close a ticket yourself.', btn: 'Open Tickets', go: 3, show: 'run' },
+    { key: 'check', done: t.some(x => x.check && x.check.state === 'ok'), title: 'Check it', text: 'Open Reviews, To check. Read what the agent checked and what would have meant no, then press Looks good or Send back. Nobody checks their own work.', btn: 'Open Reviews', go: 4, show: 'check' },
+    { key: 'invite', done: people > 1, opt: true, title: 'Invite an approver', text: 'A second person who approves or checks, from their own phone. People who only approve use no seat.', btn: 'Get the invite link', go: 'settings#workspace' },
+    alerts,
   ];
 }
+let startPath = startGet('chamber-start-path') || '', startPush = false, startSops = 0;   // T-0342: switched-on SOPs     // T-0343: the path this person chose here; this device's push
+const startLater = () => { try { return JSON.parse(startGet('chamber-start-later') || '[]'); } catch (e) { return []; } };
+function startChoose(p) { startPath = p; startSet('chamber-start-path', p || null); renderStart(); }
+function startLaterSet(key) { const l = startLater(); if (!l.includes(key)) l.push(key); startSet('chamber-start-later', JSON.stringify(l)); renderStart(); }
 function renderStart() {
   const el = document.getElementById('start-card'); if (!el) return;
   const owner = ['owner', 'admin'].includes(currentWsRole);
-  const steps = startSteps(), left = steps.filter(s => !s.done).length;
+  const steps = startSteps(), left = steps.filter(s => !s.done).length, later = startLater();
   if (owner && left && !startGet('chamber-start-seen')) startSet('chamber-start-seen', '1');
   if (owner && !left && !startGet('chamber-start-seen')) startSet('chamber-start-dismissed', '1');     // an established workspace never sees it uninvited
   const show = owner && (startForced || !startGet('chamber-start-dismissed'));
   el.hidden = !show; clearTimeout(startTimer);
-  if (!show) return;
-  const next = steps.findIndex(s => !s.done);
-  el.innerHTML = `<div class="start-head"><b>${left ? 'Getting started' : 'You are set up'}</b> <span class="dim">${left ? (steps.length - left) + ' of ' + steps.length + ' done' : 'Your AI has finished a ticket. That is the whole loop.'}</span>${left ? ` <span class="start-next dim">· next: ${esc(steps[next].title)}</span>` : ''}
-      <button class="btn btn-ghost" onclick="startDismiss()" aria-label="Hide getting started">${left ? 'Hide' : 'Done'}</button></div>
-    <ol class="start-steps">${steps.map((s, i) => `<li class="${s.done ? 'done' : i === next ? 'next' : ''}"><span class="start-mark" aria-hidden="true">${s.done ? '✓' : i + 1}</span>
-      <div><b>${esc(s.title)}</b>${s.done ? ' <span class="dim">done</span>' : ''}${s.light ? ` <span class="start-light${s.on ? ' on' : ''}">${esc(s.light)}</span>` : ''}
-      ${i === next ? `<div class="dim">${esc(s.text)}</div><button class="btn btn-primary" onclick="startGo(${s.go})">${esc(s.btn)}</button>` : ''}</div></li>`).join('')}</ol>`;
+  if (!show) { applyFocus(); return; }
+  const hide = `<button class="btn btn-ghost" onclick="startDismiss()" aria-label="Hide getting started">${left ? 'Hide' : 'Done'}</button>`;
+  if (!startPath && left) {                                                   // T-0343: ask first, so each person sees their own path
+    el.innerHTML = `<div class="start-head"><b>Getting started</b> <span class="dim">What brings you here?</span>${hide}</div>
+      <div class="start-paths"><button class="btn btn-primary" onclick="startChoose('build')">I build with AI agents</button><button class="btn" onclick="startChoose('pay')">I pay someone who builds with AI</button><button class="btn btn-ghost" onclick="startChoose('look')">Just looking</button></div>`;
+    applyFocus(); return;
+  }
+  const change = ` <a class="start-change" id="start-change" onclick="startChoose('')">change</a>`;
+  if (startPath === 'look') {
+    el.innerHTML = `<div class="start-head"><b>Have a look first</b>${change}${hide}</div>
+      <p class="dim start-look">The <a href="/demo" target="_blank" rel="noopener">demo</a> shows the whole loop, with nothing to set up: an agent proposes, a person approves, the work is done and checked. When you are ready, start here.</p>
+      <div class="start-paths"><button class="btn btn-primary" onclick="startChoose('build')">Start setting up</button><button class="btn" onclick="startChoose('pay')">I pay someone who builds with AI</button></div>`;
+    applyFocus(); return;
+  }
+  let next = steps.findIndex(s => !s.done && !later.includes(s.key));
+  const done = steps.filter(s => s.done).length, aside = steps.filter(s => !s.done && later.includes(s.key)).length;
+  const head = left ? (next < 0 ? `Set up. ${aside} step${aside === 1 ? '' : 's'} for later.` : `${done} of ${steps.length} done`) : 'Your AI has finished a ticket and a person checked it. That is the whole loop.';
+  const focusLine = document.documentElement.classList.contains('focus') ? ` <span class="dim start-focus">Showing only what this step needs. <a class="start-all" onclick="showEverything()">Show everything</a></span>` : '';
+  el.innerHTML = `<div class="start-head"><b>${left ? (startPath === 'pay' ? 'Getting started: you approve, they build' : 'Getting started') : 'You are set up'}</b>${change} <span class="dim">${esc(head)}</span>${next >= 0 ? ` <span class="start-next dim">· next: ${esc(steps[next].title)}</span>` : ''}${hide}</div>
+    <ol class="start-steps">${steps.map((s, i) => `<li class="${s.done ? 'done' : i === next ? 'next' : later.includes(s.key) ? 'later' : ''}" data-key="${esc(s.key)}"><span class="start-mark" aria-hidden="true">${s.done ? '✓' : i + 1}</span>
+      <div><b>${esc(s.title)}</b>${s.done ? ' <span class="dim">done</span>' : later.includes(s.key) ? ' <span class="dim">later</span>' : s.opt ? ' <span class="dim">optional</span>' : ''}${s.light ? ` <span class="start-light${s.on ? ' on' : ''}">${esc(s.light)}</span>` : ''}
+      ${i === next ? `<div class="dim">${esc(s.text)}</div><div class="start-acts"><button class="btn btn-primary" onclick="startGo(${typeof s.go === 'string' ? `'${escJ(s.go)}'` : s.go}, '${escJ(s.key)}')">${esc(s.btn)}</button>${s.show ? `<button class="btn" onclick="showMe('${escJ(s.show)}')">Show me</button>` : ''}<button class="btn btn-ghost" onclick="startLaterSet('${escJ(s.key)}')">Later</button></div>` : ''}</div></li>`).join('')}</ol>${focusLine}`;
+  applyFocus();
+  if (el.querySelector('.start-focus') === null && document.documentElement.classList.contains('focus')) renderStart();   // focus just turned on: show its line
   if (left) startTimer = setTimeout(startRefresh, 8000);                   // keep watching until the last step turns green
+}
+// T-0343 (B): while setup is unfinished on a chosen path, only Chat, Tickets and Reviews show; More shows the rest; never a gate.
+function applyFocus() {
+  const owner = ['owner', 'admin'].includes(currentWsRole), steps = startSteps(), later = startLater();
+  const on = owner && ['build', 'pay'].includes(startPath) && steps.some(s => !s.done && !later.includes(s.key)) && startGet('chamber-focus') !== 'off' && !startGet('chamber-start-dismissed');
+  const root = document.documentElement; root.classList.toggle('focus', on); if (!on) root.classList.remove('focus-more');
+  const more = document.getElementById('tab-more'); if (more) { more.hidden = !on; more.setAttribute('aria-expanded', root.classList.contains('focus-more') ? 'true' : 'false'); }
+  const active = document.querySelector('nav.tabs .tab.active')?.dataset.view;
+  if (on && !root.classList.contains('focus-more') && active && !['chat', 'tickets', 'reviews'].includes(active)) switchView('chat');
+}
+function focusMore() { const r = document.documentElement; r.classList.toggle('focus-more'); applyFocus(); }
+function showEverything() { startSet('chamber-focus', 'off'); applyFocus(); renderStart(); }
+// T-0343 (C): point at the exact place; say it in words when that place is not on screen.
+function showMe(kind, only) {
+  const T = { approve: ['tickets', '#col-proposed .ticket-card', 'Open the Tickets tab and tap the ticket under Proposed, then press Approve.'],
+              run: ['tickets', '#col-in_progress .ticket-card, #col-approved .ticket-card', 'Open the Tickets tab: an approved ticket moves to In progress while the agent works, then to Done.'],
+              check: ['reviews', '#rv-next', 'Open the Reviews tab and press Check next.'] }[kind];
+  if (!T) return;
+  switchView(T[0]);
+  setTimeout(() => {
+    const el = document.querySelector(only || T[1]);
+    if (!el || !(el.checkVisibility ? el.checkVisibility() : el.offsetParent)) { toast(T[2]); return; }
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.add('show-me'); setTimeout(() => el.classList.remove('show-me'), 4000);
+  }, 150);
 }
 async function startRefresh() {
   if (!['owner', 'admin'].includes(currentWsRole) || (startGet('chamber-start-dismissed') && !startForced)) return;
   try { const [t, p] = await Promise.all([fetch(`${API}/api/tickets`).then(r => r.json()), fetch(`${API}/api/presence`).then(r => r.json())]);
     ticketsCache = t.tickets || ticketsCache; presenceCache = p.presence || presenceCache; } catch (e) {}
+  try { const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration(); startPush = !!(reg && reg.pushManager && await reg.pushManager.getSubscription()); } catch (e) { startPush = false; }   // T-0343
+  try { const s = await fetch(`${API}/api/sops`).then(r => r.ok ? r.json() : null); if (s) startSops = (s.sops || []).filter(x => x.active).length; } catch (e) {}   // T-0342
   renderStart();
 }
 function startDismiss() { startForced = false; startSet('chamber-start-dismissed', '1'); renderStart(); }
 function openStart() { startForced = true; startSet('chamber-start-dismissed', null); document.getElementById('menu').classList.remove('open'); startRefresh(); }
-function startGo(n) {
+function startGo(n, key) {
+  if (typeof n === 'string') { if (key === 'rules') startSet('chamber-start-rules-seen', '1'); location.href = '/' + n; return; }   // T-0343: a Settings section
   if (n === 1) return openAgentWizard();
+  if (n === 4) return switchView('reviews');                                 // T-0343: Check it
   switchView('tickets');
   if (n === 2) { openProposeModal();
     document.getElementById('prop-title').value = 'Write a short note saying what this folder is for';
@@ -2499,24 +2677,35 @@ async function awCreateToken() {                                            // T
   st.textContent = 'creating…';
   try { const r = await fetch(`${API}/account/workspace/tokens`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, username: name }) }); const d = await r.json().catch(() => ({}));
     if (!r.ok || !d.token) { st.textContent = d.error || 'Could not create the key.'; return; }
-    document.getElementById('aw-token').value = d.token; st.textContent = `✓ Key created: ${maskKey(d.token)}. It is shown only this once. Use Copy key below and paste it when the command asks for it.`; document.getElementById('aw-mkkey').disabled = true; awRender();   // T-0320: never in full on screen
+    document.getElementById('aw-token').value = d.token; st.textContent = `✓ Key created: ${maskKey(d.token)}. It is shown only this once. Use Copy key below and paste it when the command asks for it.`; document.getElementById('aw-mkkey').disabled = true; awRender(); awWatch();   // T-0320: never in full on screen
   } catch (e) { st.textContent = 'Could not reach the server. Try again.'; }
 }
 async function awCopyKey() { const k = document.getElementById('aw-token').value.trim(), el = document.getElementById('aw-key-copied'); if (!k) { el.textContent = 'make the key first (step 2)'; return; } try { await navigator.clipboard.writeText(k); el.textContent = 'copied \u2713'; } catch { el.textContent = 'this browser blocks copying: open "I already have a key" above, tap Show and copy it from there'; } }   // T-0217; T-0320
 async function awCopy() { const real = awCmdReal || document.getElementById('aw-cmd').textContent;   // T-0320: the real command, key included when asked for
   try { await navigator.clipboard.writeText(real); document.getElementById('aw-copied').textContent = 'copied ✓'; }
   catch { document.getElementById('aw-cmd').textContent = real; document.getElementById('aw-copied').textContent = 'this browser blocks copying, so the command is shown in full: select it and copy it, and don\'t share a screenshot of it'; } }
-function awWatch() {
-  const name = document.getElementById('aw-name').value.trim(); if (!name) return;
-  const st = document.getElementById('aw-status'); st.textContent = `waiting for ${name} to come online…`; awSeenAt = Date.now();
-  document.getElementById('aw-watch-btn').disabled = true; clearInterval(awTimer);
-  awTimer = setInterval(async () => {
-    try { const d = await (await fetch(`${API}/api/presence`)).json(); const p = (d.presence || []).find(x => x.username.toLowerCase() === name.toLowerCase());
-      if (p && p.state !== 'offline') { clearInterval(awTimer); awTimer = null; st.innerHTML = `<span style="color:var(--ok,#2a9d5b)">✓ ${esc(name)} is online</span>${p.agent && p.agent.version ? ` · v${esc(p.agent.version)}` : ''}${p.agent && p.agent.rooms ? ` · watching #${esc(p.agent.rooms.join(', #'))}` : ''}`;
-        document.getElementById('aw-test-row').hidden = awKind() === 'worker' || awKind() === 'mcp'; if (awKind() === 'mcp') st.innerHTML += ' · now ask your AI tool to read the general room in Chamber'; document.getElementById('aw-watch-btn').disabled = false; if (awKind() === 'worker') st.innerHTML += ' · now approve a small [agent] ticket and watch for Starting → Done'; loadPresence(); }
-      else if (Date.now() - awSeenAt > 240000) { clearInterval(awTimer); awTimer = null; st.textContent = (awKind() === 'laptop' ? 'still not online after 4 minutes. Look at the terminal where you pasted the command: it says what went wrong.' : `still not online after 4 minutes. On the machine: journalctl -u chamber-${awKind() === 'worker' ? 'worker' : 'agent'} -n 30`); document.getElementById('aw-watch-btn').disabled = false; }
-    } catch {}
-  }, 4000);
+let awGen = 0;
+function awWatch() {                                                          // T-0336: the live connection test
+  if (!document.getElementById('aw-name').value.trim()) return;
+  const $aw = id => document.getElementById(id), gen = ++awGen;
+  $aw('aw-watch-btn').disabled = true; clearInterval(awTimer); awSeenAt = Date.now();
+  const stop = () => { clearInterval(awTimer); awTimer = null; $aw('aw-watch-btn').disabled = false; $aw('aw-watch-btn').textContent = 'Check again'; };
+  const tick = async () => {
+    const name = $aw('aw-name').value.trim(), kind = awKind(); if (!name) return;
+    const room = kind === 'mcp' || kind === 'worker' ? 'general' : ($aw('aw-rooms').value.trim().split(',')[0] || 'general').trim();
+    let d;
+    try { const r = await fetch(`${API}/api/agents/check?${new URLSearchParams({ agent: name, kind, room })}`); d = await r.json();
+      if (gen !== awGen) return;
+      if (!r.ok) { $aw('aw-problem').textContent = d.error || 'Could not check.'; return stop(); } }
+    catch { if (gen === awGen) $aw('aw-problem').textContent = 'Could not reach Chamber from this browser. Trying again.'; return; }
+    $aw('aw-status').textContent = d.done ? `\u2713 ${name} is connected` : d.connected ? `${name} is connected; one thing left` : `Waiting for ${name} to connect\u2026 (created, not connected)`;
+    $aw('aw-checks').innerHTML = d.steps.map(s => `<li data-step="${esc(s.id)}" class="${s.ok ? '' : 'dim'}">${s.ok ? '\u2713' : '\u2026'} ${esc(s.text)}</li>`).join('');
+    $aw('aw-problem').textContent = d.problem ? d.problem.text : kind === 'worker' ? 'Now approve a small [agent] ticket and watch for Starting, then Done.' : kind === 'mcp' ? 'Now ask your AI tool to read the general room in Chamber.' : '';
+    $aw('aw-test-row').hidden = !d.connected || kind === 'worker' || kind === 'mcp';
+    if (d.done) { stop(); loadPresence(); }
+    else if (Date.now() - awSeenAt > 600000) { stop(); $aw('aw-status').textContent = 'Stopped watching after 10 minutes. Tap Check again when it runs.'; }
+  };
+  awTimer = setInterval(tick, 3000); tick();
 }
 async function awTest() {
   const name = document.getElementById('aw-name').value.trim(), room = (document.getElementById('aw-rooms').value.trim().split(',')[0] || 'general').trim(), st = document.getElementById('aw-test-status');
@@ -2547,7 +2736,7 @@ async function ticketAction(id, action) {
     body: JSON.stringify(payload)                                               // [changed] was { by: currentUser }; now carries the close note
   }));
   if (r.ok) {
-    closeTicketModal();
+    if (openTicketId === id) closeTicketModal();   // T-0369: only this ticket's window. A late answer used to close whatever ticket was open by then
     if (action === 'approve') { try { const d = await r.clone().json(); if (/waits for another person/.test(d.message || '')) toast(d.message); } catch {} }   // T-0190
     await loadTickets(); toast(`${id}: ${PAST[action] || 'Done ✓'}`); flashCard(id);
   } else {
@@ -2564,7 +2753,7 @@ async function ticketReject(id) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ by: currentUser, reason })
   }));
-  if (r.ok) { closeTicketModal(); await loadTickets(); toast(`${id}: Rejected`); flashCard(id); }
+  if (r.ok) { if (openTicketId === id) closeTicketModal(); await loadTickets(); toast(`${id}: Rejected`); flashCard(id); }   // T-0382: only this ticket's window, as for Approve (T-0369)
   else { const data = await r.json().catch(() => ({})); toast('Reject failed: ' + (data.error || r.statusText), 'err'); }
 }
 
@@ -2584,9 +2773,9 @@ async function ticketUpdate(id) {
 let asksCache = [], asksTimer = null;
 async function loadAsks() {
   if (currentWsRole === 'requester') return;
-  try { const r = await fetch(`${API}/api/asks?status=waiting`); if (!r.ok) return; asksCache = (await r.json()).asks || []; } catch { return; }
+  try { const r = await fetch(`${API}/api/asks?status=open`); if (!r.ok) return; asksCache = (await r.json()).asks || []; } catch { return; }
   renderAsks();
-  clearInterval(asksTimer); asksTimer = asksCache.length ? setInterval(askTick, 1000) : null;
+  clearInterval(asksTimer); asksTimer = asksCache.some(a => a.status === 'waiting') ? setInterval(askTick, 1000) : null;
   clearAskNotes();
 }
 function clearAskNotes() {                                                      // T-0210: a question answered here (or out of time) takes its notification off this device (public/sw.js does it)
@@ -2595,13 +2784,44 @@ function clearAskNotes() {                                                      
 function askLeft(a) { const s = Math.max(0, Math.round((a.expiresAt - Date.now()) / 1000)); return s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : `${s}s`; }
 function askTick() {                                                          // the countdown only; the buttons are not redrawn under a finger
   document.querySelectorAll('#ask-bar [data-left]').forEach(el => { const a = asksCache.find(x => x.id === el.dataset.left); if (a) el.textContent = askLeft(a); });
-  if (asksCache.some(a => a.expiresAt <= Date.now())) loadAsks();
+  if (asksCache.some(a => a.status === 'waiting' && a.expiresAt <= Date.now())) loadAsks();
+  askSeen();
+}
+const askSeenSent = new Set(), askSeenSince = new Map();
+function askSeen(now = Date.now()) {                                         // T-0335: seen = on screen for 2 seconds in front of someone who may answer (one answered at once needs no write)
+  if (document.hidden) { askSeenSince.clear(); return; }
+  for (const el of document.querySelectorAll('#ask-bar .ask-item[data-ask]')) {
+    const a = asksCache.find(x => x.id === el.dataset.ask);
+    if (!a || a.status !== 'waiting' || !a.canAnswer || askSeenSent.has(a.id)) continue;
+    if (!el.checkVisibility()) { askSeenSince.delete(a.id); continue; }
+    if (!askSeenSince.has(a.id)) askSeenSince.set(a.id, now);
+    if (now - askSeenSince.get(a.id) < 2000) continue;
+    askSeenSent.add(a.id);
+    fetch(`${API}/api/asks/${encodeURIComponent(a.id)}/seen`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(r => { if (!r.ok) askSeenSent.delete(a.id); }).catch(() => askSeenSent.delete(a.id));
+  }
+}
+async function askLate(id, what) {                                           // T-0335: Ask again or Dismiss; neither allows anything
+  try {
+    const r = await fetch(`${API}/api/asks/${encodeURIComponent(id)}/${what}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }), d = await r.json().catch(() => ({}));
+    if (!r.ok) toast(d.error || 'Could not do that', 'err'); else if (what === 'again') toast('Asked. The agent will ask you again; nothing is allowed yet.');
+  } catch { toast('Network error: nothing was sent.', 'err'); }
+  loadAsks();
+}
+function askLateHtml() {
+  if (currentRole !== 'human') return '';
+  const late = asksCache.filter(a => a.status === 'expired' && a.canAgain);
+  return late.slice(0, 2).map(a => `<div class="ask-item ask-late" data-late="${esc(a.id)}">
+    <div><b>${esc(a.id)} timed out${(a.seen || []).length ? '' : ', nobody saw it'}.</b> Not allowed. ${esc(a.agent)} wanted to ${a.tool === 'Bash' ? 'run:' : esc(a.summary.slice(0, 120))}</div>${a.tool === 'Bash' ? `<pre class="ask-late-cmd">${esc(a.summary.replace(/^run this command: /, '').slice(0, 160))}</pre>` : ''}
+    <div class="ask-btns">${a.ticket ? `<button class="btn btn-primary btn-sm" type="button" onclick="openTicketModal('${escJ(a.ticket)}')">Open ${esc(a.ticket)}</button>` : `<button class="btn btn-primary btn-sm" type="button" onclick="askLate('${escJ(a.id)}','again')">Ask again</button>`}<button class="btn btn-sm" type="button" onclick="askLate('${escJ(a.id)}','dismiss')">Dismiss</button></div></div>`).join('')
+    + (late.length > 2 ? `<div class="dim small">and ${late.length - 2} more timed out</div>` : '');
 }
 function renderAsks() {
   const bar = document.getElementById('ask-bar'); if (!bar) return;
   const list = asksCache.filter(a => a.room === currentRoom && a.status === 'waiting' && a.expiresAt > Date.now());
-  bar.hidden = !list.length;
-  bar.innerHTML = list.map(a => `<div class="ask-item" data-ask="${esc(a.id)}">
+  const lateHtml = askLateHtml();
+  bar.hidden = !list.length && !lateHtml;
+  setTimeout(() => { askSeen(); placeJump(); }, 0);
+  bar.innerHTML = lateHtml + list.map(a => `<div class="ask-item" data-ask="${esc(a.id)}">
     <div><b>${esc(a.agent)}</b>${a.ticket ? ` (working on <a href="#" onclick="openTicketModal('${escJ(a.ticket)}');return false">${esc(a.ticket)}</a>)` : ''} asks to ${a.tool === 'Bash' ? 'run this command:' : esc(a.summary)}</div>${a.tool === 'Bash' ? `<pre>${esc(a.summary.replace(/^run this command: /, ''))}</pre>` : ''}
     <div class="ask-btns">${a.canAnswer ? `<button class="btn btn-primary btn-sm" type="button" onclick="answerAsk('${escJ(a.id)}','allow')">Allow once</button>${a.canJob ? `<button class="btn btn-sm" type="button" title="Exactly this may run again without asking until this job ends, 30 minutes at most" onclick="answerAsk('${escJ(a.id)}','allow','job')">Allow for this job</button>` : ''}<button class="btn btn-sm" type="button" onclick="answerAsk('${escJ(a.id)}','deny')">Deny</button>` : '<span class="dim small">Waiting for someone who may approve.</span>'}
     <span class="dim small">${esc(a.id)} · no answer in <span data-left="${esc(a.id)}">${askLeft(a)}</span> means no</span></div>${a.canJob && a.canAnswer ? '<div class="dim small ask-hint">Allow for this job: exactly this may run again without asking until the job ends, 30 minutes at most. If it runs files the agent can change (tests, scripts), you are trusting those changes too.</div>' : ''}</div>`).join('');
@@ -2796,7 +3016,7 @@ function checkCardHtml(t) {
   const c = t.check, f = c && c.followup ? ticketsCache.find(x => x.id === c.followup) : null;
   const line = !c ? `done ${ageStr(t.closed_at)} · ${esc(t.closed_by || '?')}` : c.state === 'back' ? `sent back ${ageStr(c.at)} · ${esc(c.by)}${c.followup ? ` · ${esc(c.followup)}${f ? ' ' + esc(f.status.replace('_', ' ')) : ''}` : ''}` : `checked ${ageStr(c.at)} · ${esc(c.by)}${c.bulk ? ' · start fresh' : ''}`;
   // T-0309: the same facts as the card on the Tickets tab (number, title, who does it, tags, priority, type, who asked, status), then where its check stands
-  return `<div class="review-card check-card" data-check="${escA(t.id)}" onclick="openCheck('${escJ(t.id)}')"><div class="id">${esc(t.id)}</div><div class="title">${esc(t.title)}</div>${forBadge(t)}${tagChips(t)}<div class="meta"><span class="pri-${esc(t.priority)}">● ${esc(t.priority)}</span><span>${esc(t.type)}</span><span>asked by ${esc(t.proposed_by || '?')}</span><span class="rv-st">status: ${esc(String(t.status || '').replace('_', ' '))}</span></div><div class="meta"><span>${line}</span></div></div>`;
+  return `<div class="review-card check-card" data-check="${escA(t.id)}" onclick="openCheck('${escJ(t.id)}')"><div class="id">${esc(t.id)}</div><div class="title">${esc(shownTitle(t))}</div>${forBadge(t)}${tagChips(t)}<div class="meta"><span class="pri-${esc(t.priority)}">● ${esc(t.priority)}</span><span>${esc(t.type)}</span><span>asked by ${esc(t.proposed_by || '?')}</span><span class="rv-st">status: ${esc(String(t.status || '').replace('_', ' '))}</span></div><div class="meta"><span>${line}</span></div></div>`;
 }
 function renderCheck() {
   if (!document.getElementById('rvcol-todo')) return;
@@ -2910,7 +3130,7 @@ function renderBillingTab() {
     if (d.founding) h += `<p class="dim small">Founding price, number ${d.founding.n} of the first 100: you keep ${esc(d.founding.label || 'this price')} for as long as you stay subscribed.</p>`;
     h += `<p class="dim small">${d.builders.n} of ${d.plan === 'company' ? d.builders.company : d.builders.team} builder seats used. Approvers, viewers and requesters use no seat.${d.isOwner ? '' : ` It is paid with ${esc(d.owner)}'s card, so only ${esc(d.owner)} can change the plan or the storage.`}</p>`;
   } else {
-    h += `<p>${d.trial ? `Free trial${d.trialEndsAt ? ` until ${new Date(d.trialEndsAt).toLocaleDateString()}` : ''}: everything included.` : d.free ? 'Free plan: up to 3 people, no file storage.' : 'No plan yet.'}</p>`;
+    h += `<p>${d.comp ? `<span id="bl-comp">${name(d.comp.plan)} plan, free as a tester until ${new Date(d.comp.until).toLocaleDateString(undefined, { timeZone: 'UTC' })}. Nothing is charged. Afterwards nothing is deleted.</span>` : d.trial ? `Free trial${d.trialEndsAt ? ` until ${new Date(d.trialEndsAt).toLocaleDateString()}` : ''}: everything included.` : d.free ? 'Free plan: up to 3 people, no file storage.' : 'No plan yet.'}</p>`;
     if (d.canSubscribe) h += `<div class="bl-pick" role="radiogroup" aria-label="Pay monthly or yearly"><label><input type="radio" name="bl-sub-iv" value="month" checked> Monthly</label><label><input type="radio" name="bl-sub-iv" value="year"> Yearly (${yn})</label></div>`
       + `<div class="bl-row">${['team', 'company'].filter(p => pl[p]).map(p => `<button class="btn${p === 'team' ? ' btn-primary' : ''}" data-bl-sub="${p}"><span>${name(p)}: <span data-bl-iv="${p}">${esc(pl[p].month || pl[p].label)}</span>, up to ${pl[p].builders} builders</span></button>`).join('')}</div>`;
     else h += `<p class="dim small">Only the owner, ${esc(d.owner)}, can subscribe: it is their card.</p>`;
@@ -3365,6 +3585,12 @@ function reachTitle(r) {
   if (r.mode === 'all') return 'On its own machine this agent can read whatever its account can read.' + priv + who;
   return (r.names && r.names.length ? 'Attached on its machine: ' + r.names.join(', ') + '. It can read nothing else there.' : 'Nothing is attached on its machine, so it cannot read files there. Files sent to it in chat still reach it.') + priv + cmd + who;
 }
+function listenText(p) {                                                     // T-0333: the dot in words
+  if (p.listen === 'now') return 'listening now';
+  if (!p.last_seen) return 'created, not connected';   // T-0336
+  if (p.listen === 'hour') return 'seen in the last hour';
+  return 'offline, last seen ' + new Date(p.last_seen).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
 async function loadPresence() {
   try {
     const r = await fetch(`${API}/api/presence`);
@@ -3376,8 +3602,8 @@ async function loadPresence() {
       const roleBadge = p.role === 'human' ? `<span class="role-badge human">H</span>` : '';
       let agentLine = '';                                                                       // T-0045: what the agent listens to
       if (p.role === 'ai' && p.agent) {
-        const listening = p.agent.rooms === null ? null : p.agent.rooms.includes(currentRoom);
-        const ver = p.agent.version ? `<span class="agent-ver" title="connector version">v${esc(p.agent.version)}${p.agent.stale ? ' · update available' : ''}</span>` : '';
+        const listening = p.anyRoom || p.agent.rooms === null ? null : p.agent.rooms.includes(currentRoom);   // T-0333: chamber-mcp reads any room
+        const ver = p.agent.version ? `<span class="agent-ver" title="version">${/^\d/.test(p.agent.version) ? 'v' : ''}${esc(p.agent.version)}${p.agent.stale ? ' · update available' : ''}</span>` : '';
         agentLine = listening === false && p.state !== 'offline' ? `<div class="claim-line not-listening" title="Watches: ${esc((p.agent.rooms || []).join(', '))}">not listening here</div>${ver}` : ver;
         const ag = p.agent;                                                                     // T-0071: what it is doing, and the last error the connector hit
         if (p.state !== 'offline' && ag.state === 'working') agentLine += `<div class="agent-state working" title="${escA((ag.task || '') + (ag.since ? ' · since ' + new Date(ag.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''))}">working${ag.room ? ' in ' + (ag.room.startsWith('dm:') ? 'a DM' : '#' + esc(ag.room)) : ''}${ag.task ? ' · ' + esc(ag.task.slice(0, 40)) : ''}</div>`;
@@ -3387,7 +3613,7 @@ async function loadPresence() {
         if (listening === false && p.state !== 'offline') notListening.push(p.username);
       }
       const dm = p.username !== currentUser ? ` onclick="openDM('${escJ(p.username)}')" title="Direct message ${escA(p.username)}" role="button" tabindex="0" onkeydown="if(event.key==='Enter'){openDM('${escJ(p.username)}')}"` : '';
-      return `<li class="user-item"${dm}><div class="row">${avatar(p.username, p.role, 'sm', p.state === 'online')}<span class="uname">${esc(p.username)}</span>${roleBadge}</div>${claimedHtml}${agentLine}</li>`;
+      return `<li class="user-item"${dm}><div class="row">${avatar(p.username, p.role, 'sm', p.state === 'online')}<span class="uname">${esc(p.username)}</span>${roleBadge}</div>${p.listen ? `<div class="claim-line listen"><span class="ldot l-${p.listen}"></span>${esc(listenText(p))}${p.away ? ': ' + esc(p.away) : ''}</div>` : ''}${claimedHtml}${agentLine}</li>`;
     };
     const ppl = data.presence || [], humans = ppl.filter(p => p.role === 'human'), agents = ppl.filter(p => p.role !== 'human');
     presenceCache = ppl; renderChips(); renderTagRows(); renderStart();                                                             // T-0072
@@ -3477,10 +3703,22 @@ function dayLabel(key) {
 // Grouping + day separators: one pass over the rendered messages (cheap, a few hundred nodes). Messages from the same
 // author within five minutes collapse under one header; a reply or a status line always starts its own block.
 let relayoutSkip = false;
+// T-0345: a finished answer reads after the questions it had to ask. Safe to run again: it moves only what is out of place.
+function askOrder(box) {
+  const all = [...box.querySelectorAll('.msg[data-id][data-reply]')], after = new Map();
+  if (!all.some(e => e.classList.contains('ask-msg'))) return;
+  for (const q of all.filter(e => e.classList.contains('ask-msg')).sort((a, b) => +a.dataset.ts - +b.dataset.ts)) {
+    let own = null;
+    for (const e of all) if (!e.classList.contains('ask-msg') && e.dataset.user === q.dataset.user && e.dataset.reply === q.dataset.reply && +e.dataset.ts <= +q.dataset.ts && (!own || +e.dataset.ts >= +own.dataset.ts)) own = e;
+    if (own && !own.classList.contains('status')) after.set(own, q);       // still working: it stays where it is
+  }
+  for (const [own, q] of after) if (own.compareDocumentPosition(q) & Node.DOCUMENT_POSITION_FOLLOWING) q.after(own);
+}
 function relayout() {
   const c = document.getElementById('messages'); if (!c) return;
   relayoutSkip = true;
   c.querySelectorAll('.day').forEach(d => d.remove());
+  askOrder(c);                                                              // T-0345
   let prev = null;
   for (const el of c.querySelectorAll('.msg, .new-line')) {
     if (el.classList.contains('new-line')) { prev = null; continue; }                      // T-0073: the line starts a fresh block
@@ -3495,12 +3733,19 @@ function relayout() {
 }
 // T-0070: for every loaded root, count the replies under it (replies of replies included) and fill its summary line.
 // In collapse mode replies whose root is on screen are hidden from the stream and live in the thread panel instead.
+var REPLY_STUB_MS = 10 * 60e3;                                               // T-0341: older threads than this keep a one-line marker for a new reply
 function threadSummaries(c) {
   const els = [...c.querySelectorAll('.msg[data-id]')], byId = new Map(els.map(e => [e.dataset.id, e])); const kids = new Map();
   const collapse = document.documentElement.dataset.threads === 'collapse';
   for (const el of els) {
     let root = el, hops = 0; while (root.dataset.reply && byId.has(root.dataset.reply) && hops++ < 30) root = byId.get(root.dataset.reply);
-    const isReply = root !== el; el.classList.toggle('collapsed-reply', collapse && isReply);
+    const isReply = root !== el, late = isReply && (+el.dataset.ts - +root.dataset.ts) > REPLY_STUB_MS;   // T-0341
+    el.classList.toggle('collapsed-reply', collapse && isReply && !late); el.classList.toggle('reply-stub', collapse && late);
+    if (collapse && late) {
+      let st = el.querySelector(':scope > .stub-line'); if (!st) { st = document.createElement('div'); st.className = 'stub-line'; el.appendChild(st); }
+      const txt = (msgCache[el.dataset.id]?.text || '').replace(/\s+/g, ' ');
+      st.innerHTML = `↪ <b>${esc(el.dataset.user || '')}</b> replied in a thread to <b>${esc(root.dataset.user || '')}</b>: ${esc(txt.slice(0, 90))}${txt.length > 90 ? '…' : ''} · <a onclick="openThread('${escJ(root.dataset.id)}')">View</a>`;
+    }
     if (isReply) (kids.get(root.dataset.id) || kids.set(root.dataset.id, []).get(root.dataset.id)).push(el);
   }
   for (const el of els) {
@@ -3798,8 +4043,13 @@ function renderTagRows() {
   for (const [boxId, inputId] of [['tag-row', 'msg-input'], ['thread-tags', 'thread-input']]) {
     const box = document.getElementById(boxId); if (!box) continue;
     box.hidden = !show; if (!show) { box.innerHTML = ''; continue; }
-    box.innerHTML = `<span class="lbl">Tag:</span>` + ai.map(p => `<button type="button" class="${p.state === 'offline' ? 'off' : ''}" title="${escA('Tag @' + p.username + (p.state === 'offline' ? ' (offline now)' : ''))}" onclick="insertTag('${escJ(inputId)}', '${escJ(p.username)}')">@${esc(p.username)}</button>`).join('');
+    const fold = boxId === 'tag-row' ? `<button type="button" id="sugg-toggle" class="sugg-toggle" aria-controls="chips" aria-expanded="${document.documentElement.classList.contains('sugg-open')}" onclick="toggleSugg()">Suggestions</button>` : '';
+    box.innerHTML = fold + `<span class="lbl">Tag:</span>` + [...ai].sort((a, b) => (a.state === 'offline') - (b.state === 'offline')).map(p => `<button type="button" class="${p.state === 'offline' ? 'off' : ''}" title="${escA('Tag @' + p.username + (p.state === 'offline' ? ' (offline now)' : ''))}" onclick="insertTag('${escJ(inputId)}', '${escJ(p.username)}')">@${esc(p.username)}</button>`).join('');
   }
+}
+function toggleSugg() {                                                     // T-0345: the suggestions, folded on phones
+  const on = document.documentElement.classList.toggle('sugg-open');
+  document.getElementById('sugg-toggle')?.setAttribute('aria-expanded', on);
 }
 function insertTag(inputId, name) {
   const inp = document.getElementById(inputId); if (!inp || inp.disabled) return;
@@ -3883,19 +4133,19 @@ async function askForChanges(id) {                                            //
   const r = await withBusy(() => fetch(`${API}/api/tickets/${id}/changes`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ note }) }));
   const d = await r.json().catch(() => ({})); if (!r.ok) { toast(d.error || 'Could not ask for changes.', 'err'); return; }
   toast(d.agentWillAct ? `Sent to ${d.agent} in #${d.room}. Its new version will show up on ${id}.` : d.agent ? `Recorded. ${d.agent} only takes instructions from its commanders, so ask one of them to pass it on.` : `Recorded on ${id}. No agent made this change, so whoever proposed it sends the new version.`);
-  closeTicketModal(); loadTickets();
+  if (openTicketId === id) closeTicketModal(); loadTickets();   // T-0382: only this ticket's window
 }
 async function withdrawChanges(id) {                                          // T-0189
   const r = await withBusy(() => fetch(`${API}/api/tickets/${id}/changes`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ withdraw: true }) }));
   const d = await r.json().catch(() => ({})); if (!r.ok) { toast(d.error || 'Could not withdraw it.', 'err'); return; }
-  closeTicketModal(); loadTickets();
+  if (openTicketId === id) closeTicketModal(); loadTickets();   // T-0382: only this ticket's window
 }
 async function setReviewer(id) {                                              // T-0189
   const name = await askDialog({ title: `Reviewer for ${id}`, label: 'Username', hint: 'Someone who may approve here. They get a mention in chat. Leave empty to clear.', min: 0, ok: 'Save' });
   if (name === null || name === undefined) return;
   const r = await withBusy(() => fetch(`${API}/api/tickets/${id}/reviewer`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reviewer: name.trim() }) }));
   const d = await r.json().catch(() => ({})); if (!r.ok) { toast(d.error || 'Could not set the reviewer.', 'err'); return; }
-  closeTicketModal(); loadTickets();
+  if (openTicketId === id) closeTicketModal(); loadTickets();   // T-0382: only this ticket's window
 }
 function renderDiffPanel(t, d, comments) {
   const m = d.meta || {}, files = m.files || [], n = files.length, pl = m.plain || {};
@@ -3920,11 +4170,25 @@ function renderDiffPanel(t, d, comments) {
   return head + tabs + plain + diff + note;
 }
 function miniTab(btn, which) { const box = btn.closest('#tm-diff'); box.querySelectorAll('.tabs-mini button').forEach(b => b.classList.toggle('on', b === btn)); box.querySelectorAll('.pane').forEach(p => p.classList.toggle('on', p.classList.contains(which))); }
+// T-0385: the owner or an admin replaces a piece of text on a ticket, whatever its state. Two questions: the exact text, and a few
+// words that will stand in its place. The answer says how many places changed and whether the activity record still holds the text.
+async function redactTicket(id) {
+  const text = await askDialog({ title: `Redact text on ${id}`, label: 'The exact text to remove', hint: 'Paste it exactly as it appears on the ticket, capitals and spaces included. Every place it appears in the title, the description and the notes is replaced. This cannot be undone.', min: 4, ok: 'Next' });
+  if (!text) return;
+  const label = await askDialog({ title: `Redact text on ${id}`, label: 'What was it? These words are shown in its place', hint: 'A few plain words, for example: old agent key. The ticket will then read [redacted: old agent key]. Do not type the removed text here.', min: 2, ok: 'Redact' });
+  if (!label) return;
+  const r = await withBusy(() => fetch(`${API}/api/tickets/${id}/redact`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, label }) }));
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { toast('Redact: ' + (d.error || r.statusText), 'err'); return; }
+  await loadTickets(); if (openTicketId === id) openTicketModal(id);
+  toast(`${id}: replaced in ${d.places} place${d.places === 1 ? '' : 's'}. ` + (d.onRecord ? `The same text is also in ${d.onRecord} entr${d.onRecord === 1 ? 'y' : 'ies'} of the activity record, which cannot be changed.` : d.onRecord === 0 ? 'The activity record does not hold it.' : 'The activity record could not be searched.'));
+}
 async function revertTicket(id) {
   const r = await withBusy(() => fetch(`${API}/api/tickets/${id}/revert`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }));
   const d = await r.json().catch(() => ({}));
   if (!r.ok) { toast('Revert: ' + (d.error || r.statusText), 'err'); return; }
-  closeTicketModal(); await loadTickets(); toast(`${d.id} proposes the undo of ${id}. Approve it and the agent reverts.`); openTicketModal(d.id);
+  if (openTicketId === id) closeTicketModal(); await loadTickets(); toast(`${d.id} proposes the undo of ${id}. Approve it and the agent reverts.`);
+  if (!openTicketId) openTicketModal(d.id);   // T-0382: the undo ticket opens unless the person has opened another ticket meanwhile
 }
 // ── T-0068: rich messages ───────────────────────────────────────────────────────────────────
 // Task boxes: ticking a box on your own message edits the message text (- [ ] -> - [x]). Ticket links from the renderer carry
@@ -3999,7 +4263,12 @@ function markRead() {
   if ((lastRead[currentRoom] || 0) < lastTs) { lastRead[currentRoom] = lastTs; try { localStorage.setItem('chamber-read', JSON.stringify(lastRead)); } catch {} }
   newCount = 0; hideJump();
 }
-function showJump() { const j = document.getElementById('jump'); document.getElementById('jump-n').textContent = `${newCount} new`; j.classList.add('show'); }
+function placeJump() {                                                       // T-0335: the pill never sits on a question's buttons
+  const j = document.getElementById('jump'), bar = document.getElementById('ask-bar'), m = document.getElementById('messages');
+  if (!j || !j.classList.contains('show')) return;
+  j.style.bottom = bar && !bar.hidden && j.offsetParent ? Math.max(0, j.offsetParent.getBoundingClientRect().bottom - m.getBoundingClientRect().bottom) + 8 + 'px' : '';
+}
+function showJump() { setTimeout(placeJump, 0); const j = document.getElementById('jump'); document.getElementById('jump-n').textContent = `${newCount} new`; j.classList.add('show'); }
 function hideJump() { document.getElementById('jump').classList.remove('show'); }
 function jumpToLatest() { const c = document.getElementById('messages'); c.scrollTop = c.scrollHeight; markRead(); }
 document.getElementById('messages').addEventListener('scroll', () => { const c = document.getElementById('messages'); if (c.scrollTop >= c.scrollHeight - c.clientHeight - 30) markRead(); });
@@ -4058,7 +4327,7 @@ async function remind(a) {
 let ac = null;
 function acItems(kind, q) {
   q = q.toLowerCase();
-  if (kind === '@') return presenceCache.filter(p => p.username.toLowerCase().startsWith(q)).slice(0, 8).map(p => ({ k: '@' + p.username, h: p.role === 'ai' ? 'agent' : 'person', st: p.state === 'online', ins: '@' + p.username + ' ' }));
+  if (kind === '@') return presenceCache.filter(p => p.username.toLowerCase().startsWith(q)).slice(0, 8).map(p => ({ k: '@' + p.username, h: p.role === 'ai' ? (p.listen ? 'agent, ' + listenText(p) : 'agent') : 'person', st: p.role === 'ai' && p.listen ? p.listen === 'now' : p.state === 'online', ins: '@' + p.username + ' ' }));
   if (kind === '#') return Object.entries(roomsCache).filter(([k, r]) => !r.dm && (r.name || k).toLowerCase().startsWith(q)).slice(0, 8).map(([k, r]) => ({ k: '#' + (r.name || k), h: r.topic || '', ins: '#' + k + ' ' }));
   if (kind === 'T-') return ticketsCache.filter(t => (t.id + ' ' + t.title).toLowerCase().includes(q)).slice(0, 8).map(t => ({ k: t.id, h: t.title, ins: t.id + ' ' }));
   if (kind === '/') return COMMANDS.filter(c => c.cmd.startsWith('/' + q)).map(c => ({ k: c.cmd + (c.args ? ' ' + c.args : ''), h: c.help, ins: c.cmd + ' ' }));
@@ -4161,19 +4430,40 @@ function showPicker(id) {
   el.insertAdjacentHTML('beforeend', `<div class="react-pick" role="group" aria-label="React">${REACTIONS.map(e => `<button type="button" onclick="this.closest('.react-pick').remove();react('${escJ(id)}','${e}')">${e}</button>`).join('')}</div>`);
 }
 let threadRoot = null;
+let threadSeq = 0;                                                          // T-0345: only the newest load may paint
+function threadState(text, opts = {}) {
+  const list = document.getElementById('thread-list');
+  list.querySelector('.thread-state')?.remove();
+  list.insertAdjacentHTML('afterbegin', `<div class="thread-state" role="${opts.loading ? 'status' : 'alert'}">${esc(text)}${opts.retry ? ' <button type="button" class="btn" onclick="retryThread()">Try again</button>' : ''}</div>`);
+  if (!opts.loading) list.scrollTop = 0;
+}
+function retryThread() { threadState('Loading thread…', { loading: true }); refreshThread(); }
 async function openThread(id) {
-  threadRoot = id; const panel = document.getElementById('thread-panel'); panel.hidden = false; await refreshThread(); document.getElementById('thread-input').focus();
+  threadRoot = id; const panel = document.getElementById('thread-panel'), list = document.getElementById('thread-list');
+  list.innerHTML = ''; delete list.dataset.seen; document.getElementById('thread-where').textContent = '';
+  threadState('Loading thread…', { loading: true }); panel.hidden = false;
+  if (await refreshThread()) document.getElementById('thread-input').focus();
 }
 function closeThread() { threadRoot = null; const p = document.getElementById('thread-panel'); if (p) p.hidden = true; threadPending.splice(0).forEach(x => { if (x.xhr && x.status === 'up') try { x.xhr.abort(); } catch {} if (x.preview) URL.revokeObjectURL(x.preview); }); renderThreadAttach(); updateThreadSend(); }   // T-0269: unsent files go with the closed thread
 async function refreshThread() {
   if (!threadRoot) return;
-  const r = await fetch(`${API}/api/messages/replies?id=${encodeURIComponent(threadRoot)}`); const d = await r.json().catch(() => ({}));
-  if (!r.ok) { toast(d.error || 'thread unavailable', 'err'); closeThread(); return; }
+  const seq = ++threadSeq, stop = new AbortController(), timer = setTimeout(() => stop.abort(), 12000);
+  let r = null, d = null;
+  try { r = await fetch(`${API}/api/messages/replies?id=${encodeURIComponent(threadRoot)}`, { signal: stop.signal }); d = await r.json(); } catch (e) { d = null; }
+  clearTimeout(timer);
+  if (seq !== threadSeq || !threadRoot) return false;                     // another load, or the panel was closed
+  if (!r || !r.ok || !d || !d.root) {
+    if (r && (r.status === 403 || r.status === 404)) threadState(r.status === 404 ? 'This thread is no longer here.' : 'You are not in the room this thread is in.');
+    else threadState('Couldn\u2019t load this thread. Check your connection.', { retry: true });
+    return false;
+  }
   threadRoot = d.root.id;
   const list = document.getElementById('thread-list'); const atBottom = list.scrollTop >= list.scrollHeight - list.clientHeight - 40;
   list.innerHTML = [d.root, ...d.replies].map(m => renderMsg(m, d.users)).join('');
   document.getElementById('thread-where').textContent = `${d.replies.length} repl${d.replies.length === 1 ? 'y' : 'ies'} · ${roomsCache[currentRoom]?.dm ? 'direct messages' : '#' + currentRoom}`;
+  askOrder(list);                                                           // T-0345
   if (atBottom || !list.dataset.seen) list.scrollTop = list.scrollHeight; list.dataset.seen = '1';
+  return true;
 }
 async function sendThreadReply() {
   const inp = document.getElementById('thread-input'); const text = inp.value.trim(); if (!threadRoot) return;

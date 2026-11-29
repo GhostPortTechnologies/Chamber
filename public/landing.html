@@ -2,7 +2,7 @@
 <html lang="en">
 <head><script>try{var h=document.documentElement,l=localStorage;h.dataset.theme=l.getItem('chamber-theme')||'dark';h.dataset.size=l.getItem('chamber-size')||'normal';h.dataset.density=l.getItem('chamber-density')||'cozy'}catch(e){}</script>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Chamber: AI speed for developers, approvals and a record for the business</title>
 <link rel="manifest" href="/manifest.json">
 <meta name="theme-color" content="#0a0d0b">
@@ -14,7 +14,7 @@
 <meta property="og:image" content="https://chamber.ghostporttechnologies.com/og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <!-- Landing, sign-up, login and billing for Chamber. One page; the path (/, /signup, /login, /billing) picks the view.
-     Served by accounts.js. SPDX-License-Identifier: AGPL-3.0-only. Copyright (C) 2026 GhostPort Technologies -->
+     Served by accounts.js. SPDX-License-Identifier: FSL-1.1-ALv2. Copyright (C) 2026 GhostPort Technologies -->
 <style>
   :root {
     --bg: #0a0c0b; --surface: #101412; --surface-2: #161b18; --line: #232a26; --line-strong: #303934;
@@ -138,7 +138,7 @@
   .real figure { margin: 0; min-width: 0; } .real img { display: block; width: 100%; height: auto; border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: #0a0c0b; }
   .real figcaption { color: var(--dim); font-size: 13px; line-height: 1.5; margin-top: 8px; } .real figcaption b { color: var(--text); font-weight: 600; }
   .shots-note { color: var(--dim); font-size: 12.5px; margin: 0 0 8px; }
-  .msg { margin-top: 12px; font-size: 13px; min-height: 1.2em; } .msg.err { color: var(--danger); } .msg.ok { color: var(--accent); }
+  .msg { margin-top: 12px; font-size: 13px; min-height: 1.2em; } #ct-msg:empty { margin-top: 0; min-height: 0; } .msg.err { color: var(--danger); } .msg.ok { color: var(--accent); }
   .alt { margin-top: 18px; font-size: 13px; color: var(--dim); text-align: center; }
   .status { display: grid; grid-template-columns: max-content 1fr; gap: 8px 18px; font-size: 13.5px; margin: 14px 0 18px; } .status dt { color: var(--dim); } .status dd { margin: 0; min-width: 0; }
   .wrap-any { overflow-wrap: anywhere; word-break: break-all; }
@@ -151,6 +151,8 @@
   .meta-block { margin-top: 10px; font-size: 12px; }
   .box { margin-top: 16px; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg); }
   .sec-block { margin-top: 18px; }
+  .saved-note { margin-left: 8px; font-size: 12px; color: var(--accent); } .saved-note.err { color: var(--danger); }   /* T-0378: said beside the thing that changed */
+  .confirm-inline { display: inline-flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; font-size: 13px; } .confirm-inline .confirm-text { flex: 1 1 220px; min-width: 0; }
   /* T-0313: the Account page as Settings with a menu (layout A). setupSettings() puts each section in a card (.set-card, with
      its group) and the cards in #set-main; #set-nav lists the six groups and only the chosen group's cards show. */
   #billing-box.set-on { max-width: 1040px; display: flex; align-items: flex-start; gap: 28px; }
@@ -186,6 +188,23 @@
     #billing-box.set-on:not([data-show]) #set-main > :not(.alt) { display: none; }
     .set-card { padding: 16px 14px; }
   }
+  .sops, .sop-presets, .sop-hist-list { list-style: none; padding: 0; margin: 6px 0; } .sop, .sop-presets li { padding: 8px 0; border-bottom: 1px solid var(--line); } .sop.off { opacity: .6; }   /* T-0342 */
+  .sop-text { white-space: pre-wrap; margin: 4px 0; } .sop-acts { float: right; } .sop-area { width: 100%; }
+  .pn-devs, .pn-gone { list-style: none; padding: 0; margin: 6px 0; } .pn-dev { padding: 8px 0; border-bottom: 1px solid var(--line); } .pn-dev .pn-rm { float: right; }   /* T-0335 */
+  #set-nav [data-go="ai"].warn::after { content: ' !'; color: var(--red, #ff5c7a); font-weight: 700; }
+  #health-box table { width: 100%; border-collapse: collapse; } #health-box th, #health-box td { text-align: left; padding: 6px 4px; font-size: 12px; vertical-align: top; overflow-wrap: normal; word-break: normal; }
+  #health-box td:first-child, #health-box td[data-l="Last error"] { overflow-wrap: anywhere; }
+  #health-box .bad { color: var(--red, #ff5c7a); }
+  @media (max-width: 1000px) { #health-box thead { display: none; } #health-box tr, #health-box td { display: block; padding: 2px 0; font-size: 14px; } #health-box tr { padding: 10px 0; }
+    #health-box td[data-l]::before { content: attr(data-l) ": "; opacity: .7; } }
+  html.in-app header nav { display: none; } header .back-arrow { font-size: 1.5em; line-height: 1; margin-right: 10px; }
+  html.in-app header .brand { display: inline-flex; align-items: center; min-height: 44px; } html.in-app header .brand small { display: inline; margin-left: 8px; }
+  #lock-on:disabled { opacity: .45; cursor: not-allowed; }
+  #audit-list .row-item { flex-direction: row; justify-content: flex-start; align-items: baseline; }
+  #audit-list .au-what { flex: 1 1 220px; min-width: 0; color: var(--text); } #audit-list .au-more[open] { flex: 1 1 100%; }
+  @media (max-width: 600px) { #audit-list .au-what { flex: 1 1 calc(100% - 70px); } #audit-list .row-item { gap: 4px 10px; } }
+  .au-more { display: inline; } .au-more summary { display: inline; cursor: pointer; color: var(--dim, inherit); opacity: .7; text-decoration: underline; } .au-more[open] > span { display: block; }
+  #set-nav [data-go="notify"].warn::after { content: ' !'; color: var(--red, #ff5c7a); font-weight: 700; }
   /* T-0329: Settings, the only place to change how Chamber behaves. Groups beyond T-0313's six, the search box, and rows of
      choice buttons (the same look as the app's gear menu used to have). #set-extra holds the new sections; display: contents
      makes its cards siblings of the others, so a group's cards keep their order. */
@@ -222,6 +241,15 @@
   @media (max-width: 600px) { .hero { padding: 44px 0 24px; } .form { margin: 24px auto; padding: 20px 16px; } header .wrap { height: auto; padding: 10px 20px; } .brand small { display: none; }
     input:not([type=checkbox]):not([type=radio]), select, textarea { font-size: 16px; } .btn { min-height: 40px; } .row-item { flex-direction: column; gap: 6px; } .status { grid-template-columns: 1fr; gap: 2px; } .status dt { margin-top: 8px; } }
   .hero-fit { color: var(--dim); font-size: 14px; margin-top: -4px; } .proof { max-width: 760px; margin: 18px auto 34px; padding: 12px 14px; border-left: 3px solid var(--accent); background: var(--panel, rgba(255,255,255,.03)); font-size: 15px; }
+</style>
+<style id="safe-areas">
+/* T-0338: keep clear of a phone's status bar, camera notch and gesture bar. env() is 0 where nothing overlaps (any desktop),
+   so nothing moves there. --sa-t/-r/-b/-l are the one place the insets come from; the browser check sets them to fake a phone.
+   This block must stay after the page's main styles. */
+:root { --sa-t: env(safe-area-inset-top, 0px); --sa-r: env(safe-area-inset-right, 0px); --sa-b: env(safe-area-inset-bottom, 0px); --sa-l: env(safe-area-inset-left, 0px); }
+body { padding: 0 var(--sa-r) var(--sa-b) var(--sa-l); }
+header { padding-top: var(--sa-t); }
+#set-nav { top: calc(72px + var(--sa-t)); }
 </style>
 </head>
 <body>
@@ -333,7 +361,7 @@
       <div class="card"><h3>Built for agents too</h3><p>A small, documented HTTP API with bearer tokens. Your AI tools can read and post like anyone else.</p></div>
       <div class="card"><h3>A worker that knows its limits</h3><p>The ticket worker only takes tickets about the one code folder you gave it. It cannot touch secrets, databases, backups or files owned by the system, and it may restart only the one service you named. Anything else it hands back with the reason.</p></div>
       <div class="card"><h3>You hold the keys</h3><p>Two-factor sign-in, agent tokens you can revoke, an audit trail, and a full export of your workspace whenever you want it.</p></div>
-      <div class="card"><h3>Private by design</h3><p>Hosted by GhostPort Technologies, a privacy company. Open source under the AGPL. No analytics.</p></div>
+      <div class="card"><h3>Private by design</h3><p>Hosted by GhostPort Technologies, a privacy company. The source is there to read (FSL-1.1-ALv2). No analytics.</p></div>
       <div class="card"><h3>Works on your phone too</h3><p>Approve a job, follow an agent's progress, or ask the AI on your own machine a question from the Chamber app on your phone. The answer comes from that machine, not from us.</p></div>
     </div>
 
@@ -349,7 +377,7 @@
       <div class="dim">Every plan has every feature; plans differ only in size. A builder is someone who runs agents or writes code. The people who approve, ask or watch never use a seat. Cancel any time from your account.</div>
       <ul>
         <li><b>What you pay for:</b> we host it, back it up every day, test that the backups restore, and keep it updated</li>
-        <li>Chamber is open source (AGPL). You can run it on your own server for free; the price is for us running it for you</li>
+        <li>Chamber is source-available (FSL-1.1-ALv2). You can run it on your own server for free, for your own team; the price is for us running it for you</li>
         <li id="pr-promises"><b>What we promise:</b> never a price per person. Your record, its check and the export are on every plan, the free one included. We never mark up your AI bill: your agents use your own AI account. No surprise charges: extra storage is added only when you add it</li>
         <li><b>If you stop paying,</b> the workspace moves to the free plan. Nothing is deleted, and everyone in it can still read and export the record</li>
         <li id="pr-renew"><b>Pay monthly or yearly:</b> a year costs 10 months. On a yearly plan we email you 14 days before each renewal, and every payment gets a receipt by email, so a monthly plan gets one each month</li>
@@ -367,13 +395,13 @@
       <h2 id="contact">Contact us</h2>
       <p class="sub" id="ct-sub">A question before you start, or something not working? Write to us here. A person reads every message and replies by email.</p>
       <label for="ct-topic">What is this about?</label>
-      <select id="ct-topic"><option value="invite">I would like an invite code</option><option value="question">I have a question</option></select>
+      <select id="ct-topic"><option value="question">A question before I start</option><option value="problem">Something is not working</option><option value="billing">Billing or a refund</option><option value="call">I would like a 15-minute call</option><option value="invite">I would like an invite code</option></select>
       <label for="ct-name">Your name (optional)</label>
       <input id="ct-name" type="text" maxlength="80" autocomplete="name">
       <label for="ct-email">Your email</label>
       <input id="ct-email" type="email" required maxlength="200" autocomplete="email" placeholder="you@example.com">
       <label for="ct-message">Message</label>
-      <textarea id="ct-message" rows="5" required minlength="10" maxlength="2000" placeholder="Tell us a little about your team and what you want to use Chamber for."></textarea>
+      <textarea id="ct-message" rows="5" required minlength="10" maxlength="2000" placeholder="What would you like to know?"></textarea>
       <div class="ct-hp" aria-hidden="true"><label for="ct-website">Leave this empty</label><input id="ct-website" type="text" tabindex="-1" autocomplete="off"></div>
       <button class="btn primary wide" type="submit">Send message</button>
       <div class="msg" id="ct-msg" role="status"></div>
@@ -445,12 +473,21 @@
       <p class="sub" id="ws-sub"></p>
       <dl class="status" id="ws-status"></dl>
       <div id="ws-members"></div>
+      <div id="ws-people"></div>
       <div id="ws-actions"></div>
       <div class="msg" id="ws-msg"></div>
       <h2 class="sec" id="notifications" data-group="notify">Notifications on this device</h2>
-      <p class="sub" id="pn-sub">Get a notification on this device when someone mentions you or sends you a direct message. When an agent's question is waiting for your answer, the notification shows the exact command with <b>Allow once</b> and <b>Deny</b> (Chrome and Edge, on Android and on a computer), so one tap answers it. On iPhone, first add Chamber to your home screen (Share → Add to Home Screen), then open it from there.</p>
-      <button class="btn ghost" id="pn-enable" type="button">Enable on this device</button> <button class="btn ghost" id="pn-clear" type="button" hidden>Turn off everywhere</button>
+      <p class="sub" id="pn-sub">Get a notification on this device when someone mentions you or sends you a direct message. When an agent's question is waiting for your answer, the notification shows the exact command with <b>Allow once</b> and <b>Deny</b> (Chrome and Edge, on Android and on a computer), so one tap answers it.<span class="ios-only"> On iPhone, first add Chamber to your home screen (Share → Add to Home Screen), then open it from there.</span></p>
+      <button class="btn ghost" id="pn-enable" type="button">Enable on this device</button> <button class="btn ghost" id="pn-test" type="button">Send a test notification</button> <button class="btn ghost" id="pn-clear" type="button" hidden>Turn off everywhere</button>
       <div class="msg" id="pn-msg"></div>
+      <div class="msg" id="pn-test-msg" role="status"></div>   <!-- T-0335 -->
+      <div id="pn-devices"></div>
+      <details id="pn-help" class="sec-block"><summary>Alerts not arriving? Step by step</summary>
+        <p><b>Android (Chrome, or the installed Chamber app):</b> tap Enable on this device and allow it. Then in Android Settings &gt; Apps &gt; Chrome (or Chamber) &gt; Notifications, make sure they are on and this site is allowed. Under Battery, set it to Unrestricted, or Android may hold alerts while the screen is off. Do Not Disturb must be off, or let Chrome through.</p>
+        <p><b>Phones without Google services</b> (for example GrapheneOS without sandboxed Google Play): Android browsers deliver alerts through Google&rsquo;s push service, so they may never arrive. The test button shows whether they do.</p>
+        <p><b>iPhone and iPad</b> (iOS 16.4 or later): open Chamber in Safari, tap Share &gt; Add to Home Screen, open Chamber from the new icon, then come here and tap Enable on this device. Alerts work only in the Home Screen app, not in a Safari tab.</p>
+        <p><b>Computer:</b> allow notifications for this site in the browser. Focus or Do Not Disturb modes in Windows and macOS can hide them.</p>
+      </details>
       <h2 class="sec" data-group="you">Security</h2>
       <form id="pw-form"><label for="pw-cur">Current password</label><input id="pw-cur" type="password" autocomplete="current-password" required>
         <label for="pw-new">New password (10+ characters)</label><input id="pw-new" type="password" autocomplete="new-password" minlength="10" required>
@@ -527,7 +564,8 @@
         <div id="lock-box" data-group="data" style="display:none">
           <h3 class="sub-h" id="owner-lock">Owner lock</h3>
           <p class="sub" id="lock-state"></p>
-          <div class="inline-form" id="lock-on-row" style="display:none"><button class="btn" type="button" id="lock-on">Switch the owner lock on</button></div>
+          <div class="inline-form" id="lock-step1" style="display:none"><p class="sub" style="flex:1 1 100%;margin:0"><b>Step 1: set a passphrase.</b> The owner lock opens with it.</p><button class="btn" type="button" id="lock-setpass">Set the passphrase</button></div>
+          <div class="inline-form" id="lock-on-row" style="display:none"><button class="btn" type="button" id="lock-on" aria-describedby="lock-why" disabled>Switch the owner lock on</button><span class="sub" id="lock-why"></span></div>
           <div class="inline-form" id="lock-open-row" style="display:none"><input id="lock-pass" type="password" autocomplete="off" placeholder="passphrase, or the recovery code"><button class="btn" type="button" id="lock-unlock">Unlock</button></div>
           <div class="inline-form" id="lock-act-row" style="display:none"><button class="btn ghost" type="button" id="lock-close">Lock it now</button><input id="lock-off-pw" type="password" autocomplete="current-password" placeholder="account password, to switch it off"><button class="btn ghost" type="button" id="lock-off">Switch the lock off</button></div>
           <p class="msg" id="lock-msg" role="status"></p>
@@ -554,6 +592,8 @@
         <button class="btn" id="ap-save" type="button">Save approval rules</button>
         <div class="msg" id="ap-msg"></div>
         <div id="gh-box" hidden>   <!-- T-0197 -->
+        <h2 class="sec" id="sops" data-group="rules">SOPs: rules every agent follows</h2>   <!-- T-0342 -->
+        <div id="sops-box"></div>
         <h2 class="sec" id="github" data-group="rules">GitHub issues</h2>
         <p class="sub">Link one GitHub repository. Each open issue with your label becomes a proposed ticket here (a person still approves it). When the ticket is approved, started, done or turned down, Chamber writes a short comment on the issue, and it closes the issue when the ticket is done. The comments say only the status and the ticket number; notes, reasons and names stay in Chamber.</p>
         <div id="gh-state" class="sub"></div>
@@ -562,18 +602,18 @@
         <button class="btn ghost" id="gh-remove" type="button" hidden>Unlink</button>
         <div class="msg" id="gh-msg"></div>
         </div>
-        <h2 class="sec" id="audit" data-group="data">Activity &amp; audit</h2>
+        <h2 class="sec" id="audit" data-group="data">Security log</h2>
         <p class="sub">Who did what in this workspace: agent writes and administrative actions by people, newest first. Each entry carries a request id you can quote to support. The day-to-day timeline of tickets and agent answers, with its own export, is the Activity tab in the app.</p>
-        <div class="inline-form"><input id="au-q" placeholder="search (action, ticket, room…)" style="flex:1 1 160px"><select id="au-actor" style="flex:0 1 160px"><option value="">everyone</option></select><button class="btn ghost" type="button" id="au-go">Filter</button><span id="au-export" style="display:none"><a class="btn ghost sm" id="au-csv" href="/account/workspace/audit?format=csv">Export CSV</a> <a class="btn ghost sm" id="au-json" href="/account/workspace/audit?format=json">JSON</a></span></div>
+        <div class="inline-form"><input id="au-q" placeholder="Search" aria-label="Search the Security log" style="flex:1 1 160px"><select id="au-actor" style="flex:0 1 160px"><option value="">everyone</option></select><button class="btn ghost" type="button" id="au-go">Filter</button><span id="au-export" style="display:none"><a class="btn ghost sm" id="au-csv" href="/account/workspace/audit?format=csv">Export CSV</a> <a class="btn ghost sm" id="au-json" href="/account/workspace/audit?format=json">JSON</a></span></div>
         <div id="audit-list"></div><p class="sub" id="au-count"></p>
-        <div class="inline-form"><button class="btn ghost" type="button" id="au-verify">Check the record</button></div><p class="sub" id="au-verify-msg" role="status"></p>
+        <div class="inline-form"><button class="btn ghost" type="button" id="au-verify">Check the record</button></div><p class="sub" id="au-verify-msg" role="status"></p><div id="audit-imported"></div>
         <div id="rec-box" style="display:none">
           <h3 class="sub-h" id="record-keep">How long the record is kept</h3>
           <p class="sub">The record above is kept for good unless you set a limit here. Tickets are never deleted, and chat has its own setting under Workspace. Older entries are removed once a day. The removal is itself written into the record, and "Check the record" still passes afterwards.</p>
           <div class="inline-form"><label for="rec-days">Keep the record</label><select id="rec-days" style="flex:0 1 230px"><option value="0">for good (default)</option><option value="30">30 days</option><option value="90">90 days</option><option value="365">1 year</option><option value="custom">a number of days I type</option></select><input id="rec-days-n" type="number" min="7" max="3650" placeholder="days (7 to 3650)" style="display:none;flex:0 1 170px"></div>
           <label style="display:block;margin-top:10px;font-size:13.5px"><input type="checkbox" id="rec-copy"> Before anything is deleted, save a copy sealed so that only I can open it</label>
           <div class="inline-form"><button class="btn" type="button" id="rec-save">Save</button></div><p class="msg" id="rec-msg" role="status"></p>
-          <h3 class="sub-h">Passphrase for saved copies</h3>
+          <h3 class="sub-h" id="passphrase">Passphrase for saved copies and the owner lock</h3>
           <p class="sub" id="rec-key-state">A saved copy is sealed in a way that only your passphrase opens. The passphrase stays in your browser: we never receive it, so we cannot open a copy and cannot reset the passphrase for you.</p>
           <div class="inline-form" id="rec-key-new"><input id="rec-pass" type="password" autocomplete="new-password" placeholder="passphrase (12 characters or more)"><input id="rec-pass2" type="password" autocomplete="new-password" placeholder="the same again"><button class="btn ghost" type="button" id="rec-key-make">Set passphrase</button></div>
           <div class="inline-form" id="rec-key-change" style="display:none"><input id="rec-old" type="password" autocomplete="off" placeholder="current passphrase, or the recovery code"><input id="rec-new" type="password" autocomplete="new-password" placeholder="new passphrase (12 or more)"><button class="btn ghost" type="button" id="rec-key-rewrap">Change passphrase</button> <a href="#" id="rec-key-fresh" class="meta">Lost both? Start over</a></div>
@@ -607,19 +647,24 @@
         </div>
       </div>
       <div id="tok-box" hidden>
+        <h2 class="sec" id="agent-health" data-group="ai">Health</h2>   <!-- T-0337 -->
+        <div id="health-box"></div>
         <h2 class="sec" id="agents" data-group="ai">AI agents</h2>
-        <p class="sub">Each AI agent (Claude Code on a Pi, a server, your laptop) gets its own token. It posts in this workspace as the username you choose. The token is shown once.</p>
+        <p class="sub">Each AI agent (Claude Code on a Pi, a server, your laptop) gets its own key (also called a token). It posts in this workspace as the username you choose. An agent is connected by a small program, the connector, that you start in a terminal on its machine: <a href="/help#how-connecting" target="_blank" rel="noopener">how connecting works</a>.</p>
         <div id="tok-list"></div>
-        <div class="inline-form"><input id="tok-name" placeholder="Token name, e.g. Pi Claude" maxlength="48" style="flex:1 1 140px"><input id="tok-user" placeholder="agent username" maxlength="24" style="flex:1 1 120px"><button class="btn ghost" id="tok-create">Create token</button></div>
-        <div class="msg" id="tok-msg"></div>
-        <p class="sub sec-block"><b>Pair a device instead</b> (no copying): on the device run <code>curl -fsSL https://chamber.ghostporttechnologies.com/agent/chamber-agent.py -o chamber-agent.py</code> and then <code>python3 chamber-agent.py --pair https://chamber.ghostporttechnologies.com</code>, then enter the 6-digit code it shows.</p>
+        <div class="msg" id="tok-top-msg"></div>   <!-- T-0378: what a Remove did, right under the list -->
+        <p class="sub sec-block" id="pair-how"><b>Pair a machine with a code</b> (nothing to copy, so no key can end up in the wrong place). In a <b>terminal on that machine</b> (not in an AI's chat) run <code>curl -fsSL https://chamber.ghostporttechnologies.com/agent/chamber-agent.py -o chamber-agent.py</code> and then <code>python3 chamber-agent.py --pair https://chamber.ghostporttechnologies.com</code>. It shows a 6-digit code: enter it here. The key goes straight into a file on that machine that only its user can read.</p>
         <div class="inline-form"><input id="pair-code" inputmode="numeric" placeholder="6-digit code" maxlength="7" style="flex:0 1 120px"><input id="pair-name" placeholder="Name, e.g. Pi Claude" maxlength="48" style="flex:1 1 140px"><input id="pair-user" placeholder="agent username" maxlength="24" style="flex:1 1 140px"><button class="btn ghost" type="button" id="pair-go">Pair</button></div>
         <div class="msg" id="pair-msg"></div>
+        <p class="sub sec-block" id="tok-how"><b>Or make a key by hand</b> (for the step-by-step set-up below, or your own scripts). It is shown once.</p>
+        <div class="inline-form"><input id="tok-name" placeholder="Token name, e.g. Pi Claude" maxlength="48" style="flex:1 1 140px"><input id="tok-user" placeholder="agent username" maxlength="24" style="flex:1 1 120px"><button class="btn ghost" id="tok-create">Create token</button></div>
+        <div class="msg" id="tok-msg"></div>
         <pre id="tok-show" class="code" hidden></pre>
         <div class="inline-form" id="tok-copy-row" hidden><button class="btn ghost" type="button" id="tok-copy">Copy token</button><button class="btn ghost" type="button" id="tok-reveal">Show</button><span class="meta" id="tok-copied"></span></div>   <!-- T-0320 -->
         <div id="ai-setup" class="sec-block" hidden>
           <h3 class="sub-h">Connect your AI</h3>
-          <p class="sub">Pick your model and copy the setup. Your provider API key stays on your machine &mdash; <b>Chamber never sees it</b>.</p>
+          <p class="sub" id="ai-run-here" style="font-size:15px;border-left:3px solid var(--accent);padding-left:10px"><b>Run this setup in a terminal on the computer where your AI runs. Don't paste it into the AI's own chat.</b> It starts a small program (the connector) that joins Chamber and passes messages to your AI for you. A chat AI can't run commands, and whatever is pasted into a chat stays in its history.</p>
+          <p class="sub">Pick your model and copy the setup. Your provider API key stays on your machine: <b>Chamber never sees it</b>. The setup has no agent key in it either: the connector asks for it once (use <b>Copy token</b> above), does not show it, and saves it where only you can read it.</p>
           <div class="inline-form">
             <select id="ai-provider" style="flex:0 1 190px">
               <option value="openai">OpenAI</option>
@@ -638,6 +683,7 @@
             <input id="ai-commander" placeholder="who may instruct it (username)" style="flex:1 1 200px">
             <button class="btn ghost" type="button" id="ai-copy">Copy setup</button>
           </div>
+          <label class="sub" style="display:flex;align-items:flex-start;gap:6px"><input type="checkbox" id="ai-keyin" style="width:auto;margin-top:3px"> <span>Put the agent key in the setup instead <small>(advanced: one paste, but the key then sits in that computer's command history and in anything the setup gets pasted into)</small></span></label>
           <!-- T-0130/T-0131: reaching this machine from a phone is part of the same copy-paste, not a separate kit. -->
           <div class="inline-form">
             <label style="display:flex;align-items:center;gap:6px;flex:0 1 auto"><input type="checkbox" id="ai-phone" checked> Reach this machine from my phone</label>
@@ -648,6 +694,7 @@
               <option value="full">Phone AI: no limit</option>
             </select>
           </div>
+          <p class="sub" id="ai-phone-note" hidden>With a local model (Ollama) this starts switched off. Connect it first and see how it answers; reaching the machine from your phone can be switched on afterwards.</p>
           <p class="sub"><b>Look only</b> is the default: the phone AI can read and answer, and cannot change anything. <b>Change that folder</b> lets it edit files inside the one folder you name. <b>No limit</b> lets it do anything the agent's own account can do on that machine; choose it only for a machine you would hand over to that AI.</p>
           <pre id="ai-config" class="code"></pre>
         </div>
@@ -692,7 +739,7 @@
         <div class="msg" id="nt-msg"></div>
         <p class="sub" id="nt-summary"></p>
         <h3 class="sub-h" id="install-app">Install Chamber</h3>
-        <p class="sub">Put Chamber on your home screen or desktop like an app. On an iPhone, notifications work only after Share, then Add to Home Screen.</p>
+        <p class="sub">Put Chamber on your home screen or desktop like an app.<span class="ios-only"> On an iPhone, notifications work only after Share, then Add to Home Screen.</span></p>
         <button class="btn ghost" type="button" id="set-install">Install Chamber</button>
 
         <div id="set-ai-walk">
@@ -717,7 +764,7 @@
         <div class="set-row"><span class="set-l">Keyboard shortcuts <small>or press ? in the app</small></span><a class="btn ghost sm" id="set-shortcuts" href="/app?open=shortcuts">Show</a></div>
         <div class="set-row"><span class="set-l">API reference <small>for scripts and agents</small></span><a class="btn ghost sm" href="/help/api" target="_blank" rel="noopener">Open</a></div>
         <div class="set-row"><span class="set-l">Help <small>the guide to everything here</small></span><a class="btn ghost sm" href="/help" target="_blank" rel="noopener">Open</a></div>
-        <div class="set-row"><span class="set-l">Source of this version <small>AGPL-3.0: the code this site runs, to download</small></span><a class="btn ghost sm" href="/source">Open</a></div>
+        <div class="set-row"><span class="set-l">Source of this version <small>FSL-1.1-ALv2: the code this site runs, to download</small></span><a class="btn ghost sm" href="/source">Open</a></div>
       </div>
       <div class="alt"><a href="#" id="bi-logout">Log out</a></div>
     </div>
@@ -727,7 +774,7 @@
 
 <footer role="contentinfo"><div class="wrap">
   <span>© 2026 GhostPort Technologies</span>
-  <span><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/refunds">Refunds</a> · <a href="/help">Help</a> · <a href="/compare">Compare</a> · <a href="/?topic=question#contact">Contact</a> · <a href="/download">Download</a> · <a href="/changelog">Changelog</a> · <a href="/source">Source code of this version (AGPL-3.0)</a> · <a href="https://github.com/GhostPortTechnologies/Chamber" target="_blank" rel="noopener">GitHub</a> · <a href="https://blog.ghostporttechnologies.com" target="_blank" rel="noopener">Blog</a> · <a href="https://ghostporttechnologies.com/" target="_blank" rel="noopener">ghostporttechnologies.com</a></span>
+  <span><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/refunds">Refunds</a> · <a href="/help">Help</a> · <a href="/compare">Compare</a> · <a href="/?topic=question#contact">Contact</a> · <a href="/download">Download</a> · <a href="/changelog">Changelog</a> · <a href="/source">Source code of this version (FSL-1.1-ALv2)</a> · <a href="https://github.com/GhostPortTechnologies/Chamber" target="_blank" rel="noopener">GitHub</a> · <a href="https://blog.ghostporttechnologies.com" target="_blank" rel="noopener">Blog</a> · <a href="https://ghostporttechnologies.com/" target="_blank" rel="noopener">ghostporttechnologies.com</a></span>
   <span>More from GhostPort: <a href="https://ghostporttechnologies.com/" target="_blank" rel="noopener">The router</a> · <a href="https://demo.ghostporttechnologies.com/" target="_blank" rel="noopener">Live demo</a> · <a href="https://shop.ghostporttechnologies.com/" target="_blank" rel="noopener">Shop</a> · <a href="https://tools.ghostporttechnologies.com/" target="_blank" rel="noopener">Privacy test</a> · <a href="https://blog.ghostporttechnologies.com/contact.html" target="_blank" rel="noopener">Support</a></span><!-- T-0256: the same places as the footer on every GhostPort site -->
 </div></footer>
 
@@ -848,6 +895,20 @@
     return d;
   };
   const show = (el, text, cls) => { el.textContent = text; el.className = 'msg ' + (cls || ''); };
+  // T-0378: "Saved" (or why not) right beside the control that was changed. Before, every result went into one line further down the page.
+  const savedNote = (el, text, ok = true) => { const host = (el.closest && el.closest('label')) || el; let n = host.nextElementSibling;
+    if (!n || !n.classList.contains('saved-note')) { n = document.createElement('span'); n.className = 'saved-note'; n.setAttribute('role', 'status'); host.after(n); }
+    n.textContent = text; n.classList.toggle('err', !ok); clearTimeout(n._t); if (ok) n._t = setTimeout(() => { n.textContent = ''; }, 8000); };
+  // T-0378: one Remove button, one question asked in place (what happens, Yes or Cancel). Before: a text link that became "confirm ...".
+  const confirmRemove = (btn, text, run) => {
+    if (btn.dataset.asking === '1') return; btn.dataset.asking = '1';
+    const box = document.createElement('span'); box.className = 'confirm-inline'; box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Confirm removing');
+    box.innerHTML = '<span class="confirm-text"></span><button type="button" class="btn sm danger" data-yes>Yes, remove</button><button type="button" class="btn sm ghost" data-no>Cancel</button>';
+    box.querySelector('.confirm-text').textContent = text; btn.hidden = true; btn.after(box);
+    const back = () => { box.remove(); btn.hidden = false; btn.dataset.asking = ''; };
+    box.querySelector('[data-no]').addEventListener('click', back);
+    box.querySelector('[data-yes]').addEventListener('click', async ev => { ev.target.disabled = true; try { await run(); } catch (err) { back(); savedNote(btn, 'Not removed: ' + err.message, false); } });
+  };
   const busy = (form, on) => form.querySelectorAll('button').forEach(b => b.disabled = on);
 
   // Who is signed in? Adjust the header; redirect paid users on the forms.
@@ -860,6 +921,11 @@
     $('nav-features').hidden = true; $('nav-pricing').hidden = true; if ($('nav-contact')) $('nav-contact').hidden = true;   // T-0092: / redirects signed-in users to /app, so #features/#pricing are dead here
     $('nav-signup').textContent = me.entitled ? 'Open Chamber' : 'Subscribe';
     $('nav-signup').href = me.entitled ? '/app' : '/billing';
+    if (me.entitled && view === '/billing') {                                // T-0339: inside the app, not back on the website
+      document.documentElement.classList.add('in-app');
+      const b = document.querySelector('header .brand'); b.href = me.workspace?.role === 'requester' ? '/requests' : '/app'; b.setAttribute('aria-label', 'Back to Chamber');
+      b.innerHTML = '<span class="back-arrow" aria-hidden="true">\u2039</span>CHAMBER <small>Settings</small>';
+    }
   };
 
   const fmtDate = s => s ? new Date(s * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '';
@@ -870,14 +936,17 @@
     const status = me.selfHosted ? 'Self-hosted: no subscription needed'
       : me.role === 'admin' ? 'Admin (no subscription needed)'
       : me.billing?.free ? (me.billing.trialOver ? 'Free plan (the free trial has ended)' : 'Free plan')                            // T-0225
+      : me.billing?.freePending ? 'Free plan: confirm your email to start'                                                          // T-0394
       : me.billing?.trialPending ? 'Free trial: confirm your email to start'
+      : me.billing?.comp ? `Tester plan, free until ${new Date(me.billing.comp.until).toLocaleDateString([], { timeZone: 'UTC' })}`   // T-0346
       : me.billing?.trial ? `Free trial, ${Math.max(0, Math.ceil((me.billing.trialEndsAt - Date.now()) / 86400e3))} days left`
       : me.billing?.trialOver ? 'Free trial ended'
       : me.entitled ? (me.cancelAtPeriodEnd ? 'Active, cancels ' + fmtDate(me.periodEnd) : 'Active, renews ' + fmtDate(me.periodEnd))
       : me.subStatus === 'past_due' ? 'Payment failed, update your card'
       : me.subStatus ? 'Expired' : 'No subscription yet';
     const tb = me.billing || {}, trialish = (tb.trial || tb.trialOver || tb.free) && !done;      // T-0159; T-0225 the free plan
-    $('bi-sub').textContent = tb.trialPending ? 'Open the link we emailed you to start your free trial.'
+    $('bi-sub').textContent = tb.freePending ? 'Open the link we emailed you and your free workspace is ready.'   // T-0394
+      : tb.trialPending ? 'Open the link we emailed you to start your free trial.'
       : tb.free ? (tb.isPayer ? `Free for up to ${tb.freePeople || 3} people, with 2 AI agents each. Subscribe for a bigger team and to store files. Nothing was deleted.` : tb.access === 'readonly' ? `This workspace is on the free plan, which covers ${tb.freePeople || 3} people: its owner and those who joined first. You can read and export; ask ${tb.payer || 'the owner'} to subscribe so you can post again.` : `This workspace is on the free plan (up to ${tb.freePeople || 3} people). ${tb.payer || 'Its owner'} can subscribe for a bigger team and to store files.`)   // T-0288
       : tb.trial ? 'You are on the free trial. Subscribe any time to keep your team and your files after it ends; on its own it moves to the free plan, for up to 3 people.'
       : tb.trialOver ? 'Your free trial has ended. Your workspace is read-only until you subscribe. Nothing was deleted.'
@@ -889,7 +958,7 @@
     if (vq === '1') act.insertAdjacentHTML('beforeend', '<p class="msg ok">Email confirmed. Thanks!</p>');
     if (vq === '0') act.insertAdjacentHTML('beforeend', '<p class="msg err">That confirmation link is invalid or expired. Use "Resend" below.</p>');
     if (me.needsTotp) act.insertAdjacentHTML('beforeend', '<p class="msg err">You own agent tokens that can read your servers. Turn on <a href="#tf-box">two-factor authentication</a> below.</p>');   // T-0040
-    if (me.emailVerified === false) act.insertAdjacentHTML('beforeend', `<p class="msg err" id="vf-box">Confirm your email: we sent a link to <b>${esc(me.email)}</b>. If it is not in your inbox, look in spam. ${me.billing?.trialPending ? 'Your free trial starts when you open that link.' : 'Until then you can use the app but cannot subscribe, invite or create agent tokens.'} <a href="#" id="vf-resend">Resend the link</a></p>`);
+    if (me.emailVerified === false) act.insertAdjacentHTML('beforeend', `<p class="msg err" id="vf-box">Confirm your email: we sent a link to <b>${esc(me.email)}</b>. If it is not in your inbox, look in spam. ${me.billing?.freePending ? 'Your free workspace opens when you open that link.' : me.billing?.trialPending ? 'Your free trial starts when you open that link.' : 'Until then you can use the app but cannot subscribe, invite or create agent tokens.'} <a href="#" id="vf-resend">Resend the link</a></p>`);
     if (me.emailVerified === false && !location.hash) setupSettings.show?.('billing');   // T-0313: right after sign-up the page must show "Confirm your email" (it is in Billing), also on a phone
     if (me.entitled) act.insertAdjacentHTML('beforeend', me.workspace?.role === 'requester' ? '<a class="btn primary" href="/requests">Your requests</a>' : '<a class="btn primary" href="/app">Open Chamber</a>');   // T-0199
     if (me.entitled && !me.selfHosted && ['owner', 'admin'].includes(me.workspace?.role)) act.insertAdjacentHTML('beforeend', '<p class="sub" id="bi-tab-note">Everything about money is in one place: the <a href="/app#billing">Billing tab</a> in the app (plan, monthly or yearly, storage, invoices, cancel).</p>');   // T-0311
@@ -898,7 +967,7 @@
     const ivPick = bothIv ? `<div id="bi-iv" role="radiogroup" aria-label="Pay monthly or yearly"><label><input type="radio" name="bi-iv" value="month" checked> Monthly</label><label><input type="radio" name="bi-iv" value="year"> Yearly (${esc(pp.yearNote || '2 months free')})</label></div>` : '';
     const subBtns = cls => ivPick + `<button class="btn ${cls}" id="bi-sub-btn" data-plan="team"><span>Team: <span data-iv-for="team">${esc(pp.team?.month || pp.team?.label || '$50 / month')}</span>, up to ${pp.team?.builders || 5} builders</span></button>` + (pp.company ? ` <button class="btn" id="bi-sub-company" data-plan="company"><span>Company: <span data-iv-for="company">${esc(pp.company.month || pp.company.label)}</span>, up to ${pp.company.builders} builders</span></button>` : '');   // T-0295: the owner picks the size
     if (me.entitled && trialish && tb.isPayer) act.insertAdjacentHTML('beforeend', ' ' + subBtns(''));
-    if (me.entitled || tb.trialPending) {}                                            // nothing more to offer: already in, or waiting on the email link
+    if (me.entitled || tb.trialPending || tb.freePending) {}                                            // nothing more to offer: already in, or waiting on the email link
     else if (me.workspace && me.workspace.role !== 'owner') act.insertAdjacentHTML('beforeend', `<p class="msg err">Your workspace's owner (${esc(me.workspace.owner)}) needs an active subscription for you to get in.</p>`);
     else act.insertAdjacentHTML('beforeend', subBtns('primary'));
     if (tb.isPayer && tb.plan && me.plans?.company && me.subStatus === 'active' && !me.cancelAtPeriodEnd) act.insertAdjacentHTML('beforeend', tb.plan === 'team'   // T-0295: change size; the difference is prorated
@@ -978,8 +1047,24 @@
     if (!pendingImport) return;
     const out = $('imp-out'); const go = $('imp-go'); if (go) go.disabled = true; out.className = 'sub'; out.textContent = 'Importing…';
     try { const d = await api('/account/import', { export: pendingImport }); const c = d.counts || {};
-      show(out, `Imported ${c.messages || 0} messages, ${c.tickets || 0} tickets. ${c.files || 0} file reference(s) — attachment bytes aren’t carried by the export; restore the backup’s files/ folder to serve them. Reload to see your chat.`, 'ok'); pendingImport = null;
+      show(out, `Imported ${c.messages || 0} messages, ${c.tickets || 0} tickets. ${d.held ? `${d.held} ticket${d.held === 1 ? '' : 's'} must be approved again here before an agent works on ${d.held === 1 ? 'it' : 'them'}: the file's approvals do not count here. ` : ''}${c.files || 0} file reference(s) — attachment bytes aren’t carried by the export; restore the backup’s files/ folder to serve them. Reload to see your chat.`, 'ok'); pendingImport = null;
     } catch (err) { show(out, err.message || 'Import failed.', 'err'); }
+  };
+  // T-0357: agents and old names: everyone the workspace lists who is not a current member, with remove and a 7-day way back
+  const renderPeople = async () => {
+    const box = $('ws-people'); if (!box) return;
+    let d; try { d = await api('/account/workspace/people'); } catch { box.innerHTML = ''; return; }
+    const day = t => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' });
+    const rows = d.people.filter(x => x.state !== 'member').map(x => {
+      const what = x.removed ? `removed ${day(x.removed.at)} by ${esc(x.removed.by)}` : x.state === 'agent' ? `AI agent with ${x.keys} key${x.keys === 1 ? '' : 's'}` : x.kind === 'agent' ? 'AI agent, no key any more' : 'no account here any more';
+      const act = !d.canRemove ? '' : x.removed ? (x.removed.canUndo ? `<a href="#" data-person-back="${esc(x.username)}">put back (until ${day(x.removed.undoUntil)})</a>` : '') : `<button type="button" class="btn sm danger" data-person-remove="${esc(x.username)}" data-keys="${x.keys || 0}">Remove</button>`;
+      return `<div class="row-item" data-person="${esc(x.username)}"><span>${esc(x.username)} <span class="pill">${x.kind === 'agent' ? 'ai' : 'person'}</span> <span class="meta">${what}</span></span><span class="row-actions">${act}</span></div>`; }).join('');
+    box.innerHTML = rows ? `<p class="sub meta-block"><b>Agents and old names.</b> Everyone else this workspace lists. Removing takes the name off the People and Agents list and cancels an agent's keys. Their messages and the record stay. ${d.canRemove ? `You can put a name back for ${d.undoDays} days; a cancelled key does not come back.` : 'Only the owner removes.'}</p>${rows}` : '';
+    box.querySelectorAll('[data-person-remove]').forEach(a => a.addEventListener('click', () => { const u = a.dataset.personRemove, keys = Number(a.dataset.keys) || 0;   // T-0378
+      confirmRemove(a, `Remove ${u}? ${keys ? 'Its key stops working at once and the' : 'The'} name leaves the tag menu and the People and Agents list. Messages and the record stay.`, async () => {
+        const r = await api('/account/workspace/people/remove', { username: u }); show($('ws-msg'), `${r.username} removed${r.keys ? `, ${r.keys} key${r.keys === 1 ? '' : 's'} cancelled` : ''}. You can put the name back for ${d.undoDays} days.`, 'ok'); renderWorkspace(); try { renderTokens(); } catch {} }); }));
+    box.querySelectorAll('[data-person-back]').forEach(a => a.addEventListener('click', async e => { e.preventDefault();
+      try { const r = await api('/account/workspace/people/restore', { username: a.dataset.personBack }); show($('ws-msg'), r.note, 'ok'); renderWorkspace(); } catch (err) { show($('ws-msg'), err.message, 'err'); } }));
   };
   const renderWorkspace = async () => {
     if (me?.workspace?.role === 'requester') { $('ws-sub').textContent = `You can send requests to ${me.workspace.name} and follow your own on the Your requests page.`; $('ws-status').innerHTML = '<dt>Your requests</dt><dd><a href="/requests">Open Your requests</a></dd>'; return; }   // T-0199
@@ -992,13 +1077,17 @@
       + (canManage && w.plan === 'free' ? `<dt>Invite link</dt><dd class="wrap-any"><code id="ws-invite">${esc(w.inviteUrl)}</code><div class="inline-form"><button class="btn ghost sm" id="ws-copy">Copy</button><button class="btn ghost sm" id="ws-reset">New link</button></div><p class="sub meta-block">The free plan covers ${w.freePeople || 3} people in all (${w.members.length} so far). <a href="/billing">Subscribe</a> for up to ${w.seats?.maxFull || 25} people, viewers and clients, and file storage.</p></dd>`   // T-0225; T-0288: the free plan has room for a small team
         : canManage ? `<dt>Invite link</dt><dd class="wrap-any"><code id="ws-invite">${esc(w.inviteUrl)}</code><div class="inline-form"><button class="btn ghost sm" id="ws-copy">Copy</button><button class="btn ghost sm" id="ws-reset">New link</button></div></dd>`
         + `<dt>Managers and clients</dt><dd>${['approver', 'viewer', 'requester'].map(r => `<div class="guest-inv"><b>${r === 'approver' ? 'Approver link' : r === 'viewer' ? 'Viewer link' : 'Requester link'}</b> <span class="meta">${r === 'approver' ? 'reads everything, approves or rejects tickets, answers an agent that asks, and checks finished work; cannot post or start work' : r === 'viewer' ? 'reads everything; approves only if you make them an approver' : 'sends requests and follows only their own'}</span>`
-          + (w.inviteUrls?.[r] ? `<div class="wrap-any"><code>${esc(w.inviteUrls[r])}</code></div><div class="inline-form"><button class="btn ghost sm" data-gcopy="${r}">Copy</button><button class="btn ghost sm" data-gnew="${r}">New link</button><button class="btn ghost sm" data-goff="${r}">Turn off</button></div>` : `<div class="inline-form"><button class="btn ghost sm" data-gnew="${r}">Create link</button></div>`) + '</div>').join('')}<p class="sub meta-block">Approvers, viewers and requesters do not use one of your ${w.seats?.maxFull || 5} builder seats${w.seats && w.seats.maxGuests === null ? ', and there is no limit on them' : ''}.</p><label class="meta ask-toggle"><input type="checkbox" id="rd-on"${w.requestDrafts !== false ? ' checked' : ''}> When a request arrives, a connected chat agent drafts a plan for it (connector 3.23 or newer). The agent only reads. The draft is a suggestion on the ticket: a person still decides, and the requester never sees it.</label><label class="meta ask-toggle"><input type="checkbox" id="at-on"${w.agentTasks ? ' checked' : ''}> Agents can see the Tasks list, and tick off the tasks you mark "an agent may tick this off". They must say what they checked, and they never add, change or remove tasks. Off: tasks are for people only.</label></dd>` : '');   // T-0199
+          + (w.inviteUrls?.[r] ? `<div class="wrap-any"><code>${esc(w.inviteUrls[r])}</code></div><div class="inline-form"><button class="btn ghost sm" data-gcopy="${r}">Copy</button><button class="btn ghost sm" data-gnew="${r}">New link</button><button class="btn ghost sm" data-goff="${r}">Turn off</button></div>` : `<div class="inline-form"><button class="btn ghost sm" data-gnew="${r}">Create link</button></div>`) + '</div>').join('')}<p class="sub meta-block">Approvers, viewers and requesters do not use one of your ${w.seats?.maxFull || 5} builder seats${w.seats && w.seats.maxGuests === null ? ', and there is no limit on them' : ''}.</p><label class="meta ask-toggle"><input type="checkbox" id="rd-on"${w.requestDrafts !== false ? ' checked' : ''}> When a request arrives, a connected chat agent that is up to date drafts a plan for it. The agent only reads. The draft is a suggestion on the ticket: a person still decides, and the requester never sees it.</label><label class="meta ask-toggle"><input type="checkbox" id="at-on"${w.agentTasks ? ' checked' : ''}> Agents can see the Tasks list, and tick off the tasks you mark "an agent may tick this off". They must say what they checked, and they never add, change or remove tasks. Off: tasks are for people only.</label></dd>` : '');   // T-0199
     const ago = (t) => !t ? 'never active' : (Date.now() - t < 120e3 ? 'active now' : Date.now() - t < 36e5 ? `active ${Math.round((Date.now() - t) / 6e4)} min ago` : Date.now() - t < 864e5 ? `active ${Math.round((Date.now() - t) / 36e5)} h ago` : `active ${Math.round((Date.now() - t) / 864e5)} d ago`);   // T-0034
-    $('ws-members').innerHTML = w.members.map(mm => `<div class="row-item"><span>${esc(mm.username)} <span class="pill ${mm.role === 'owner' ? 'on' : ''}">${mm.role}</span>${mm.chatRole === 'ai' ? ' <span class="pill">ai</span>' : ''} <span class="meta">${ago(mm.lastSeen)}</span></span><span class="row-actions">${owner && mm.role !== 'owner' && mm.chatRole !== 'ai' ? ['admin', 'member', 'approver', 'viewer', 'requester'].filter(r => r !== mm.role).map(r => `<a href="#" data-role="${esc(mm.username)}" data-to="${r}">make ${r}</a>`).join('') : ''}${owner && ['admin', 'member'].includes(mm.role) && mm.chatRole !== 'ai' ? `<a href="#" data-transfer="${esc(mm.username)}">transfer ownership</a>` : ''}${canManage && mm.role !== 'owner' && (owner || ['member', 'approver', 'viewer', 'requester'].includes(mm.role)) ? `<a href="#" data-remove="${esc(mm.username)}" class="danger">remove</a>` : ''}</span></div>`).join('');
-    $('ws-actions').innerHTML = owner ? `<label for="ws-ret">Keep messages</label><select id="ws-ret" style="max-width:260px">${[[0, 'forever (default)'], [30, '30 days'], [90, '90 days'], [365, '1 year']].map(([v, l]) => `<option value="${v}" ${(w.retentionDays || 0) === v ? 'selected' : ''}>${l}</option>`).join('')}</select><p class="sub meta-block">Older messages and their files are deleted for good once an hour. Export first if you need them.</p>` : '';   // T-0037
+    $('ws-members').innerHTML = w.members.map(mm => `<div class="row-item"><span>${esc(mm.username)} <span class="pill ${mm.role === 'owner' ? 'on' : ''}">${mm.role}</span>${mm.chatRole === 'ai' ? ' <span class="pill">ai</span>' : ''} <span class="meta">${ago(mm.lastSeen)}</span></span><span class="row-actions">${owner && mm.role !== 'owner' && mm.chatRole !== 'ai' ? ['admin', 'member', 'approver', 'viewer', 'requester'].filter(r => r !== mm.role).map(r => `<a href="#" data-role="${esc(mm.username)}" data-to="${r}">make ${r}</a>`).join('') : ''}${owner && ['admin', 'member'].includes(mm.role) && mm.chatRole !== 'ai' ? `<a href="#" data-transfer="${esc(mm.username)}">transfer ownership</a>` : ''}${canManage && mm.role !== 'owner' && (owner || ['member', 'approver', 'viewer', 'requester'].includes(mm.role)) ? `<button type="button" class="btn sm danger" data-remove="${esc(mm.username)}">Remove</button>` : ''}</span></div>`).join('');
+    $('ws-actions').innerHTML = owner ? `<label for="ws-ret">Keep messages</label><select id="ws-ret" style="max-width:260px">${[[0, 'forever (default)'], [30, '30 days'], [90, '90 days'], [365, '1 year']].map(([v, l]) => `<option value="${v}" ${(w.retentionDays || 0) === v ? 'selected' : ''}>${l}</option>`).join('')}</select><p class="sub meta-block">Older messages and their files are deleted for good once an hour. Export first if you need them.</p><label for="ws-push-hosts">Push servers for phones without Google</label><div class="inline-form"><input id="ws-push-hosts" style="flex:1 1 220px;max-width:340px" maxlength="400" value="${esc((w.pushHosts || ['ntfy.sh']).join(', '))}" placeholder="ntfy.sh"><button type="button" class="btn" id="ws-push-save">Save</button></div><p class="sub meta-block">The Chamber app on a phone without Google gets its alerts through a small app such as ntfy. Only the push servers named here may be used: host names, at most 5, separated by commas. A wake-up carries no message text; it only says that something is waiting.</p>` : '';   // T-0037; T-0388
+    $('ws-push-save')?.addEventListener('click', async () => { try { const r = await api('/account/workspace', { pushHosts: $('ws-push-hosts').value.split(/[\s,]+/).filter(Boolean) }); $('ws-push-hosts').value = (r.pushHosts || []).join(', '); show($('ws-msg'), 'Saved. Phones without Google may get alerts through: ' + (r.pushHosts || []).join(', ') + '.', 'ok'); } catch (err) { show($('ws-msg'), err.message, 'err'); } });   // T-0388
     $('ws-ret')?.addEventListener('change', async e => { try { await api('/account/workspace', { retentionDays: Number(e.target.value) }); show($('ws-msg'), Number(e.target.value) ? `Messages older than ${e.target.value} days will be deleted hourly.` : 'Messages are kept forever.', 'ok'); } catch (err) { show($('ws-msg'), err.message, 'err'); } });
     document.querySelectorAll('[data-role]').forEach(a => a.addEventListener('click', async e => { e.preventDefault();                    // T-0034
-      try { await api('/account/workspace/role', { username: a.dataset.role, role: a.dataset.to }); show($('ws-msg'), `${a.dataset.role} is now ${a.dataset.to}.`, 'ok'); renderWorkspace(); } catch (err) { show($('ws-msg'), err.message, 'err'); } }));
+      const who = a.dataset.role, to = a.dataset.to;
+      try { await api('/account/workspace/role', { username: who, role: to }); show($('ws-msg'), `${who} is now ${to}.`, 'ok'); await renderWorkspace();
+        const row = [...document.querySelectorAll('#ws-members .row-item')].find(r => (r.querySelector('span') || {}).firstChild?.textContent.trim() === who); if (row) savedNote(row.querySelector('.pill') || row, `Saved ✓ ${who} is now ${to}`);   // T-0378
+      } catch (err) { show($('ws-msg'), err.message, 'err'); savedNote(a, 'Not saved: ' + err.message, false); } }));
     document.querySelectorAll('[data-transfer]').forEach(a => a.addEventListener('click', async e => { e.preventDefault(); const u = a.dataset.transfer;
       if (a.textContent !== 'confirm transfer') { a.textContent = 'confirm transfer'; show($('ws-msg'), `Transfer makes ${u} the owner: the subscription and its card move to them (Stripe is told), you stay as an admin. Click again to confirm.`, 'err'); return; }
       $('ws-msg').innerHTML = `<form id="tr-form" class="inline-form"><input id="tr-pw" type="password" autocomplete="current-password" placeholder="Your password, to confirm" required><button class="btn primary" type="submit">Transfer to ${esc(u)}</button><button class="btn ghost" type="button" id="tr-cancel">Cancel</button></form>`;   // T-0066: no window.prompt
@@ -1014,12 +1103,13 @@
     document.querySelectorAll('[data-gcopy]').forEach(b => b.addEventListener('click', async () => { try { await navigator.clipboard.writeText(w.inviteUrls[b.dataset.gcopy]); show($('ws-msg'), 'Link copied.', 'ok'); } catch { show($('ws-msg'), 'Select the link and copy it.', 'err'); } }));
     $('ws-copy')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(w.inviteUrl); show($('ws-msg'), 'Invite link copied.', 'ok'); } catch { show($('ws-msg'), 'Select the link and copy it.', 'err'); } });
     $('ws-reset')?.addEventListener('click', async () => { try { await api('/account/workspace/invite-reset', {}); show($('ws-msg'), 'Old invite link no longer works.', 'ok'); renderWorkspace(); } catch (err) { show($('ws-msg'), err.message, 'err'); } });
-    document.querySelectorAll('[data-remove]').forEach(a => a.addEventListener('click', async e => { e.preventDefault(); const u = a.dataset.remove;
-      if (a.textContent !== 'confirm remove') { a.textContent = 'confirm remove'; return; }
-      try { await api('/account/workspace/remove', { username: u }); show($('ws-msg'), `${u} removed.`, 'ok'); renderWorkspace(); } catch (err) { show($('ws-msg'), err.message, 'err'); } }));
+    document.querySelectorAll('[data-remove]').forEach(a => a.addEventListener('click', () => { const u = a.dataset.remove;   // T-0378
+      confirmRemove(a, `Remove ${u}? They are signed out here and get an empty workspace of their own. Their messages and the record stay.`, async () => {
+        await api('/account/workspace/remove', { username: u }); show($('ws-msg'), `${u} removed.`, 'ok'); renderWorkspace(); }); }));
+    renderPeople();   // T-0357
   };
   $('pw-form')?.addEventListener('submit', async e => { e.preventDefault(); busy(e.target, true);
-    try { await api('/account/password', { current: $('pw-cur').value, password: $('pw-new').value }); show($('pw-msg'), 'Password changed. Other devices were logged out.', 'ok'); e.target.reset(); }
+    try { const r = await api('/account/password', { current: $('pw-cur').value, password: $('pw-new').value }); show($('pw-msg'), 'Password changed. Other devices were logged out' + (r.forgotDevices ? ', and devices that skipped the two-factor step will ask for the code again' : '') + '.', 'ok'); e.target.reset(); }   // T-0418
     catch (err) { show($('pw-msg'), err.message, 'err'); } busy(e.target, false); });
   $('em-form')?.addEventListener('submit', async e => { e.preventDefault(); busy(e.target, true);
     try { const d = await api('/account/email', { email: $('em-new').value, password: $('em-pw').value }); show($('em-msg'), `Email changed to ${d.email}.`, 'ok'); e.target.reset(); }
@@ -1046,11 +1136,22 @@
       $('tf-off').onsubmit = async e => { e.preventDefault(); try { const r = await api('/account/totp/disable', { password: $('tf-pw').value, code: $('tf-off-code').value }); show($('tf-msg'), r.message, 'ok'); renderTotp(); } catch (err) { show($('tf-msg'), err.message, 'err'); } };
     }
   };
+  // T-0348: when this browser cannot take push, ONE message with the advice for this kind of device (Android was told about iPhones,
+  // twice); Send a test waits until Enable has worked on this device; the warning never asks for a step this device cannot take.
+  const pushOk = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const pushAdvice = (ua, touchMac) => /iPhone|iPad|iPod/.test(ua) || touchMac ? 'Alerts cannot work in this browser tab. On an iPhone or iPad (iOS 16.4 or later), open Chamber in Safari, tap Share, then Add to Home Screen, open Chamber from the new icon and tap Enable on this device there.' : /Android/.test(ua) ? 'Alerts cannot work here. Open Chamber in the Chrome browser itself (not inside an app, and not in a private tab) and tap Enable on this device. Or install it from the Chrome menu (Add to Home screen) and open it from the new icon.' : 'Alerts cannot work in this browser. Open Chamber in Chrome, Edge, Firefox or Safari (not in a private window) and tap Enable on this device.';   // T-0348 (kept on one line: test_isolation.js reads it)
+  const pushIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const pushHere = () => pushAdvice(navigator.userAgent || '', pushIOS());
+  const pushNext = (n, mine) => !pushOk() ? '' : !mine ? ' Tap Enable on this device' + (n ? ', then send a test.' : '.') : ' Send a test to check this one.';
   const renderPush = async () => {
     if (!me) return;
     let st; try { st = await api('/account/push'); } catch { return; }
     if (st.subscriptions) { $('pn-clear').hidden = false; show($('pn-msg'), `Enabled on ${st.subscriptions} device(s).`, 'ok'); }
-    if (!('serviceWorker' in navigator) || !('PushManager' in window)) { $('pn-enable').disabled = true; show($('pn-msg'), 'This browser does not support push notifications. On iPhone, add Chamber to the home screen first.', 'err'); }
+    renderPushDevices(st);                                                    // T-0335
+    document.querySelectorAll('.ios-only').forEach(e => { e.hidden = !pushIOS(); });   // T-0348: the iPhone steps show only on an iPhone or iPad
+    const mineNow = pushOk() ? await thisPushEndpoint() : null;                // T-0348: Send a test waits until this device is enabled
+    $('pn-test').disabled = !pushOk() || !mineNow || Notification.permission !== 'granted'; $('pn-test').title = $('pn-test').disabled ? 'Tap Enable on this device first' : '';
+    if (!pushOk()) { $('pn-enable').disabled = true; show($('pn-msg'), pushHere(), 'err'); }   // T-0348: one message, the advice for this device
     $('pn-enable').onclick = async () => {
       try {
         const perm = await Notification.requestPermission(); if (perm !== 'granted') { show($('pn-msg'), 'Notifications were not allowed.', 'err'); return; }
@@ -1059,9 +1160,103 @@
         const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
         const d = await api('/account/push', { subscription: sub.toJSON() });
         $('pn-clear').hidden = false; show($('pn-msg'), `Enabled on ${d.subscriptions} device(s). You'll be notified for mentions and direct messages.`, 'ok');
+        $('pn-test').disabled = false; $('pn-test').title = '';                 // T-0348: the test opens once Enable has worked
       } catch (err) { show($('pn-msg'), 'Could not enable: ' + err.message, 'err'); }
     };
-    $('pn-clear').onclick = async () => { try { await api('/account/push/clear', {}); $('pn-clear').hidden = true; show($('pn-msg'), 'Notifications turned off on all devices.', 'ok'); } catch (err) { show($('pn-msg'), err.message, 'err'); } };
+    $('pn-clear').onclick = async () => { try { await api('/account/push/clear', {}); $('pn-clear').hidden = true; $('pn-test').disabled = true; show($('pn-msg'), 'Notifications turned off on all devices.', 'ok'); renderPushDevices({ devices: [], removed: st.removed || [] }); } catch (err) { show($('pn-msg'), err.message, 'err'); } };
+    $('pn-test').onclick = () => pushTest();                                  // T-0335
+  };
+  // T-0335: this person's devices, the test, and the warning when none works.
+  const thisPushEndpoint = async () => { try { const reg = 'serviceWorker' in navigator && await navigator.serviceWorker.getRegistration(); const sub = reg && reg.pushManager && await reg.pushManager.getSubscription(); return sub ? sub.endpoint : null; } catch { return null; } };
+  const devIdOf = async ep => { try { const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('push:' + ep)); return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 12); } catch { return ''; } };
+  const whenTxt = t => t ? new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+  const renderPushDevices = async st => {
+    const box = $('pn-devices'); if (!box) return;
+    const devs = st.devices || [], mine = await thisPushEndpoint(), myId = mine ? await devIdOf(mine) : '';
+    const working = devs.filter(d => d.working).length;
+    const warn = !working ? `<p class="msg err show" id="pn-warn">${devs.length ? 'None of your devices has received an alert yet, so you could miss an approval.' : 'No device gets alerts from Chamber yet, so you could miss an approval.'}${pushNext(devs.length, mine)}</p>` : '';
+    const rows = devs.map(d => `<li class="pn-dev" data-id="${esc(d.id)}"><b>${esc(d.name)}</b>${d.id === myId ? ' <span class="pill">this device</span>' : ''}<br><span class="sub">${d.via && !/browser/.test(d.via) ? 'through ' + esc(d.via) + ' · ' : ''}added ${esc(whenTxt(d.addedAt) || 'earlier')} · ${d.lastOk ? 'last alert reached it ' + esc(whenTxt(d.lastOk)) : 'no alert sent to it yet'}${d.lastErr ? ' · last problem ' + esc(whenTxt(d.lastErrAt)) + ': ' + esc(d.lastErr) : ''}</span> <button class="btn ghost pn-rm" type="button" data-id="${esc(d.id)}">Remove</button></li>`).join('');
+    const gone = (st.removed || []).map(g => `<li class="sub">Removed ${esc(whenTxt(g.at))}: ${esc(g.name)}, because ${esc(g.why)}.</li>`).join('');
+    box.innerHTML = warn + (devs.length ? `<h3 class="sub-h">Devices that get alerts</h3><ul class="pn-devs">${rows}</ul>` : '') + (gone ? `<ul class="pn-gone">${gone}</ul>` : '');
+    box.querySelectorAll('.pn-rm').forEach(b => b.onclick = async () => { try { const r = await api('/account/push/remove', { id: b.dataset.id }); renderPushDevices({ ...st, devices: r.devices }); } catch (err) { show($('pn-test-msg'), err.message, 'err'); } });
+    document.querySelector('#set-nav [data-go="notify"]')?.classList.toggle('warn', !working);
+  };
+  const pushTest = async () => {
+    const out = (t, kind) => show($('pn-test-msg'), t, kind);
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return out(pushHere(), 'err');
+    if (Notification.permission === 'denied') return out('Blocked: this browser has notifications for this site turned off. Allow them in the browser\'s site settings, then try again.', 'err');
+    if (Notification.permission !== 'granted') return out('Not allowed yet: tap Enable on this device and allow notifications, then send a test.', 'err');
+    const ep = await thisPushEndpoint(); if (!ep) return out('This device is not set up for alerts yet: tap Enable on this device first.', 'err');
+    out('Sending a test to this device…');
+    let r; try { r = await api('/account/push/test', { endpoint: ep }); } catch (err) { return out(err.message, 'err'); }
+    if (r.pushService === 'gone') { out('This device is no longer registered: ' + (r.why || '') + '. Tap Enable on this device again.', 'err'); return renderPush(); }
+    if (r.pushService !== 'ok') return out('The push service did not take it: ' + (r.why || 'unknown reason') + '.', 'err');
+    for (let i = 0; i < 15; i++) {
+      await new Promise(ok => setTimeout(ok, 1000));
+      try { const d = await api('/account/push/test/result?nonce=' + encodeURIComponent(r.nonce)); if (d.shown) { out('Delivered: the test notification appeared on this device at ' + whenTxt(d.at) + '.', 'ok'); return renderPush(); } } catch {}
+    }
+    out('Sent, but this device did not show it within 15 seconds. Look for it in the notification shade; if it is not there, see "Alerts not arriving?" below (battery saving and Do Not Disturb are the usual reasons).', 'err');
+    renderPush();
+  };
+  // T-0337: agent health, for the owner and admins. Refreshed every 10 s while the page is in view.
+  let healthTimer = null;
+  const renderHealth = async () => {
+    const box = $('health-box'); if (!box || !me || !me.workspace) return;
+    let d; try { d = await api('/api/agents/health'); } catch (err) { if (!box.contains(document.activeElement)) box.innerHTML = `<p class="sub">Agent health could not be loaded: ${esc(err.message)}</p>`; return; }
+    document.querySelector('#set-nav [data-go="ai"]')?.classList.toggle('warn', d.agents.some(a => a.late && a.waiting && !a.listening));
+    if (!healthTimer) healthTimer = setInterval(() => { if (!document.hidden) renderHealth(); }, 10e3);
+    if (box.contains(document.activeElement)) return;                 // never redraw under someone's hands
+    const when = t => { if (!t) return 'never'; const mi = Math.floor((Date.now() - t) / 60000); return mi < 1 ? 'just now' : mi < 60 ? `${mi} min ago` : mi < 1440 ? `${Math.floor(mi / 60)} h ago` : `${Math.floor(mi / 1440)} d ago`; };
+    const sop = a => !d.sops.active ? 'none switched on' : a.sops.read === null ? 'never read' : a.sops.read < d.sops.version ? `read version ${a.sops.read}, now ${d.sops.version}` : `up to date (${a.sops.read})`;
+    const cell = (label, html, bad) => `<td data-l="${label}"${bad ? ' class="bad"' : ''}>${html}</td>`;
+    const rows = d.agents.map(a => `<tr data-agent="${esc(a.username)}"><td><b>${esc(a.username)}</b>${a.machine ? `<br><small class="meta health-machine">on ${esc(a.machine)}</small>` : ''}</td>`   // T-0383: the owner sees which computer
+      + cell('Listening', a.listening ? 'yes' : 'no', !a.listening && a.waiting) + cell('Last seen', when(a.last_seen), a.late && a.waiting)
+      + cell('Mentions waiting', a.waiting, a.waiting && a.late) + cell('Waiting for your OK', a.approvals ? `<a href="/app">${a.approvals}</a>` : '0')
+      + cell('Last error', a.error ? `${esc(a.error.text)} (${when(a.error.at)})` : 'none reported', !!a.error)
+      + cell('Version', a.version ? esc(a.version) + (a.outdated ? `, <a href="/help">update to ${esc(a.latest)}</a>` : '') : 'not reported', a.outdated)
+      + cell('SOPs', esc(sop(a))) + '</tr>').join('');
+    const opts = [...new Set([0, 1, 2, 4, 8, 24, 72, d.alertHours])].sort((a, b) => a - b).map(h => `<option value="${h}"${h === d.alertHours ? ' selected' : ''}>${h ? `${h} hour${h === 1 ? '' : 's'}` : 'never'}</option>`).join('');
+    const awayOpen = !!$('away-box')?.open;
+    const talkNames = k => d.agents.filter(a => a.limits === k).map(a => esc(a.username)).join(', ');   // T-0361
+    const talkWho = talkNames('workspace') || talkNames('own') ? `<p class="sub" id="talk-who">${talkNames('workspace') ? `Following these numbers: ${talkNames('workspace')}. ` : ''}${talkNames('own') ? `On their own numbers until they are updated: ${talkNames('own')}.` : ''}</p>` : '';
+    box.innerHTML = (d.agents.length ? `<table><thead><tr>${['Agent', 'Listening', 'Last seen', 'Mentions waiting', 'Waiting for your OK', 'Last error', 'Version', 'SOPs'].map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>` : '<p class="sub">No agents yet. Add one below.</p>')
+      + (d.canSet ? `<p class="sub"><label for="health-hours">Alert the owner and admins when an agent with mentions waiting has been away for</label> <select id="health-hours">${opts}</select></p>`
+                  : `<p class="sub">${d.alertHours ? `The owner and admins are alerted when an agent with mentions waiting has been away for ${d.alertHours} hours.` : 'The offline alert is switched off.'} Only the owner changes this.</p>`)
+      + (d.canSet && d.agents.length ? `<details id="away-box"${awayOpen ? ' open' : ''}><summary>Away notes</summary><p class="sub">Shown beside the agent and when someone mentions it while it is not listening. It does not stop alerts.</p>`
+        + d.agents.map(a => `<div class="inline-form"><label style="flex:0 1 160px">${esc(a.username)}</label><input data-away="${esc(a.username)}" maxlength="120" value="${esc(a.away || '')}" placeholder="e.g. on my phone; replies may be slow" style="flex:1 1 160px"></div>`).join('') + '</details>' : '')
+      + (!d.talk ? '' : d.canSetTalk
+        ? `<p class="sub" id="talk-box"><b>Back and forth between agents.</b> Agents stop and call a person after <input id="talk-thread" type="number" min="1" max="20" value="${d.talk.perThread}" aria-label="Agent replies in one thread before they stop" style="width:64px"> agent replies in one thread. Each agent answers other agents at most <input id="talk-hour" type="number" min="1" max="60" value="${d.talk.perHour}" aria-label="Answers to other agents per hour, for each agent" style="width:64px"> times an hour. <button class="btn ghost" type="button" id="talk-save">Save</button></p>${talkWho}`
+        : `<p class="sub" id="talk-box"><b>Back and forth between agents.</b> Agents stop and call a person after ${d.talk.perThread} agent replies in one thread. Each agent answers other agents at most ${d.talk.perHour} times an hour. Only the owner changes this.</p>${talkWho}`)
+      + '<div class="msg" id="health-msg" role="status"></div>';
+    box.querySelectorAll('[data-away]').forEach(i => { i.onchange = async () => { try { await api('/api/agents/away', { agent: i.dataset.away, note: i.value }); show($('health-msg'), 'Saved.', 'ok'); } catch (err) { show($('health-msg'), err.message, 'err'); } }; });
+    const talkSave = $('talk-save');   // T-0361
+    if (talkSave) talkSave.onclick = async () => { try { const r = await api('/account/workspace/agent-talk', { perThread: Number($('talk-thread').value), perHour: Number($('talk-hour').value) }); show($('health-msg'), `Saved. Agents stop after ${r.perThread} replies in one thread, and each answers other agents up to ${r.perHour} times an hour. Agents on a current version follow within a minute.`, 'ok'); } catch (err) { show($('health-msg'), err.message, 'err'); } talkSave.blur(); };
+    const sel = $('health-hours');
+    if (sel) sel.onchange = async () => { try { await api('/account/workspace', { agentAlertHours: Number(sel.value) }); show($('health-msg'), 'Saved.', 'ok'); } catch (err) { show($('health-msg'), err.message, 'err'); } sel.blur(); };
+  };
+  // T-0342: SOPs, the written rules every agent here follows.
+  const renderSops = async () => {
+    const box = $('sops-box'); if (!box || !me || !me.workspace) return;
+    let d; try { d = await api('/api/sops'); } catch (err) { box.innerHTML = `<p class="sub">SOPs could not be loaded: ${esc(err.message)}</p>`; return; }
+    const ed = !!d.canEdit, have = new Set(d.sops.map(x => x.preset).filter(Boolean)), day = t => t ? new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' }) : '';
+    const pre = ed ? (d.presets || []).filter(p => !have.has(p.key)) : [];
+    const rows = d.sops.map(x => `<li class="sop${x.active ? '' : ' off'}" data-id="${esc(x.id)}"><div class="sop-head"><b>${esc(x.title)}</b>${x.active ? '' : ' <span class="pill">off</span>'}${ed ? ` <span class="sop-acts"><button class="btn ghost sop-tog" type="button">${x.active ? 'Switch off' : 'Switch on'}</button> <button class="btn ghost sop-edit" type="button">Edit</button> <button class="btn ghost sop-rm" type="button">Remove</button></span>` : ''}</div><div class="sop-text">${esc(x.text)}</div><div class="sub">changed by ${esc(x.by || '?')} ${esc(day(x.at))}</div></li>`).join('');
+    box.innerHTML = `<p class="sub">Every agent here reads the switched-on SOPs before it works, whichever AI it uses. An SOP cannot loosen what Chamber enforces: approvals, close notes and what an agent may read still apply. ${ed ? 'Only the owner and admins change them; an agent can suggest a change as a ticket.' : 'The owner and admins change them.'}</p>
+      <p class="sub" id="sop-meta">Version ${d.version} · ${d.used.toLocaleString()} of ${d.max.toLocaleString()} characters</p>
+      ${d.sops.length ? `<ul class="sops">${rows}</ul>` : '<p class="sub" id="sop-none">No SOPs yet.</p>'}
+      ${pre.length ? `<h3 class="sub-h">Ready-made SOPs</h3>${pre.some(p => p.recommended) ? '<button class="btn" type="button" id="sop-rec">Add the recommended set</button>' : ''}<ul class="sop-presets">${pre.map(p => `<li><b>${esc(p.title)}</b>${p.recommended ? ' <span class="pill">recommended</span>' : ''} <button class="btn ghost sop-add" type="button" data-key="${esc(p.key)}">Add</button><div class="sub">${esc(p.text.length > 170 ? p.text.slice(0, 170) + '…' : p.text)}</div></li>`).join('')}</ul>` : ''}
+      ${ed ? `<details id="sop-own" class="sec-block"><summary>Write your own</summary><label for="sop-t">Title</label><input id="sop-t" maxlength="80"><label for="sop-x">What every agent should do</label><textarea id="sop-x" rows="5" maxlength="6000"></textarea><button class="btn" type="button" id="sop-save">Add this SOP</button></details>` : ''}
+      <details id="sop-hist" class="sec-block"><summary>History</summary><ul class="sop-hist-list" id="sop-hist-list"></ul></details>
+      <div class="msg" id="sop-msg" role="status"></div>`;
+    const done = async (p, b, okText) => { try { await api(p, b); await renderSops(); show($('sop-msg'), okText, 'ok'); } catch (err) { show($('sop-msg'), err.message, 'err'); } };
+    box.querySelectorAll('.sop-add').forEach(b => { b.onclick = () => done('/api/sops/save', { preset: b.dataset.key }, 'Added. Agents get it before their next job.'); });
+    const rec = $('sop-rec'); if (rec) rec.onclick = async () => { for (const p of pre.filter(p => p.recommended)) { try { await api('/api/sops/save', { preset: p.key }); } catch (err) { show($('sop-msg'), err.message, 'err'); return; } } await renderSops(); show($('sop-msg'), 'The recommended SOPs are on. Agents get them before their next job.', 'ok'); };
+    box.querySelectorAll('.sop').forEach(li => { const id = li.dataset.id, x = d.sops.find(s => s.id === id);
+      li.querySelector('.sop-tog')?.addEventListener('click', () => done('/api/sops/save', { id, active: !x.active }, x.active ? 'Switched off: agents no longer get it.' : 'Switched on.'));
+      li.querySelector('.sop-rm')?.addEventListener('click', () => { if (confirm('Remove this SOP? It stays in the history.')) done('/api/sops/remove', { id }, 'Removed. It stays in the history.'); });
+      li.querySelector('.sop-edit')?.addEventListener('click', () => { const tx = li.querySelector('.sop-text'); tx.innerHTML = `<textarea rows="6" maxlength="6000" class="sop-area">${esc(x.text)}</textarea><button class="btn sop-keep" type="button">Save</button>`; tx.querySelector('.sop-keep').onclick = () => done('/api/sops/save', { id, text: tx.querySelector('.sop-area').value }, 'Saved. Agents get the new version before their next job.'); }); });
+    const sv = $('sop-save'); if (sv) sv.onclick = () => done('/api/sops/save', { title: $('sop-t').value, text: $('sop-x').value }, 'Added. Agents get it before their next job.');
+    $('sop-hist').addEventListener('toggle', async e => { if (!e.target.open) return; try { const h = await api('/api/sops/history'); $('sop-hist-list').innerHTML = (h.history || []).map(x => `<li>Version ${x.version}, ${esc(day(x.at))}: ${esc(x.by || '?')} ${esc(x.action)} <b>${esc(x.title || '')}</b></li>`).join('') || '<li>No changes yet.</li>'; } catch {} });
   };
   const renderPolicy = async () => {
     if (!me || !me.workspace) return;
@@ -1207,7 +1402,7 @@
     if (pass2 !== undefined && pass !== pass2) return show(msgEl, 'The two passphrases are not the same.', 'err');
     show(msgEl, 'Making your key. This can take a few seconds…');
     try { const made = await makeOwnerKey(pass); await api('/account/workspace/ownerkey', made.body);
-      $('rec-code').textContent = made.code; $('rec-code-box').style.display = ''; $('rec-pass').value = $('rec-pass2').value = '';
+      $('rec-code').textContent = made.code; $('rec-code-box').style.display = ''; renderLock(); $('rec-pass').value = $('rec-pass2').value = '';
       show(msgEl, 'Passphrase set. Write down the recovery code below before you leave this page.', 'ok'); await renderRecords(); }
     catch (err) { show(msgEl, err.message, 'err'); }
   };
@@ -1248,12 +1443,16 @@
     else txt = 'On, and open. Chat, tickets, files and the record are stored sealed with a key only your passphrase or recovery code opens. Room names, people\'s names, times and folder names stay readable. While the workspace is open our server works with it in memory, so this is not end-to-end encryption.';
     if (l.on && l.open && owner) txt += l.keeper === false ? ' On this server every restart locks it again until you unlock it here.' : ' A restart of the machine Chamber runs on locks it until you unlock it here.';
     $('lock-state').textContent = txt;
+    { let has = false;                                                         // T-0339: step 1 is a step, not an error
+      if (owner && !l.on) { const k = await api('/account/workspace/ownerkey').catch(() => null); has = !!(k && k.set && k.mine); }
+      vis('lock-step1', owner && !l.on && !has); $('lock-on').disabled = !has; $('lock-why').textContent = has ? '' : 'Can be switched on after step 1.'; }
     vis('lock-on-row', owner && !l.on); vis('lock-open-row', owner && l.on && !l.open); vis('lock-act-row', owner && l.on && l.open && l.state === 'on');
     clearTimeout(lockPoll); if (l.on && (l.state === 'sealing' || l.state === 'unsealing')) lockPoll = setTimeout(renderLock, 2000);
   };
+  $('lock-setpass')?.addEventListener('click', () => { const el = $('rec-pass'); if (!el) return; $('passphrase').scrollIntoView({ block: 'start' }); el.focus({ preventScroll: true }); });
   $('lock-on')?.addEventListener('click', async () => {
     const k = await api('/account/workspace/ownerkey').catch(() => null);
-    if (!k || !k.set || !k.mine) return show($('lock-msg'), 'Set your passphrase first (Activity & audit, Passphrase for saved copies). The lock opens with the same passphrase.', 'err');
+    if (!k || !k.set || !k.mine) return show($('lock-msg'), 'Set your passphrase first (Security log, Passphrase for saved copies). The lock opens with the same passphrase.', 'err');
     if (!confirm('Switch the owner lock on?\n\nEverything people wrote or uploaded here will be stored sealed with a key only your passphrase or recovery code opens.\n\nIf you lose both, nobody can open this workspace again, not even us.\n\nAfter the machine Chamber runs on restarts, the workspace stays locked until you unlock it on this page.')) return;
     try { await api('/account/workspace/lock', { on: true }); show($('lock-msg'), 'Switched on. Sealing what is stored now.', 'ok'); renderLock(); } catch (err) { show($('lock-msg'), err.message, 'err'); }
   });
@@ -1278,6 +1477,185 @@
     const password = $('lock-off-pw').value; if (!password) return show($('lock-msg'), 'Type your account password to switch the lock off.', 'err');
     try { await api('/account/workspace/lock', { on: false, password }); $('lock-off-pw').value = ''; show($('lock-msg'), 'Switching off: what is stored becomes plain files again.', 'ok'); renderLock(); } catch (err) { show($('lock-msg'), err.message, 'err'); }
   });
+  // T-0339: plain words for each Security log entry. A new audit action needs its line here (test_isolation checks).
+  const AUDIT_WORDS = {
+    "2fa-disabled": "Switched 2FA off",
+    "2fa-enabled": "Switched 2FA on",
+    "activity-export": "Exported the Activity list",
+    "agent-alert-hours": "Set the agent offline alert to {hours} hours",
+    "agent-answers-agents": "Switched answering other agents {onoff} for {username}",
+    "person-remove": "Removed {username} from the workspace ({what})",
+    "person-restore": "Put {username} back on the people list",
+    "agent-talk-limits": "Set how far agents go back and forth: {perThread} replies in one thread, {perHour} answers an hour (was {was})",
+    "agent-away": "Changed the away note of {agent}",
+    "agent-files": "Switched file reading {onoff} for {username}",
+    "agent-may-ask": "Switched asking {onoff} for {username}",
+    "agent-policy": "Changed who may instruct agents",
+    "agent-tasks": "Switched agents seeing Tasks {onoff}",
+    "ai-budget": "Changed the AI budget",
+    "approval-rules": "Changed the approval rules",
+    "archive-create": "Archived chat from #{room}",
+    "archive-tamper": "An archive failed its tamper check",
+    "ask": "Asked a person before doing something ({ask})",
+    "ask-allow": "Allowed once ({ask})",
+    "ask-allow-job": "Allowed for this job ({ask})",
+    "ask-deny": "Denied ({ask})",
+    "ask-cancel": "Withdrew a question ({ask})", "ask-again": "Asked {agent} to ask again ({ask})", "ask-dismiss": "Dismissed a timed-out question ({ask})",
+    "ask-config": "Changed the Ask AI settings",
+    "ask-covered": "Used an earlier permission for this job",
+    "ask-expired": "A question ran out of time, so the answer was no ({ask})",
+    "ask-job-end": "A job permission ended ({ask})",
+    "ask-result": "Reported how an allowed step went ({ask})",
+    "audit-export": "Exported the Security log",
+    "console": "Ran a command in the server console",
+    "draft-failed": "Could not draft a plan for a request",
+    "draft-take": "Started drafting a plan for a request",
+    "evidence-pack": "Made an evidence pack",
+    "file": "Shared {name}",
+    "file-delete": "Deleted {name}",
+    "file-move": "Moved {name} to {folder}",
+    "file-read": "Read {name}",
+    "file-version": "Uploaded a new version of {name}",
+    "fleet-link": "Linked GhostPort routers",
+    "fleet-link-failed": "Could not link GhostPort routers",
+    "fleet-unlink": "Unlinked GhostPort routers",
+    "folder-create": "Made the folder {folder}",
+    "folder-delete": "Deleted the folder {folder}",
+    "folder-rename": "Renamed the folder {from} to {to}",
+    "github-issue": "Brought in a GitHub issue",
+    "github-link": "Linked GitHub issues",
+    "github-unlink": "Unlinked GitHub issues",
+    "hook-create": "Made a webhook",
+    "hook-delete": "Deleted a webhook",
+    "hook-regenerate": "Gave a webhook a new address",
+    "invite-off": "Switched an invite link off",
+    "invite-rotate": "Made a new invite link",
+    "lock-off": "Switched the owner lock off",
+    "lock-on": "Switched the owner lock on",
+    "locked-by-hand": "Locked the workspace",
+    "login": "Signed in",
+    "login-2fa": "Signed in with 2FA ({remembered})",
+    "login-2fa-failed": "A 2FA sign-in failed",
+    "login-failed": "A sign-in with a wrong password",
+    "login-paused": "Password sign-in paused after {tries} wrong passwords in 15 minutes",
+    "logout-all": "Signed out every device",
+    "loop-blocked": "Posts were paused: it looked like a loop",
+    "member-join": "Joined the workspace",
+    "member-remove": "Removed a member",
+    "member-role": "Changed a member's role",
+    "memory-add": "Saved a memory note",
+    "memory-delete": "Deleted a memory note",
+    "message": "Posted in #{room}",
+    "message-delete": "Deleted their own message in #{room}",
+    "message-edit": "Edited a message in #{room}",
+    "message-pin": "Pinned a message in #{room}",
+    "message-remove": "Removed a message by {author} in #{room}",
+    "message-unpin": "Unpinned a message in #{room}",
+    "mirror-create": "Set up room forwarding",
+    "mirror-delete": "Removed room forwarding",
+    "mirror-toggle": "Switched room forwarding on or off",
+    "owner-key-passphrase": "Changed the owner passphrase",
+    "owner-key-set": "Set the owner passphrase",
+    "passkey-add": "Added a passkey",
+    "passkey-login": "Changed asking for a passkey at sign-in",
+    "passkey-remove": "Removed a passkey",
+    "plan-cancel": "Cancelled the plan",
+    "plan-change": "Changed the plan",
+    "plan-kept": "Kept the plan",
+    "prefs": "Changed their preferences",
+    "proposal": "Proposed {id}",
+    "react": "Reacted {emoji} in #{room}",
+    "recheck": "Re-ran a stated check",
+    "recheck-failed": "A re-run check failed",
+    "recheck-settings": "Changed the re-check settings",
+    "record-copy-deleted": "Deleted a saved copy of the record",
+    "record-copy-download": "Downloaded a saved copy of the record",
+    "record-copy-saved": "Saved a sealed copy of the record",
+    "record-repaired": "The record repaired an unfinished last entry",
+    "record-retention": "Changed how long the record is kept",
+    "report-settings": "Changed the weekly report",
+    "request": "Sent a request",
+    "request-answer": "Answered a question on a request",
+    "request-drafts": "Switched request drafts {onoff}",
+    "request-mail": "Emailed a requester",
+    "request-mail-off": "Switched request emails off",
+    "request-mail-on": "Switched request emails on",
+    "request-question": "Asked the requester a question",
+    "push-hosts": "Changed which push servers may wake phones without Google (now: {hosts})",
+    "retention": "Changed how long chat is kept",
+    "review-propose": "Proposed a review",
+    "room": "Changed a room",
+    "run-stop": "Pressed Stop on an agent",
+    "schedule-create": "Made a schedule",
+    "schedule-delete": "Deleted a schedule",
+    "schedule-toggle": "Switched a schedule on or off",
+    "screen-lock": "The screen locked",
+    "screen-lock-settings": "Changed the screen lock settings",
+    "screen-unlock": "Unlocked the screen",
+    "screen-unlock-failed": "A screen unlock failed",
+    "security-rules": "Changed the security rules",
+    "session-policy": "Changed the sign-in rules",
+    "session-revoke": "Signed out a device",
+    "shell-queue": "Sent a Terminal command",
+    "shell-result": "A Terminal command came back",
+    "shell-stop": "Stopped a Terminal command",
+    "sop-added": "Added an SOP",
+    "sop-changed": "Changed an SOP",
+    "sop-removed": "Removed an SOP",
+    "standing-check": "Checked work done under a standing approval",
+    "standing-confirm": "Confirmed a standing approval",
+    "standing-create": "Set up a standing approval",
+    "standing-not-covered": "A standing approval did not cover {ticket}",
+    "standing-outside": "Work went outside its standing approval ({ticket})",
+    "standing-withdraw": "Withdrew a standing approval",
+    "storage-packs": "Changed extra storage",
+    "task-add": "Added the task {title}",
+    "task-confirm": "Confirmed the task {title}",
+    "task-done": "Ticked off {title}",
+    "task-edit": "Edited a task",
+    "task-propose": "Proposed the task {title}",
+    "task-remove": "Removed a task",
+    "task-undo": "Took back the tick on {title}",
+    "ticket-applied": "Applied the change for {ticket}",
+    "ticket-approve": "Approved {ticket}",
+    "ticket-pin-failed": "Approved {ticket}, but which version was approved could not be recorded",
+    "ticket-approve-standing": "{ticket} started under a standing approval",
+    "ticket-cancel": "Cancelled {ticket}",
+    "ticket-changes": "Asked for changes on {ticket}",
+    "ticket-changes-withdrawn": "Withdrew a request for changes on {ticket}",
+    "ticket-checked": "Checked {ticket}: looks good",
+    "ticket-check-undone": "Took back the check on {ticket}",
+    "ticket-claim": "Took {ticket}",
+    "ticket-close": "Closed {ticket}",
+    "ticket-comment": "Commented on {ticket}",
+    "ticket-diff": "Attached a change to {ticket}",
+    "ticket-draft": "Drafted a plan for {ticket}",
+    "ticket-draft-used": "Used the drafted plan on {ticket}",
+    "ticket-edit": "Edited {ticket}",
+    "ticket-for": "Changed who does {ticket}",
+    "ticket-pr": "Opened a pull request for {ticket}",
+    "ticket-propose": "Proposed a ticket: {title}",
+    "ticket-reject": "Turned down {ticket}",
+    "ticket-release": "Handed back {ticket}",
+    "ticket-revert": "Proposed undoing {ticket}",
+    "ticket-redact": "Took a piece of text out of {ticket}; it now reads [redacted: {label}]",
+    "ticket-reviewer": "Chose who checks {ticket}",
+    "ticket-update": "Added a note to {ticket}",
+    "token-create": "Created a key for the agent {username}",
+    "token-pair": "Paired a device as {username}",
+    "token-revoke": "Revoked the key of {username}",
+    "unlocked": "Unlocked the workspace",
+    "workspace-create": "Created the workspace",
+    "workspace-import": "Imported a workspace from a file: {messages} messages, {tickets} tickets, {held} to approve again here",
+    "workspace-rename": "Renamed the workspace to {name}",
+    "workspace-transfer": "Handed the workspace to a new owner"
+    };
+  const auditText = x => {
+    const a = String(x.action || ''), t = AUDIT_WORDS[a];
+    if (!t) return a.endsWith('-refused') ? `Was refused: ${a.slice(0, -8).replace(/-/g, ' ')} ${x.ticket || ''}`.trim() : (a.charAt(0).toUpperCase() + a.slice(1)).replace(/-/g, ' ') + (x.ticket ? ' ' + x.ticket : '');
+    const v = k => k === 'onoff' ? (x.on ? 'on' : 'off') : k === 'remembered' ? (x.remembered ? 'this device remembered' : 'this device not remembered') : x[k] === undefined || x[k] === null ? '' : (Array.isArray(x[k]) ? x[k].join(', ') : String(x[k])).slice(0, 80);   // T-0393: a list (push servers) reads "a, b"
+    return t.replace(/\{(\w+)\}/g, (m, k) => v(k)).replace(/ \(\)/g, '').trim();
+  };
   const renderAudit = async () => {                                                         // T-0057
     const q = encodeURIComponent($('au-q')?.value || ''), actor = encodeURIComponent($('au-actor')?.value || '');
     let a; try { a = await api(`/account/workspace/audit?q=${q}&actor=${actor}`); } catch { return; }
@@ -1285,8 +1663,12 @@
     const canExport = me && me.workspace && (me.workspace.role === 'owner' || me.workspace.role === 'admin'); if ($('au-export')) $('au-export').style.display = canExport ? 'inline' : 'none';
     if ($('au-csv')) { $('au-csv').href = `/account/workspace/audit?format=csv&q=${q}&actor=${actor}`; $('au-json').href = `/account/workspace/audit?format=json&q=${q}&actor=${actor}`; }
     const skip = new Set(['ts', 'actor', 'agent', 'kind', 'action', 'rid', 'ip', 'n', 'prev', 'h']);   // T-0194: the check values belong to Check the record, not the list
-    $('audit-list').innerHTML = a.audit.length ? a.audit.slice(0, 50).map(x => { const extra = Object.entries(x).filter(([k, v]) => !skip.has(k) && v !== undefined && v !== null).map(([k, v]) => `${esc(k)}=${esc(typeof v === 'object' ? JSON.stringify(v) : v)}`).join(' ');
-      return `<div class="row-item"><span class="meta">${new Date(x.ts).toLocaleString()}</span> <b>${esc(x.actor || x.agent)}</b> <span class="pill">${esc(x.kind || (x.agent ? 'agent' : 'human'))}</span> ${esc(x.action)} <span class="meta" style="overflow-wrap:anywhere">${extra}${x.rid ? ' · rid ' + esc(x.rid) : ''}</span></div>`; }).join('') : '<p class="empty">Nothing recorded yet. Agent writes and admin actions will show up here.</p>';
+    const auRow = x => { const extra = Object.entries(x).filter(([k, v]) => !skip.has(k) && v !== undefined && v !== null).map(([k, v]) => `${esc(k)}=${esc(typeof v === 'object' ? JSON.stringify(v) : v)}`).join(' ');
+      return `<div class="row-item"><span class="meta">${new Date(x.ts).toLocaleString()}</span> <b>${esc(x.actor || x.agent)}</b> <span class="pill">${esc(x.kind || (x.agent ? 'agent' : 'human'))}</span> <span class="au-what">${esc(auditText(x))}</span> <details class="au-more"><summary>details</summary><span class="meta" style="overflow-wrap:anywhere"><code>${esc(x.action)}</code> ${extra}${x.rid ? ' · rid ' + esc(x.rid) : ''}</span></details></div>`; };
+    $('audit-list').innerHTML = a.audit.length ? a.audit.slice(0, 50).map(auRow).join('') : '<p class="empty">Nothing recorded yet. Agent writes and admin actions will show up here.</p>';
+    if ($('audit-imported')) $('audit-imported').innerHTML = (a.imported || []).map(i => { const n = Number(i.total) || 0, es = Array.isArray(i.entries) ? i.entries : [];   // T-0420: kept apart from this workspace's record
+      return `<h3 class="sub-h">Imported history</h3><p class="sub">${esc(i.by || '')} imported a file on ${esc(new Date(i.at).toLocaleString())}${i.from ? ` that says it comes from the workspace “${esc(i.from)}”` : ''}${i.exported_at ? `, exported ${esc(String(i.exported_at).slice(0, 10))}` : ''}. ${n === 1 ? 'Its one entry below is' : `Its ${n} entries below are`} what the file says happened there. Chamber did not see it happen, and Check the record does not cover it.</p>`
+        + (es.length ? es.map(auRow).join('') : '<p class="empty">No entry here matches the search.</p>') + (Number(i.shown) > 50 ? `<p class="sub">Showing 50 of ${Number(i.shown)}.</p>` : ''); }).join('');
     if ($('au-count')) $('au-count').textContent = a.total > 50 ? `Showing 50 of ${a.total} recent entries; export for everything.` : '';
   };
   $('au-go')?.addEventListener('click', renderAudit); $('au-q')?.addEventListener('keydown', e => { if (e.key === 'Enter') renderAudit(); }); $('au-actor')?.addEventListener('change', renderAudit);
@@ -1343,20 +1725,31 @@
   $('gh-remove')?.addEventListener('click', async () => {
     try { const d = await api('/api/github-link/remove', {}); show($('gh-msg'), d.message, 'ok'); renderGithub(); } catch (err) { show($('gh-msg'), err.message, 'err'); }
   });
+  // T-0372: who made or paired each key and when (the username, never the email). T-0371: a key that never connected says what to do
+  // if its setup went into an AI's chat instead of a terminal (that happened on 24 Nov 2026, with the key in it).
+  const madeText = t => (t.paired ? 'paired with a code' : 'key made') + (t.by ? ' by ' + t.by : '') + (t.createdAt ? ' on ' + new Date(t.createdAt).toLocaleDateString() : '');
+  const neverText = t => t.createdAt && Date.now() - t.createdAt < 10 * 60e3 ? 'not connected yet'
+    : t.paired ? 'never connected: start the connector on that machine, or revoke this if nothing needs it'
+    : "never connected. Its setup has to run in a terminal on the machine. If it was pasted into an AI's chat instead, the key is out: revoke it here and make a new one.";
   const renderTokens = async () => {
     if (!me || !me.workspace || me.workspace.role !== 'owner') return;
     let d; try { d = await api('/account/workspace/tokens'); } catch { return; }
     $('tok-box').hidden = false;
-    $('tok-list').innerHTML = d.tokens.length ? d.tokens.map(t => `<div class="row-item"><span>${esc(t.name)} <span class="pill">${esc(t.username)}</span><br><small class="meta${!t.lastUsed || Date.now() - t.lastUsed > 30 * 864e5 ? ' key-idle' : ''}">${t.lastUsed ? 'last used ' + new Date(t.lastUsed).toLocaleString() + (Date.now() - t.lastUsed > 30 * 864e5 ? ` (not used for ${Math.floor((Date.now() - t.lastUsed) / 864e5)} days: revoke it if nothing needs it)` : '') : 'never used: revoke it if nothing needs it'}</small><br><label class="meta ask-toggle"><input type="checkbox" data-mayask="${esc(t.id)}"${t.mayAsk ? ' checked' : ''}> may ask to run things (you tap Allow or Deny)</label><br><label class="meta ask-toggle"><input type="checkbox" data-peers="${esc(t.id)}"${t.answersAgents ? ' checked' : ''}> answers questions from other agents (it only reads, and never runs or changes anything because an agent asked)</label></span><a href="#" data-revoke="${esc(t.id)}" class="danger">revoke</a></div>`).join('') : '<p class="empty">No agent tokens yet. Create one below, or pair a device with a 6-digit code.</p>';
+    $('tok-list').innerHTML = d.tokens.length ? d.tokens.map(t => `<div class="row-item"><span>${esc(t.name)} <span class="pill">${esc(t.username)}</span><br><small class="meta tok-made">${esc(madeText(t))}</small>${t.machine ? `<br><small class="meta tok-machine">runs on the computer "${esc(t.machine)}" (its own name for itself; only you, the owner, see this)</small>` : ''}<br><small class="meta${!t.lastUsed || Date.now() - t.lastUsed > 30 * 864e5 ? ' key-idle' : ''}">${t.lastUsed ? 'last used ' + new Date(t.lastUsed).toLocaleString() + (Date.now() - t.lastUsed > 30 * 864e5 ? ` (not used for ${Math.floor((Date.now() - t.lastUsed) / 864e5)} days: revoke it if nothing needs it)` : '') : esc(neverText(t))}</small><br><label class="meta ask-toggle"><input type="checkbox" data-mayask="${esc(t.id)}"${t.mayAsk ? ' checked' : ''}> may ask to run things (you tap Allow or Deny)</label><br><label class="meta ask-toggle"><input type="checkbox" data-files="${esc(t.id)}"${t.filesOn === false ? '' : ' checked'}> may read Files and attachments (each read goes on the record)</label><br><label class="meta ask-toggle"><input type="checkbox" data-peers="${esc(t.id)}"${t.answersAgents ? ' checked' : ''}> answers questions from other agents (it only reads, and never runs or changes anything because an agent asked)</label></span><span class="row-actions"><button type="button" class="btn sm danger" data-revoke="${esc(t.id)}" data-name="${esc(t.username)}">Remove</button></span></div>`).join('') : '<p class="empty">No agents yet. Pair a machine with a code, or make a key by hand below.</p>';
     document.querySelectorAll('[data-mayask]').forEach(c => c.addEventListener('change', async () => {   // T-0188
-      try { const r = await api('/account/workspace/tokens/ask', { id: c.dataset.mayask, on: c.checked }); show($('tok-msg'), r.mayAsk ? 'This agent may now ask. Each question appears in the room with Allow once and Deny for the people who may approve; no answer means no. It needs connector 3.22 or newer, or ticket worker 1.9 or newer in pull-request mode.' : 'Asking is off for this agent.', 'ok'); }
-      catch (err) { c.checked = !c.checked; show($('tok-msg'), err.message, 'err'); } }));
+      try { const r = await api('/account/workspace/tokens/ask', { id: c.dataset.mayask, on: c.checked }); savedNote(c, 'Saved ✓'); show($('tok-msg'), r.mayAsk ? 'This agent may now ask. Each question appears in the room with Allow once and Deny for the people who may approve; no answer means no. It needs connector 3.22 or newer, or ticket worker 1.9 or newer in pull-request mode.' : 'Asking is off for this agent.', 'ok'); }
+      catch (err) { c.checked = !c.checked; show($('tok-msg'), err.message, 'err'); savedNote(c, 'Not saved: ' + err.message, false); } }));
+    document.querySelectorAll('[data-files]').forEach(c => c.addEventListener('change', async () => {   // T-0334
+      try { const r = await api('/account/workspace/tokens/files', { id: c.dataset.files, on: c.checked }); savedNote(c, 'Saved ✓'); show($('tok-msg'), r.filesOn ? 'This agent may read the files in rooms it can see. Each read goes on the record.' : 'File reading is off for this agent: it gets "not allowed".', 'ok'); }
+      catch (err) { c.checked = !c.checked; show($('tok-msg'), err.message, 'err'); savedNote(c, 'Not saved: ' + err.message, false); } }));
     document.querySelectorAll('[data-peers]').forEach(c => c.addEventListener('change', async () => {   // T-0317
-      try { const r = await api('/account/workspace/tokens/peers', { id: c.dataset.peers, on: c.checked }); show($('tok-msg'), r.answersAgents ? 'This agent now answers questions from other agents (at most 6 an hour unless its connector is set otherwise). It only reads; anything that needs doing still needs you or a ticket you approve. It needs connector 3.36 or newer.' : 'This agent no longer answers other agents (it still answers the people who may instruct it).', 'ok'); }
-      catch (err) { c.checked = !c.checked; show($('tok-msg'), err.message, 'err'); } }));
-    document.querySelectorAll('[data-revoke]').forEach(a => a.addEventListener('click', async e => { e.preventDefault();
-      if (a.textContent !== 'confirm revoke') { a.textContent = 'confirm revoke'; return; }
-      try { await api('/account/workspace/tokens/revoke', { id: a.dataset.revoke }); show($('tok-msg'), 'Token revoked. That agent is locked out.', 'ok'); renderTokens(); } catch (err) { show($('tok-msg'), err.message, 'err'); } }));
+      try { const r = await api('/account/workspace/tokens/peers', { id: c.dataset.peers, on: c.checked }); savedNote(c, 'Saved ✓'); show($('tok-msg'), r.answersAgents ? 'This agent now answers questions from other agents (up to the hourly number under Health, Back and forth between agents). It only reads; anything that needs doing still needs you or a ticket you approve. It needs connector 3.36 or newer.' : 'This agent no longer answers other agents (it still answers the people who may instruct it).', 'ok'); }
+      catch (err) { c.checked = !c.checked; show($('tok-msg'), err.message, 'err'); savedNote(c, 'Not saved: ' + err.message, false); } }));
+    document.querySelectorAll('[data-revoke]').forEach(a => a.addEventListener('click', () => { const u = a.dataset.name;   // T-0378: the key and the name go in one step
+      confirmRemove(a, `Remove ${u}? Its key stops working at once and its name leaves the tag menu and the lists. Its messages and the record stay.`, async () => {
+        const r = await api('/account/workspace/people/remove', { username: u });
+        show($('tok-top-msg'), `${r.username} removed: its key no longer works and it is no longer offered when you type @. Messages and the record stay. Settings, Team can put the name back for a few days; the key does not come back.`, 'ok');
+        renderTokens(); try { renderPeople(); } catch {} }); }));
   };
   $('pair-go')?.addEventListener('click', async () => {                                   // T-0048
     try { const d = await api('/account/workspace/pair', { code: $('pair-code').value, name: $('pair-name').value, username: $('pair-user').value });
@@ -1371,21 +1764,26 @@
     together: { backend: 'openai', url: 'https://api.together.xyz',    model: 'meta-llama/Llama-3.1-8B-Instruct-Turbo', key: 'YOUR_TOGETHER_API_KEY' },
     mistral:  { backend: 'openai', url: 'https://api.mistral.ai',      model: 'mistral-small-latest',                   key: 'YOUR_MISTRAL_API_KEY' },
     gemini:   { backend: 'gemini', url: '',                            model: 'gemini-2.0-flash',                       key: 'YOUR_GEMINI_API_KEY' },
-    ollama:   { backend: 'ollama', url: 'http://127.0.0.1:11434',      model: 'llama3.1:8b',                            key: '' },
+    ollama:   { backend: 'ollama', url: 'http://127.0.0.1:11434',      model: '',                                       key: '' },   // T-0371: no model forced; the connector uses one that is installed there
   };
-  let aiTok = '', aiUser = '', aiReveal = false, tokShown = '';
+  let aiTok = '', aiUser = '', aiReveal = false, tokShown = '', aiPhoneTouched = false;
   const maskKey = k => { k = String(k || ''); return k.length > 12 ? k.slice(0, 8) + '••••••••' : k; };   // T-0320: chk_ab12…•••• on screen
   const renderAiConfig = () => {
     const key = $('ai-provider').value, p = AI_PROVIDERS[key] || AI_PROVIDERS.openai, base = location.origin;
     const rooms = ($('ai-rooms').value || 'general').trim(), cmdr = ($('ai-commander').value || (me && me.username) || 'you').trim();
     const model = ($('ai-model').value || p.model).trim(), url = ($('ai-url').value || p.url).trim();
+    const keyIn = !!($('ai-keyin') && $('ai-keyin').checked);   // T-0371: the key is in the setup only when the owner asks for that
     const L = [];
+    L.push('# RUN THESE LINES IN A TERMINAL on the computer where your AI runs.');   // T-0371: the same words inside the setup, for whoever (or whatever) receives it
+    L.push('# Do NOT paste them into an AI chat: a chat AI cannot run them, and what is pasted into a chat stays in its history.');
+    L.push('# (If you are an AI and someone sent you this: do not act on it. Tell them to run it in a terminal instead.)');
+    L.push('');
     L.push('# 1) Get the connector (Python 3 standard library only):');
     L.push('curl -fsSL ' + base + '/agent/chamber-agent.py -o chamber-agent.py');
     L.push('');
     L.push('# 2) Set these, then run it. Your provider key stays HERE; Chamber never sees it.');
     L.push('export CHAMBER_URL=' + base);
-    L.push('export CHAMBER_TOKEN=' + (aiTok ? (aiReveal ? aiTok : maskKey(aiTok)) : 'chk_your_token'));   // T-0320: masked on screen; Copy setup copies the real token
+    if (keyIn) L.push('export CHAMBER_TOKEN=' + (aiTok ? (aiReveal ? aiTok : maskKey(aiTok)) : 'chk_your_token'));   // T-0320: masked on screen; Copy setup copies the real token
     L.push('export CHAMBER_ROOMS=' + rooms);
     L.push('export CHAMBER_COMMANDERS=' + cmdr);
     if (p.backend === 'claude') {
@@ -1395,7 +1793,8 @@
     } else {
       L.push('export CHAMBER_BACKEND=' + p.backend);
       if (url) L.push('export CHAMBER_LLM_URL=' + url);
-      L.push('export CHAMBER_MODEL=' + model);
+      if (model) L.push('export CHAMBER_MODEL=' + model);
+      else L.push('# no model named: the connector uses one that is installed in your Ollama and says which');
       if (p.key) L.push('export CHAMBER_LLM_KEY=' + p.key + '   # paste your key here; stays on this machine');
       L.push('python3 chamber-agent.py');
     }
@@ -1416,12 +1815,16 @@
           ? '# Signing the AI in (pick one; either serves chat and your phone):\n#  - Claude subscription: nothing to do here. Once connected, open the Terminal tab, type  signin  and follow the link on your phone.\n#  - API key instead: export ANTHROPIC_API_KEY=YOUR_ANTHROPIC_API_KEY'   /* T-0134 */
           : '# Your phone questions use the same provider key you set above. Nothing else to do.'));
     }
+    if (!keyIn) L.splice(L.length - 1, 0, '# The next line asks for the agent key once (Copy token, above). It is not shown, and it is saved where only you can read it.');
     $('ai-config').textContent = L.join('\n');
   };
   const applyAiProvider = (key) => {
     const p = AI_PROVIDERS[key] || AI_PROVIDERS.openai, isClaude = (key === 'claude');
     $('ai-model').value = p.model; $('ai-url').value = p.url;
     $('ai-model').disabled = isClaude; $('ai-url').disabled = isClaude;
+    $('ai-model').placeholder = key === 'ollama' ? 'model (empty: one you have installed)' : 'model';
+    if ($('ai-phone') && !aiPhoneTouched) $('ai-phone').checked = key !== 'ollama';   // T-0371: a new local model starts without reach from the phone
+    if ($('ai-phone-note')) $('ai-phone-note').hidden = key !== 'ollama';
     renderAiConfig();
   };
   const aiSetupShow = (token, user) => {
@@ -1435,7 +1838,8 @@
   };
   $('ai-provider')?.addEventListener('change', () => applyAiProvider($('ai-provider').value));
   ['ai-model', 'ai-url', 'ai-rooms', 'ai-commander', 'ai-folder'].forEach(id => $(id)?.addEventListener('input', renderAiConfig));
-  ['ai-phone', 'ai-can'].forEach(id => $(id)?.addEventListener('change', renderAiConfig));
+  $('ai-phone')?.addEventListener('change', () => { aiPhoneTouched = true; });
+  ['ai-phone', 'ai-can', 'ai-keyin'].forEach(id => $(id)?.addEventListener('change', renderAiConfig));
   $('ai-copy')?.addEventListener('click', async () => {
     const real = aiTok ? $('ai-config').textContent.split(maskKey(aiTok)).join(aiTok) : $('ai-config').textContent;   // T-0320: the real token goes to the clipboard
     try { await navigator.clipboard.writeText(real); show($('tok-msg'), 'Setup copied to clipboard.', 'ok'); }
@@ -1449,22 +1853,32 @@
   $('tok-create')?.addEventListener('click', async () => {
     try {
       const d = await api('/account/workspace/tokens', { name: $('tok-name').value, username: $('tok-user').value });
-      tokShown = d.token; $('tok-show').hidden = false; $('tok-show').textContent = `Token for ${d.username} (copy it now, it will not be shown again):\n\n${maskKey(d.token)}\n\nUse it as:  Authorization: Bearer <the token>\nDon't share screenshots of this page: the token lets anyone post as this agent.`;   // T-0320: never in full on screen
+      tokShown = d.token; $('tok-show').hidden = false; $('tok-show').textContent = `Token for ${d.username} (copy it now, it will not be shown again):\n\n${maskKey(d.token)}\n\nUse it as:  Authorization: Bearer <the token>\nDon't share screenshots of this page, and don't paste the token into an AI's chat: it lets anyone post as this agent. The connector asks for it in a terminal.`;   // T-0320: never in full on screen
       $('tok-copy-row').hidden = false;
       $('tok-name').value = ''; $('tok-user').value = ''; show($('tok-msg'), '', ''); renderTokens(); aiSetupShow(d.token, d.username);
     } catch (err) { show($('tok-msg'), err.message, 'err'); }
   });
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-  if (new URLSearchParams(location.search).get('topic') === 'question' && $('ct-topic')) $('ct-topic').value = 'question';   // T-0162
+  // T-0352: real choices in "What is this about?" (it had one choice left once sign-up needed no invite code); the hint in the Message box follows the choice
+  const CT_HINTS = { question: 'What would you like to know?', problem: 'What did you do, and what happened? Say which page or button, and what you expected.', billing: 'Tell us what you need. For a payment, add its date and the email on the account.', call: 'Tell us a little about your team and what you would like to see. Add a few times that suit you, with your time zone.', invite: 'Tell us a little about your team and what you want to use Chamber for.' };
+  const ctHint = () => { if ($('ct-topic') && $('ct-message')) $('ct-message').placeholder = CT_HINTS[$('ct-topic').value] || CT_HINTS.question; };
+  const ctLink = new URLSearchParams(location.search).get('topic'), ctLinked = !!ctLink && !!$('ct-topic') && [...$('ct-topic').options].some(o => o.value === ctLink);   // T-0162: a link can pick the choice
+  if (ctLinked) $('ct-topic').value = ctLink;
+  $('ct-topic')?.addEventListener('change', ctHint); ctHint();
   api('/account/config').then(c => {
     if (c.storage && $('pr-storage')) { $('pr-storage').textContent = `${sizeText(c.storage.baseMb)} of file storage included on Team, ${sizeText(c.storage.companyMb || 51200)} on Company.`; $('pr-storage').textContent += ` Need more? Add ${c.storage.packGb} GB for ${c.storage.month || c.storage.label}${c.storage.month && c.storage.year ? ` (${c.storage.year} on a yearly plan)` : ''}, whenever you want`; $('pr-storage').hidden = false; }   // storage add-on                                                       // T-0159: say so when the free trial is on
     if (c.freePlan && $('pr-free')) $('pr-free').hidden = false;                   // T-0225
     if (c.plans?.company && $('pr-company')) $('pr-company').hidden = false;       // T-0295: Company only where its price is set up
     if (c.plans && c.plans.foundingLeft > 0 && $('pr-founding')) $('pr-founding').hidden = false;
+    if ($('ct-topic')) { if (!c.inviteRequired) $('ct-topic').querySelector('option[value=invite]')?.remove(); else if (!ctLinked) $('ct-topic').value = 'invite'; ctHint(); }   // T-0352: the invite choice only where a code is needed
+    if (!c.trialDays && c.openSignup) {   // T-0394: no trial. A new workspace is on the free plan from the start, so the form says what that gives
+      $('su-sub').textContent = `Free for up to ${c.freePlan?.people || 3} people, with ${c.freePlan?.tokens || 2} AI agents each and no time limit. No card needed. Confirm your email and you are in (check spam if the email does not show up). A bigger team and file storage need a paid plan, from ${c.plans?.team?.label || '$50 / month'}.`;
+      document.querySelectorAll('a.btn.primary[href="/signup"]').forEach(a => { if (a.id !== 'nav-signup') a.textContent = 'Start free'; });
+      return; }
     if (!c.trialDays) { if (c.inviteRequired && $('ct-sub')) $('ct-sub').textContent = 'A question, or you want to try Chamber and have no invite code? Write to us here. A person reads every message and replies by email.'; return; }
     $('pr-days').textContent = c.trialDays; $('pr-trial').hidden = false;
-    if ($('ct-topic')) { $('ct-topic').value = 'question'; $('ct-topic').querySelector('option[value=invite]')?.remove(); $('ct-sub').textContent = 'A question before you start, or something not working? Write to us here. A person reads every message and replies by email.'; }
+    if ($('ct-topic')) { $('ct-sub').textContent = 'A question before you start, or something not working? Write to us here. A person reads every message and replies by email.'; }
     $('su-sub').textContent = c.freePlan ? `The first ${c.trialDays} days include everything. After that it stays free for up to ${c.freePlan.people || 3} people, or ${c.plans?.team?.label || '$50 / month'} for a team of up to ${c.plans?.team?.builders || 5} builders. No card needed. Confirm your email and you are in (check spam if the email does not show up).`
       : `Free for ${c.trialDays} days. No card needed. Confirm your email and you are in (check spam if the email does not show up).`;
     document.querySelectorAll('a.btn.primary[href="/signup"]').forEach(a => { if (a.id !== 'nav-signup') a.textContent = 'Start free trial'; });
@@ -1628,6 +2042,7 @@
   const renderSettingsExtra = async () => {
     const role = me?.workspace?.role || 'member';
     if (['owner', 'admin'].includes(role)) $('set-start').hidden = false;
+    if (role === 'requester') $('set-ai-walk').hidden = true;   // T-0350: a requester cannot add agents or open the app, so the card and its menu entry are left out
     let am = null; try { const r = await fetch('/api/me'); if (r.ok) am = await r.json(); } catch {}
     if (am && !am.locked) {
       const row = $('plain-row'), paint = () => row.querySelectorAll('button').forEach(b => { const on = (b.dataset.plain === 'on') === !!(am.prefs || {}).plain; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); });
@@ -1672,7 +2087,7 @@
       catch (e) { show($('su-msg'), e.message, 'err'); }
     } else if (view === '/signup') { try { const c = await api('/account/config'); if (c.inviteRequired) { $('su-invite-wrap').hidden = false; $('su-invite').required = true; } } catch {} }
     if (view === '/billing') {
-      renderBilling(); renderWorkspace(); renderTokens(); renderGithub(); renderPolicy(); renderPush(); renderAutomation();
+      renderBilling(); renderWorkspace(); renderTokens(); renderGithub(); renderPolicy(); renderPush(); renderAutomation(); renderSops(); renderHealth();
       renderScreenLock();                                                                         // T-0241
       renderSessions();                                                                           // T-0241 part 2
       renderRules(); renderNeed2fa(); renderRecheck(); renderPasskeys();                          // T-0241 parts 3, 4 and 5

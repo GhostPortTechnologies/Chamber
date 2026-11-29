@@ -31,8 +31,9 @@ Every item has a first slice in production. The connector is 3.4.0. What is deli
 5. Items 3 and 4 (diff approval, schedules) once a second workspace is using Chamber daily.
 6. Items 5, 6, 8, 9 as demand shows.
 
+Mobile apps for Android and iOS: we chose to build them (21 Nov 2026), in the Chamber-Mobile repository. Until they are in the stores, the installable web app is the way to use Chamber on a phone.
+
 ## Not on the list on purpose
 
-- Mobile native apps: the installable web app covers it; revisit only if push reliability on iOS becomes a complaint.
 - Voice or video: different product.
 - A hosted model of our own: cost and liability without differentiation; BYO-LLM is the right shape.

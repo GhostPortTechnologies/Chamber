@@ -4,7 +4,7 @@
 // 1) The pack's seal: any change to anything in the pack after it was made shows. 2) Each entry from the activity record in the
 // pack still matches its own check value. 3) With a full export of the record (Account page, Activity & audit, JSON), that every
 // one of those entries is really in the workspace's record and the record itself is intact. Exit 0 = all good.
-// SPDX-License-Identifier: AGPL-3.0-only  |  Copyright (C) 2026 GhostPort Technologies
+// SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 'use strict';
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const chain = require(path.join(__dirname, '..', 'auditchain.js'));

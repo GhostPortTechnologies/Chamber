@@ -15,7 +15,7 @@
 // get a database that never existed. VACUUM INTO writes a clean single-file copy inside one read transaction.
 // Sessions are deliberately left out (they are short-lived and hold login tokens).
 //
-// SPDX-License-Identifier: AGPL-3.0-only  |  Copyright (C) 2026 GhostPort Technologies
+// SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 'use strict';
 const fs = require('fs');
 const path = require('path');

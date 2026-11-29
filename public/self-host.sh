@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Chamber on your own Linux computer (T-0226). Free and open source (AGPL-3.0-only), Copyright (C) 2026 GhostPort Technologies.
+# SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
+# Chamber on your own Linux computer (T-0226). Source-available (FSL-1.1-ALv2): free to run for your own team. Copyright (C) 2026 GhostPort Technologies.
 #
 #   curl -fsSL https://chamber.ghostporttechnologies.com/self-host.sh | bash
 #   curl -fsSL https://chamber.ghostporttechnologies.com/self-host.sh | bash -s -- --port 4242 --dir ~/chamber
@@ -69,7 +70,7 @@ if [ -f "$DIR/chamber.pid" ]; then
 fi
 if [ -d "$DIR/app" ]; then rm -rf "$DIR/app.old"; mv "$DIR/app" "$DIR/app.old"; fi
 mv "$TMP/chamber" "$DIR/app"
-if command -v git >/dev/null 2>&1; then                                    # so this copy's own /source and /changelog work (AGPL)
+if command -v git >/dev/null 2>&1; then                                    # so this copy's own /source and /changelog work
   ( cd "$DIR/app" </dev/null && git init -q && git add -A && git -c user.name=chamber -c user.email=chamber@localhost commit -qm "Chamber from $FROM" ) >/dev/null 2>&1 || true
 fi
 

@@ -8,7 +8,7 @@
 // written by anyone: requests are answered 423, background work skips it, and storage code refuses (server.js F()).
 // The keys live here, in memory, and (when CHAMBER_KEYS_SOCKET names one) in the key keeper beside the app, so that releasing a
 // new version of the app does not lock everyone out. They are never written to disk. When the machine restarts, both are gone.
-// SPDX-License-Identifier: AGPL-3.0-only  |  Copyright (C) 2026 GhostPort Technologies
+// SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 'use strict';
 const net = require('net'), crypto = require('crypto'), wscrypt = require('./wscrypt');
 const SOCK = process.env.CHAMBER_KEYS_SOCKET || '';

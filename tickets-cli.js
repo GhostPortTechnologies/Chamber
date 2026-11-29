@@ -15,9 +15,9 @@
 //   approve <id> --by <n> --standing <json>   (T-0200: approved in advance by a standing approval the server checked)
 //   unstand <id> --by <n> --note <note>   (T-0200: back to proposed, waiting for a person)
 //
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: FSL-1.1-ALv2
 // Copyright (C) 2026 GhostPort Technologies
-// Free software under the GNU Affero General Public License v3; NO WARRANTY. See LICENSE.
+// Source-available under the Functional Source License (FSL-1.1-ALv2); NO WARRANTY. See LICENSE.
 const fs = require('fs');                                                     // [new] file reads/writes for the JSON store
 const path = require('path');                                                 // [new] dirname() for the store folder
 
@@ -354,6 +354,40 @@ switch (verb) {                                                               //
     if (flags.line) { t.log.push({ at: nowISO(), by: flags.by, line: String(flags.line).slice(0, 300) }); if (t.log.length > 200) t.log = t.log.slice(-200); }
     if (flags.model) t.model = String(flags.model).slice(0, 60);
     save(data); console.log(`Logged ${t.id}`); break;
+  }
+  case 'redact': {                                                            // T-0385: replace a piece of text on a ticket, whatever its state. The removed text is kept nowhere.
+    const t = findTicket(pos[1] || fail('redact requires a ticket id'));
+    if (!flags.by) fail('redact requires --by');
+    const text = String(process.env.CHAMBER_REDACT_TEXT || ''), label = String(flags.label || '').trim();   // the text comes in the environment, so it is in no process list
+    if (text.length < 4) fail('The text to redact must be at least 4 characters long.');
+    if (text.length > 2000) fail('The text to redact can be at most 2000 characters long.');
+    if (!/^[A-Za-z0-9][A-Za-z0-9 _.,'-]{1,39}$/.test(label)) fail('Say what was removed in 2 to 40 letters, digits or spaces (for example: old agent key).');
+    if (label.includes(text)) fail('The label must not contain the text that is being removed.');
+    const mark = `[redacted: ${label}]`; let places = 0;
+    // Who, when and what state are never free text: a name or an id must not be rewritten because it happens to contain the text.
+    const FIXED = /^(id|status|type|priority|for|assignee|by|at|model|state|version|reviewer|apply_by|reverts|reverted_by|branch|sha|repo|url|number)$|(_by|_at)$/;
+    // T-0393: the mark an earlier redaction left is never rewritten (a second redaction could match inside it), and text that stands
+    // only where nothing is rewritten (names, states, ids, links, earlier marks) gets an answer that says so, not "not on the ticket".
+    // Only marks a redaction of this ticket really wrote (their labels are in t.redactions) are protected: text that merely looks like
+    // a mark (a key pasted as "[redacted: ...]" by hand) can still be taken out (pi-claude's review of T-0393).
+    const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), kept = new Set();
+    const labels = [...new Set((Array.isArray(t.redactions) ? t.redactions : []).map(r => String((r && r.label) || '')).filter(Boolean))];
+    const MARK = labels.length ? new RegExp('(' + labels.map(l => esc(`[redacted: ${l}]`)).join('|') + ')') : null;
+    const swap = v => { let here = 0, inside = false;
+      const out = (MARK ? v.split(MARK) : [v]).map((seg, i) => { if (i % 2) { if (seg.includes(text)) inside = true; return seg; }
+        const parts = seg.split(text); here += parts.length - 1; return parts.join(mark); }).join('');
+      if (inside) kept.add('an earlier redaction mark'); else if (!here) kept.add('across the edge of an earlier redaction mark');   // v holds the text, but not in one piece outside a mark
+      places += here; return out; };
+    const sweep = o => { for (const k of Object.keys(o)) { const v = o[k];
+      if (typeof v === 'string') { if (!v.includes(text)) continue; if (Array.isArray(o) || !FIXED.test(k)) o[k] = swap(v); else kept.add(`"${k}"`); }
+      else if (v && typeof v === 'object' && k !== 'redactions') sweep(v); } };
+    sweep(t);
+    if (!places && kept.size) fail(`That text is on ${t.id} only where nothing is ever rewritten (${[...kept].join(', ')}: who, when, the state, ids, links, or what an earlier redaction left). Nothing was changed.`);
+    if (!places) fail(`That text is not on ${t.id}. It has to match exactly, capitals and spaces included.`);
+    const at = nowISO();
+    (t.redactions = Array.isArray(t.redactions) ? t.redactions : []).push({ at, by: flags.by, label, places });
+    (t.updates = Array.isArray(t.updates) ? t.updates : []).push({ at, by: flags.by, note: `REDACTED: ${places} place${places === 1 ? '' : 's'} on this ticket now read${places === 1 ? 's' : ''} "${mark}". The text that was there is not kept.` });
+    save(data); console.log(`Redacted ${t.id}: ${places}`); break;
   }
   default:                                                                    // [new] anything else
     fail(`unknown verb: ${verb}`);                                            // [new] clear error for typos

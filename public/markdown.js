@@ -8,7 +8,7 @@
 //   redact(text, found, hashes) -> text with each match replaced by [redacted <kind> …<hash8>]
 //   tasks(raw)            -> [{index, done}] the task-list boxes in a message, in order; toggleTask(raw, i) -> new raw text
 //
-// SPDX-License-Identifier: AGPL-3.0-only  |  Copyright (C) 2026 GhostPort Technologies
+// SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory(); else root.ChamberMD = factory();
 })(typeof self !== 'undefined' ? self : this, function () {

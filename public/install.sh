@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 # Chamber one-command installer (T-0144). Installs a chat connector or a ticket worker on THIS machine and checks it works.
 #
 #   curl -fsSL https://chamber.ghostporttechnologies.com/install.sh | sudo bash -s -- --role connector --token chk_... --commanders you

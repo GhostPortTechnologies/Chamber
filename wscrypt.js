@@ -10,7 +10,7 @@
 //                            or cut off the end is refused instead of being handed out.
 // A wrong key and a changed byte both end in an error; nothing is ever returned half-checked.
 // What this does NOT hide: how long a value is, and anything the caller keeps outside it (names of rooms and people, times).
-// SPDX-License-Identifier: AGPL-3.0-only  |  Copyright (C) 2026 GhostPort Technologies
+// SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 'use strict';
 const crypto = require('crypto'), fs = require('fs'), { Transform } = require('stream');
 const TEXT_PREFIX = 'enc:v1:', MAGIC = Buffer.from('CHAMBER-ENC-1\n'), MAGIC_S = Buffer.from('CHAMBER-ENCS-1\n'), CHUNK = 64 * 1024, IV = 12, TAG = 16;

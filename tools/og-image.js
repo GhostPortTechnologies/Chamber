@@ -2,7 +2,7 @@
 // It carries the front page headline, so redraw it whenever the headline changes:
 //   NODE_PATH=<folder with playwright-core> PLAYWRIGHT_BROWSERS_PATH=<its browsers> node tools/og-image.js public/og.png
 // (on the hosted server the browser check has both, under /opt/chamber-browsercheck). Uses the Noto Sans font.
-// SPDX-License-Identifier: AGPL-3.0-only  |  Copyright (C) 2026 GhostPort Technologies
+// SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 const { chromium } = require('playwright-core');
 const html = `<!doctype html><html><head><meta charset="utf-8"><style>
 html,body{margin:0;width:1200px;height:630px;background:#0a0c0b;color:#d8ded9;font-family:"Noto Sans",sans-serif;overflow:hidden}

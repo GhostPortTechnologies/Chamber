@@ -4,7 +4,7 @@
 // an agent is waiting for this person. If one is, the notification shows the exact command with Allow once / Deny, and a tap
 // answers without opening the app. The command is fetched from Chamber, so it still never passes through a push service.
 // Browsers without notification buttons (iPhone, Safari, Firefox) show the question, and a tap opens the app at it.
-// SPDX-License-Identifier: AGPL-3.0-only  |  Copyright (C) 2026 GhostPort Technologies
+// SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 const BUTTONS = (self.Notification && self.Notification.maxActions) || 0;     // 0 where notifications cannot carry buttons
@@ -36,6 +36,14 @@ async function showAsks(asks) {                                               //
 self.addEventListener('push', e => {
   let d = {}; try { d = e.data ? e.data.json() : {}; } catch {}
   e.waitUntil((async () => {
+    try {                                                                    // T-0335: a test from Settings: show it, then tell Chamber it appeared
+      const r = await fetch('/account/push/test', { credentials: 'same-origin', cache: 'no-store' }), t = r.ok ? await r.json() : null;
+      if (t && t.test) {
+        await self.registration.showNotification('Test notification from Chamber', { ...ICON, body: 'It works: alerts reach this device.', tag: 'chamber-test', data: { url: '/settings#notifications' } });
+        await fetch('/account/push/test/shown', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nonce: t.nonce }) }).catch(() => {});
+        return;
+      }
+    } catch {}
     const asks = await waitingAsks(); let fresh = 0;
     try { if (asks) fresh = await showAsks(asks); } catch {}
     if (fresh) return;                                                         // the question is the news

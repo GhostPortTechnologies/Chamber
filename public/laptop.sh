@@ -5,7 +5,7 @@
 #
 # The agent reads nothing on this computer until you attach a folder or a file (T-0218). The installer asks which folder, if
 # any. Afterwards:  ~/.chamber/chamber-attach ~/code/my-project   (and --remove, --private, --everything, --nothing, --help).
-# Without --token it shows a 6-digit pairing code instead, which an owner or admin enters in Chamber (Account, AI agents).
+# Without --token it shows a 6-digit pairing code instead, which an owner or admin enters in Chamber (Settings, AI agents).
 # Options: --token chk_...   --commanders a,b   --rooms general   --backend claude|ollama|openai|gemini
 #          --model NAME      --url https://chamber.example.com
 #          --attach /path    attach this folder or file now (may be given several times; then nothing is asked)
@@ -18,7 +18,7 @@
 # Everything stays in your own home folder: ~/.chamber (the agent and its state) and ~/.config/chamber/agent.env (its
 # settings and key, readable only by you). Nothing needs sudo. The agent reads what you attached and does not change it,
 # unless you change CHAMBER_ALLOWED_TOOLS in that settings file yourself.
-# SPDX-License-Identifier: AGPL-3.0-only  |  Copyright (C) 2026 GhostPort Technologies
+# SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 set -eu
 URL=https://chamber.ghostporttechnologies.com; TOKEN=""; COMMANDERS=""; ROOMS=""; WORKDIR=""; BACKEND=""; MODEL=""; ATTACH=""; NOATTACH=0
 NL="
@@ -82,7 +82,7 @@ if [ "$STOP" = 1 ]; then stop_bg; say "The background agent is stopped. Start it
 if [ "$UNINSTALL" = 1 ]; then
   stop_bg; rm -f "$PLIST" "$UNIT"; rm -rf "$DIR"; rm -f "$CONF" "$CONF.new"; rmdir "$CONFDIR" 2>/dev/null || true
   say "Removed the agent, its settings and its key from this computer."
-  say "Also delete its key in Chamber (Account, AI agents), so it can never be used again."
+  say "Also delete its key in Chamber (Settings, AI agents), so it can never be used again."
   exit 0
 fi
 

@@ -4,7 +4,7 @@ FROM node:22-alpine
 RUN apk add --no-cache git python3 tini && addgroup -S chamber && adduser -S -G chamber -h /var/lib/chamber chamber
 WORKDIR /opt/chamber/app
 COPY --chown=chamber:chamber . .
-# /source (AGPL §13) and /changelog read the git history; keep a shallow copy if the context was cloned, else init one.
+# /source and /changelog read the git history; keep a shallow copy if the context was cloned, else init one.
 RUN if [ ! -d .git ]; then git init -q && git -c user.name=image -c user.email=image@localhost add -A && git -c user.name=image -c user.email=image@localhost commit -qm "image build"; fi \
  && chown -R chamber:chamber /opt/chamber/app && mkdir -p /var/lib/chamber && chown chamber:chamber /var/lib/chamber
 USER chamber

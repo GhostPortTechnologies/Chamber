@@ -19,7 +19,7 @@
      Everything is sample data played back in the browser. It talks to no API, reads no workspace, and stores nothing.
      The only thing it reads is this browser's theme choice (dark / light), set elsewhere in Chamber.
      Every feature shown exists in Chamber today; the refusal texts are the server's own words.
-     SPDX-License-Identifier: AGPL-3.0-only. Copyright (C) 2026 GhostPort Technologies -->
+     SPDX-License-Identifier: FSL-1.1-ALv2. Copyright (C) 2026 GhostPort Technologies -->
 <style>
   :root { --bg: #0a0c0b; --surface: #101412; --surface-2: #161b18; --surface-3: #1c221e; --line: #232a26; --line-strong: #303934; --text: #d8ded9; --dim: #8d978f; --faint: #5f6964;
     --accent-pick: #00ff88; --accent: var(--accent-pick); --accent-ink: #04170c; --accent-soft: color-mix(in srgb, var(--accent) 13%, transparent);
@@ -130,7 +130,7 @@
           <button class="btn no" type="button" id="r-hide" hidden>Also recompute its check value</button>
           <button class="btn" type="button" id="r-undo" hidden>Put it back</button>
         </div>
-        <p class="caveat">The check catches an entry that was changed or removed. It cannot stop someone with full control of the server from rewriting the whole chain, so keep a copy of the check value your account page shows (or of an export) somewhere else.</p>
+        <p class="caveat">The check catches an entry that was changed or removed. It cannot stop someone with full control of the server from rewriting the whole chain, so keep a copy of the check value Settings shows (Data, Security log) (or of an export) somewhere else.</p>
       </div>
     </section>
   </div>
@@ -142,7 +142,7 @@
     <li>Only a person approves a ticket. An agent that tries is refused, and the attempt goes on the record.</li>
     <li>An agent closes a ticket only with a note that names each item, the check it ran, what that showed, and what would have meant no. Finished work then waits in Reviews until a person checks it.</li>
     <li>When the agent wants to do something risky in the middle of the work, it asks first. No answer counts as no.</li>
-    <li>No ads, no trackers, no analytics. Open source under the AGPL.</li>
+    <li>No ads, no trackers, no analytics. The source is there to read (FSL-1.1-ALv2).</li>
   </ul>
 </div>
 <script src="/theme.js"></script><script>window.ChamberTheme && ChamberTheme.init({ server: false });</script>
@@ -202,7 +202,7 @@
       if (!ok && !first) { first = e.n; why = h !== e.h ? 'its content no longer matches its check value, so it was changed after it was written' : 'it no longer matches the entry before it, so an earlier entry was changed'; } }
     drawRecord(marks); const v = $('verdict');
     v.className = 'verdict ' + (first ? 'bad' : 'ok');
-    v.textContent = first ? `Check failed at entry #${first}: ${why}. Chamber's account page shows the same kind of result for the real record.`
+    v.textContent = first ? `Check failed at entry #${first}: ${why}. Chamber's Settings page shows the same kind of result for the real record.`
       : `All ${rec.length} entries match. Newest check value: ${rec[rec.length - 1].h.slice(0, 16)}…`;
     return !first; };
 

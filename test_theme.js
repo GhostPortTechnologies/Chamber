@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 // test_theme.js — T-0073: the design tokens of every theme must read well (WCAG AA) and every page must carry the same theme blocks.
 // Run: node test_theme.js   (exit 0 = all green). test_isolation.js requires this file and folds the result into its count.
 'use strict';

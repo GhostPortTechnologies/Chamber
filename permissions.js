@@ -16,7 +16,7 @@
 // on and closed only by them, the owner or an admin, and code reviews follow the owner's approval rules.
 // T-0262 (approved 18 Nov 2026): giving back a ticket is for its holder, the owner or an admin; cancelling, for its proposer, the owner or an admin.
 //
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: FSL-1.1-ALv2
 // Copyright (C) 2026 GhostPort Technologies
 'use strict';
 
@@ -29,8 +29,8 @@ const VALUES = {
   yes: 'Yes',
   no: 'No',
   own: 'Only their own',                            // what they shared, wrote, added, asked for, proposed or hold
-  approver: 'If the approval rules allow',          // Account, Approval rules: by default the owner, admins and members; a viewer only when named
-  commander: 'If they may instruct agents',        // Account, AI agents, "who may give agents instructions" (default: the owner only)
+  approver: 'If the approval rules allow',          // Settings, Rules, Approval rules: by default the owner, admins and members; a viewer only when named
+  commander: 'If they may instruct agents',        // Settings, AI agents, "who may give agents instructions" (default: the owner only)
   setting: 'If the owner switches it on',           // a switch in Settings, off until the owner turns it on
   operator: 'Only the people who run this server',  // the site operators of this Chamber copy, never a customer's workspace role
 };
@@ -44,7 +44,7 @@ const RULES = [
   // ── Using the app ────────────────────────────────────────────────────────────────────────────────────────────────
   { id: 'app.open', area: 'Using the app', what: 'Open the app: who is here, live updates, staying online',
     owner: 'yes', admin: 'yes', member: 'yes', viewer: 'yes', requester: 'no', agent: 'yes',
-    routes: ['GET /api/me', 'GET /api/events', 'GET /api/events/wait', 'POST /api/ping', 'GET /api/presence', 'GET /api/users', 'GET /api/theme'] },
+    routes: ['GET /api/me', 'GET /api/events', 'GET /api/events/wait', 'GET /api/me/mentions', 'POST /api/me/mentions/ack', 'GET /api/sops', 'POST /api/ping', 'GET /api/presence', 'GET /api/users', 'GET /api/theme'] },
   { id: 'app.prefs', area: 'Using the app', what: 'Save their own preferences that agents read',
     owner: 'yes', admin: 'yes', member: 'yes', viewer: 'yes', requester: 'no', agent: 'no',
     routes: ['POST /api/me/prefs'] },
@@ -56,7 +56,7 @@ const RULES = [
     routes: ['GET /api/messages', 'GET /api/messages/thread', 'GET /api/messages/replies', 'GET /api/messages/pins', 'GET /api/messages/one', 'GET /api/search', 'GET /api/rooms', 'GET /api/archives', 'GET /api/archives/:id'] },
   { id: 'chat.post', area: 'Chat', what: 'Post messages, react and pin',
     owner: 'yes', admin: 'yes', member: 'yes', viewer: 'no', requester: 'no', agent: 'yes',
-    routes: ['POST /api/messages', 'POST /api/messages/react', 'POST /api/messages/pin'] },
+    routes: ['POST /api/messages', 'POST /api/messages/probe', 'POST /api/messages/react', 'POST /api/messages/pin'] },
   { id: 'chat.edit', area: 'Chat', what: 'Edit a message',
     owner: 'own', admin: 'own', member: 'own', viewer: 'no', requester: 'no', agent: 'own',
     note: 'Nobody changes the words of someone else\'s message.',
@@ -80,7 +80,7 @@ const RULES = [
   // ── Files ────────────────────────────────────────────────────────────────────────────────────────────────────────
   { id: 'files.read', area: 'Files', what: 'See and download files and folders',
     owner: 'yes', admin: 'yes', member: 'yes', viewer: 'yes', requester: 'no', agent: 'yes',
-    note: 'Only files shared in rooms they can see.',
+    note: 'Only files shared in rooms they can see. An agent: not if the owner switched its file reading off; each file it reads goes on the record.',
     routes: ['GET /api/files', 'GET /api/files/:id', 'GET /api/files/:id/versions', 'GET /api/files/:id/versions/:vid', 'GET /api/folders'] },
   { id: 'files.upload', area: 'Files', what: 'Share a file',
     owner: 'yes', admin: 'yes', member: 'yes', viewer: 'no', requester: 'no', agent: 'yes',
@@ -158,6 +158,10 @@ const RULES = [
     owner: 'yes', admin: 'yes', member: 'own', viewer: 'no', requester: 'no', agent: 'own',
     note: 'Members and agents: only tickets they proposed.',
     routes: ['POST /api/tickets/:id/cancel'] },
+  { id: 'tickets.redact', area: 'Tickets', what: 'Redact text on a ticket (replace a secret that ended up in one)',   // T-0385
+    owner: 'yes', admin: 'yes', member: 'no', viewer: 'no', requester: 'no', agent: 'no',
+    note: 'On any ticket, done ones included. The activity record keeps who did it, when and a label, never the removed text.',
+    routes: ['POST /api/tickets/:id/redact'] },
   { id: 'tickets.for', area: 'Tickets', what: 'Decide whether a person or an agent does a ticket',
     owner: 'yes', admin: 'yes', member: 'yes', viewer: 'no', requester: 'no', agent: 'no',
     routes: ['POST /api/tickets/:id/for'] },
@@ -166,7 +170,8 @@ const RULES = [
     note: 'Members and agents: tickets they proposed.',
     routes: ['POST /api/tickets/:id/diff'] },
   { id: 'tickets.applied', area: 'Tickets', what: 'Record where an approved change was put in place',
-    owner: 'yes', admin: 'yes', member: 'no', viewer: 'no', requester: 'no', agent: 'yes',
+    owner: 'yes', admin: 'yes', member: 'no', viewer: 'no', requester: 'no', agent: 'own',   // T-0413: was yes (any agent, any ticket)
+    note: 'Only on an approved ticket. Agents: a ticket they proposed, hold, or were asked to apply.',
     routes: ['POST /api/tickets/:id/applied'] },
   { id: 'tickets.revert', area: 'Tickets', what: 'Ask to undo a change that was put in place',
     owner: 'yes', admin: 'yes', member: 'commander', viewer: 'no', requester: 'no', agent: 'no',
@@ -228,6 +233,22 @@ const RULES = [
     routes: ['POST /api/tasks/:id', 'POST /api/tasks/:id/remove'] },
 
   // ── Agents ───────────────────────────────────────────────────────────────────────────────────────────────────────
+  { id: 'rules.sops', area: 'Agents', what: 'Change the SOPs every agent follows',   // T-0342
+    owner: 'yes', admin: 'yes', member: 'no', viewer: 'no', requester: 'no', agent: 'no',
+    note: 'Settings, Rules, SOPs. Everyone in the workspace reads them; agents get the switched-on ones before every job and can only suggest a change as a ticket.',
+    routes: ['POST /api/sops/save', 'POST /api/sops/remove'] },
+  { id: 'rules.sopshistory', area: 'Agents', what: 'Read earlier and switched-off versions of the SOPs',   // T-0342
+    owner: 'yes', admin: 'yes', member: 'yes', viewer: 'yes', requester: 'no', agent: 'no',
+    note: 'People only: an agent gets the switched-on SOPs and nothing that was switched off or replaced.',
+    routes: ['GET /api/sops/history'] },
+  { id: 'agents.health', area: 'Agents', what: 'See the health of every agent',   // T-0337
+    owner: 'yes', admin: 'yes', member: 'no', viewer: 'no', requester: 'no', agent: 'no',
+    note: 'Last seen, mentions waiting, last error, version and the SOP version each agent last fetched.',
+    routes: ['GET /api/agents/health'] },
+  { id: 'agents.away', area: 'Agents', what: 'Set the away note shown beside an agent',   // T-0333
+    owner: 'yes', admin: 'no', member: 'no', viewer: 'no', requester: 'no', agent: 'own',
+    note: 'An agent: only its own note. Settings, AI agents, Health.',
+    routes: ['POST /api/agents/away'] },
   { id: 'memory.read', area: 'Agents', what: 'Read an agent\'s notes (memory)',
     owner: 'yes', admin: 'yes', member: 'yes', viewer: 'yes', requester: 'no', agent: 'yes',
     routes: ['GET /api/memory'] },
@@ -240,14 +261,14 @@ const RULES = [
     routes: ['GET /api/asks', 'GET /api/asks/:id'] },
   { id: 'asks.ask', area: 'Agents', what: 'Ask a person to allow a step mid-job',
     owner: 'no', admin: 'no', member: 'no', viewer: 'no', requester: 'no', agent: 'setting',
-    note: 'Account, AI agents, "may ask", for each agent.',
+    note: 'Settings, AI agents, "may ask", for each agent.',
     routes: ['POST /api/asks'] },
   { id: 'asks.follow', area: 'Agents', what: 'Follow up a question it asked (cancel it, report the result)',
     owner: 'no', admin: 'no', member: 'no', viewer: 'no', requester: 'no', agent: 'own',
     routes: ['POST /api/asks/:id/result', 'POST /api/asks/:id/cancel', 'POST /api/asks/:id/use', 'POST /api/asks/:id/end'] },
   { id: 'asks.answer', area: 'Agents', what: 'Answer an agent\'s question (Allow or Deny)', recorded: true,
     owner: 'approver', admin: 'approver', member: 'approver', viewer: 'approver', requester: 'no', agent: 'no',
-    routes: ['POST /api/asks/:id/answer'] },
+    routes: ['POST /api/asks/:id/answer', 'POST /api/asks/:id/seen', 'POST /api/asks/:id/again', 'POST /api/asks/:id/dismiss'] },
   { id: 'agents.usage', area: 'Agents', what: 'See what the agents\' work cost and how long it took',
     owner: 'yes', admin: 'yes', member: 'yes', viewer: 'yes', requester: 'no', agent: 'no',
     routes: ['GET /api/usage'] },
@@ -259,7 +280,7 @@ const RULES = [
     routes: ['POST /api/ask-config'] },
   { id: 'agents.tokens', area: 'Agents', what: 'Add or remove agents (tokens, pairing a device)',
     owner: 'yes', admin: 'yes', member: 'no', viewer: 'no', requester: 'no', agent: 'no',
-    routes: ['GET /account/workspace/tokens', 'POST /account/workspace/tokens', 'POST /account/workspace/tokens/revoke', 'POST /account/workspace/pair'] },
+    routes: ['GET /api/agents/check', 'GET /account/workspace/tokens', 'POST /account/workspace/tokens', 'POST /account/workspace/tokens/revoke', 'POST /account/workspace/pair'] },
   { id: 'agents.askswitch', area: 'Agents', what: 'Let an agent ask mid-job ("may ask")',
     owner: 'yes', admin: 'no', member: 'no', viewer: 'no', requester: 'no', agent: 'no',
     routes: ['POST /account/workspace/tokens/ask'] },
@@ -267,6 +288,14 @@ const RULES = [
     owner: 'yes', admin: 'no', member: 'no', viewer: 'no', requester: 'no', agent: 'no',
     note: 'It only answers: it reads, and never runs or changes anything because another agent asked.',
     routes: ['POST /account/workspace/tokens/peers'] },
+  { id: 'agents.talklimits', area: 'Agents', what: 'Set how far agents go back and forth before they stop',   // T-0361
+    owner: 'yes', admin: 'no', member: 'no', viewer: 'no', requester: 'no', agent: 'no',
+    note: 'Two numbers for the workspace: agent replies in one thread, and answers to other agents per hour. There is always a limit.',
+    routes: ['POST /account/workspace/agent-talk'] },
+  { id: 'agents.fileswitch', area: 'Agents', what: 'Switch an agent\'s file reading on or off',   // T-0334
+    owner: 'yes', admin: 'no', member: 'no', viewer: 'no', requester: 'no', agent: 'no',
+    note: 'On unless switched off. Settings, AI agents.',
+    routes: ['POST /account/workspace/tokens/files'] },
   { id: 'agents.automation', area: 'Agents', what: 'Schedules, webhooks and room forwarding',
     owner: 'yes', admin: 'yes', member: 'no', viewer: 'no', requester: 'no', agent: 'no',
     routes: ['GET /account/workspace/automation', 'POST /account/workspace/schedules', 'POST /account/workspace/schedules/:id', 'POST /account/workspace/mirrors', 'POST /account/workspace/mirrors/:id', 'POST /account/workspace/hooks', 'POST /account/workspace/hooks/:id'] },
@@ -313,13 +342,20 @@ const RULES = [
     owner: 'yes', admin: 'yes', member: 'no', viewer: 'no', requester: 'no', agent: 'no',
     also: ['ws.settings'],
     routes: ['POST /account/workspace'] },
-  { id: 'ws.settings', area: 'Workspace', what: 'Approval rules, who instructs agents, AI budget, how long records are kept, request drafts, security rules for everyone',
+  { id: 'ws.settings', area: 'Workspace', what: 'Approval rules, who instructs agents, AI budget, how long records are kept, request drafts, security rules for everyone, push servers for phones without Google',
     owner: 'yes', admin: 'no', member: 'no', viewer: 'no', requester: 'no', agent: 'no',
     routes: [] },
   { id: 'ws.members', area: 'Workspace', what: 'Remove a member',
     owner: 'yes', admin: 'yes', member: 'no', viewer: 'no', requester: 'no', agent: 'no',
     note: 'An admin cannot remove the owner or another admin.',
     routes: ['POST /account/workspace/remove'] },
+  { id: 'ws.people', area: 'Workspace', what: 'Remove a person, an AI agent or an old name for good, or put the name back within 7 days',   // T-0357
+    owner: 'yes', admin: 'no', member: 'no', viewer: 'no', requester: 'no', agent: 'no',
+    note: 'Signs the person out or cancels the agent\'s keys, and takes the name off the people list. Messages and the record stay.',
+    routes: ['POST /account/workspace/people/remove', 'POST /account/workspace/people/restore'] },
+  { id: 'ws.peoplelist', area: 'Workspace', what: 'See everyone the workspace lists, with old and removed names',   // T-0357
+    owner: 'yes', admin: 'yes', member: 'no', viewer: 'no', requester: 'no', agent: 'no',
+    routes: ['GET /account/workspace/people'] },
   { id: 'ws.invites', area: 'Workspace', what: 'Make, renew or switch off invite links',
     owner: 'yes', admin: 'yes', member: 'no', viewer: 'no', requester: 'no', agent: 'no',
     routes: ['POST /account/workspace/invite-reset'] },
@@ -358,8 +394,8 @@ const RULES = [
     note: 'Everyone manages only their own account, within the workspace\'s security rules (stricter is always allowed). Agents have no Settings page.',
     routes: ['GET /account/passkeys', 'POST /account/passkey-login', 'POST /account/passkeys/options', 'POST /account/passkeys/add', 'POST /account/passkeys/remove', 'POST /account/passkeys/use',
              'GET /account/recheck-settings', 'POST /account/recheck-settings', 'POST /account/recheck', 'GET /account/me', 'POST /account/password', 'POST /account/email', 'POST /account/delete', 'POST /account/logout', 'POST /account/logout-all', 'POST /account/verify-resend',
-             'GET /account/totp', 'POST /account/totp/setup', 'POST /account/totp/confirm', 'POST /account/totp/disable', 'GET /account/notify', 'POST /account/notify', 'POST /account/quiet',
-             'GET /account/push', 'POST /account/push', 'POST /account/push/clear', 'GET /account/screen-lock', 'POST /account/screen-lock', 'POST /account/unlock', 'POST /account/activity', 'POST /account/lock',
+             'GET /account/totp', 'POST /account/totp/setup', 'POST /account/totp/confirm', 'POST /account/totp/disable', 'GET /account/notify', 'POST /account/notify', 'POST /account/quiet', 'GET /account/driving', 'POST /account/driving' /* T-0381 */,
+             'GET /account/push', 'POST /account/push', 'POST /account/push/clear', 'POST /account/push/remove', 'POST /account/push/test', 'GET /account/push/test', 'POST /account/push/test/shown', 'GET /account/push/test/result', 'GET /account/screen-lock', 'POST /account/screen-lock', 'POST /account/unlock', 'POST /account/activity', 'POST /account/lock',
              'GET /account/sessions', 'POST /account/sessions/revoke', 'POST /account/session-policy'] },
 ];
 

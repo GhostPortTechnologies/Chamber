@@ -1,4 +1,5 @@
-# Chamber on your own Windows computer (T-0226). Free and open source (AGPL-3.0-only), Copyright (C) 2026 GhostPort Technologies.
+# SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
+# Chamber on your own Windows computer (T-0226). Source-available (FSL-1.1-ALv2): free to run for your own team. Copyright (C) 2026 GhostPort Technologies.
 #
 #   In PowerShell:  irm https://chamber.ghostporttechnologies.com/self-host.ps1 | iex
 #

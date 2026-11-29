@@ -11,7 +11,7 @@
 // on calls per minute, and after 3 wrong keys in 10 minutes no new key is tried for a while (the fleet side
 // bans an address after 5).
 //
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: FSL-1.1-ALv2
 // Copyright (C) 2026 GhostPort Technologies
 'use strict';
 const crypto = require('crypto'); const fs = require('fs'); const path = require('path'); const https = require('https'); const http = require('http');

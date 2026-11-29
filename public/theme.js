@@ -8,7 +8,7 @@
 // The pick is kept per browser in localStorage.chamber_accent (a hex colour, or the word "rgb") and sets the ONE CSS
 // variable --accent-pick; each page derives the rest of its palette from it (the light theme darkens it for text).
 //
-// SPDX-License-Identifier: AGPL-3.0-only  |  Copyright (C) 2026 GhostPort Technologies
+// SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 (function () {
   'use strict';
   const THEME_KEY = 'chamber_accent', HEX_RE = /^#[0-9a-f]{6}$/i, RGB = 'rgb';

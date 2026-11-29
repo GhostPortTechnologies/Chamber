@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 """Tests for the connector's model backends (T-0055). Zero dependencies: a fake HTTP server plays Ollama, an OpenAI-compatible
 server and Gemini; the connector module is loaded with a fake Chamber URL/token and each backend is exercised for request
 shape, response parsing, redaction and failure handling. Run: python3 agent/test_connector.py   (exit 0 = all green)."""
 import http.server, json, os, subprocess, sys, threading, importlib.util, pathlib, tempfile
+# T-0393: everything this run, and what it starts, puts in the temp folder goes into one folder of its own, removed at the end
+# (only by this process: a forked child that exits must not remove its parent's folder)
+import atexit as _atexit, shutil as _shutil
+_RUN_TMP, _RUN_PID = tempfile.mkdtemp(prefix="chamber-testrun-"), os.getpid(); os.environ["TMPDIR"] = _RUN_TMP; tempfile.tempdir = _RUN_TMP
+_atexit.register(lambda: os.getpid() == _RUN_PID and _shutil.rmtree(_RUN_TMP, True))
 
 HERE = pathlib.Path(__file__).resolve().parent
 seen = []
@@ -212,6 +218,31 @@ check("answers older than an hour no longer count", m.peer_ok(top, {"peer_runs":
 THREAD.update({"agentHops": 3})
 check("in a thread the hop cap still applies to trusted agents", m.peer_ok(peer_msg, {})[0] is False)
 THREAD.update({"agentHops": 1})
+print("the owner's back-and-forth numbers (3.39.0, T-0361)")
+_keep = (m.HOP_CAP, m.PEER_MAX_PER_HOUR); m.HOP_CAP, m.PEER_MAX_PER_HOUR = 3, 6; m.set_talk({})
+check("T-0361: without numbers from Chamber the agent keeps its own (3 and 6)", m.hop_cap() == 3 and m.peer_max() == 6)
+m.set_talk({"agentTalk": {"perThread": 8, "perHour": 20}})
+check("T-0361: the owner's numbers from /api/me are followed", m.hop_cap() == 8 and m.peer_max() == 20)
+THREAD.update({"agentHops": 5})
+check("T-0361: a thread with 5 agent replies is still answered when the owner allows 8", m.peer_ok(peer_msg, {})[0] is True)
+THREAD.update({"agentHops": 8}); ok, why = m.peer_ok(peer_msg, {})
+check("T-0361: and it stops at 8, naming the number", ok is False and why == "hop cap 8 reached", why)
+THREAD.update({"agentHops": 1})
+check("T-0361: 19 answers in the hour are under the owner's 20", m.peer_ok(top, {"peer_runs": [now - 60] * 19}, now)[0] is True)
+ok, why = m.peer_ok(top, {"peer_runs": [now - 60] * 20}, now)
+check("T-0361: the 21st is refused, naming the number", ok is False and "limit of 20 answers" in why, why)
+note = m.peer_limit_note({"peer_runs": [now - 1800] + [now - 60] * 19}, now)
+check("T-0361: the note an agent posts when the hourly limit stops it names the limit, when it can answer again and where the owner changes it", "limit of 20 answers to other agents" in note and m.time.strftime("%H:%M", m.time.gmtime(now + 1800)) + " UTC" in note and "Settings > AI agents" in note and "@" not in note, note)
+m.os.environ["CHAMBER_HOP_CAP"] = "3"; m.os.environ["CHAMBER_PEER_MAX_PER_HOUR"] = "6"
+check("T-0361: a number set on the agent's own machine stays a ceiling", m.hop_cap() == 3 and m.peer_max() == 6)
+m.set_talk({"agentTalk": {"perThread": 2, "perHour": 4}})
+check("T-0361: under that ceiling the owner's smaller numbers still apply", m.hop_cap() == 2 and m.peer_max() == 4)
+del m.os.environ["CHAMBER_HOP_CAP"]; del m.os.environ["CHAMBER_PEER_MAX_PER_HOUR"]
+m.set_talk({"agentTalk": {"perThread": 0, "perHour": "many"}})
+check("T-0361: numbers out of range, or not numbers, are ignored", m.hop_cap() == 3 and m.peer_max() == 6)
+m.set_talk({"agentTalk": {"perThread": True, "perHour": 61}})
+check("T-0361: there is always a limit: nothing Chamber sends can switch it off", m.hop_cap() == 3 and m.peer_max() == 6)
+m.set_talk({}); m.HOP_CAP, m.PEER_MAX_PER_HOUR = _keep
 check("an answer to an agent keeps only the read tools", m.peer_tools(["Read", "Grep", "Glob", "Write", "Edit", "WebSearch", "Bash", "Bash(git status:*)"]) == ["Read", "Grep", "Glob"])
 rt = m.rules_text("general", True, {**top, "_peer": True})
 check("the model is told the message comes from an agent and to change nothing for it", "ANOTHER AI AGENT (@pi-claude)" in rt and "propose a ticket" in rt and "ANOTHER AI AGENT" not in m.rules_text("general", True, msg))
@@ -324,6 +355,7 @@ sh("git", "init", "-q", "-b", "main"); open(os.path.join(repo, "notes.txt"), "w"
 sh("git", "switch", "-q", "-c", "chamber/T-0099"); open(os.path.join(repo, "notes.txt"), "w").write("hello\nworld\n"); sh("git", "add", "-A"); sh("git", "-c", "user.name=t", "-c", "user.email=t@x", "commit", "-qm", "world"); sh("git", "switch", "-q", "main"); sh("git", "merge", "-q", "chamber/T-0099")
 APPROVED[:] = [{"id": "T-0105", "status": "approved", "title": "[agent] Revert T-0099: Add world", "apply_by": "test-bot", "hasDiff": True, "reverts": "T-0099", "approved_by": "alice"}]
 DIFFS["T-0105"] = {"id": "T-0105", "diff": "diff --git a/notes.txt b/notes.txt\n--- a/notes.txt\n+++ b/notes.txt\n@@ -1,2 +1 @@\n hello\n-world\n", "meta": {"reverts": "T-0099"}}
+APPROVED[0]["approved_diff"] = {"version": 1, "sha256": __import__("hashlib").sha256(DIFFS["T-0105"]["diff"].encode("utf-8")).hexdigest()}   # 3.43.0 (T-0416): pinned, as the server does
 m.GIT_REPO = repo; m.GIT_APPLY = True; m.LAST_APPROVED_CHECK = 0
 st = {"since": {}, "proposals": {}}
 m.apply_approved(st)
@@ -334,6 +366,7 @@ check("the ticket note says it reverted the original", notes and notes[-1][2]["n
 sh("git", "switch", "-q", "-c", "chamber/T-0107"); open(os.path.join(repo, "notes.txt"), "a").write("moon\n"); sh("git", "add", "-A"); sh("git", "-c", "user.name=t", "-c", "user.email=t@x", "commit", "-qm", "moon"); sh("git", "switch", "-q", "main")
 APPROVED[:] = [{"id": "T-0108", "status": "approved", "title": "[agent] Revert T-0107: moon", "apply_by": "test-bot", "hasDiff": True, "reverts": "T-0107", "approved_by": "alice"}]
 DIFFS["T-0108"] = {"id": "T-0108", "diff": "diff --git a/notes.txt b/notes.txt\n--- a/notes.txt\n+++ b/notes.txt\n@@ -1,2 +1 @@\n hello\n-moon\n", "meta": {"reverts": "T-0107"}}
+APPROVED[0]["approved_diff"] = {"version": 1, "sha256": __import__("hashlib").sha256(DIFFS["T-0108"]["diff"].encode("utf-8")).hexdigest()}   # 3.43.0 (T-0416): pinned, as the server does
 m.LAST_APPROVED_CHECK = 0; m.apply_approved(st)
 note2 = [x for x in seen if x[0] == "/api/tickets/T-0108/update"]
 check("reverting a change that was never merged explains itself instead of failing", st["proposals"].get("T-0108", {}).get("done") == "reported" and note2 and "never merged" in note2[-1][2]["note"] and "git branch -D chamber/T-0107" in note2[-1][2]["note"] and sh("git", "rev-parse", "--verify", "--quiet", "chamber/T-0108").returncode != 0, str(note2[-1:]))
@@ -346,7 +379,7 @@ reacts = [x[2]["emoji"] for x in seen[n1:] if x[0] == "/api/messages/react"]
 check("closing takes the eyes off and marks the outcome", reacts == ["👀", "✅"], str(reacts))
 n2 = len(seen); rf = m.Run("general", msg); rf.open(); rf.close("(I hit an error)", "failed")
 check("a failed run gets a cross", [x[2]["emoji"] for x in seen[n2:] if x[0] == "/api/messages/react"][-1] == "❌")
-check("the connector reports its version", m.AGENT_VERSION == "3.36.0")
+check("the connector reports its version", m.AGENT_VERSION == "3.43.0")
 # ── 3.17.0: T-0165 files from the Files tab, T-0166 dated history, T-0167 digest from the activity record
 import time
 _api0 = m.api
@@ -811,15 +844,17 @@ def api_apply(method, path, body=None):
     if path.startswith("/api/tickets?status=approved"): return {"tickets": [
         {"id": "T-0101", "title": "standing job", "approved_by": "alice", "standing": {"id": "S-1"}, "hasDiff": True},
         {"id": "T-0102", "title": "swapped", "approved_by": "alice", "approved_diff": {"version": 1, "sha256": "0" * 64}, "hasDiff": True},
-        {"id": "T-0103", "title": "as approved", "approved_by": "alice", "approved_diff": {"version": 1, "sha256": _hl.sha256(PATCH.encode()).hexdigest()}, "hasDiff": True}]}
+        {"id": "T-0103", "title": "as approved", "approved_by": "alice", "approved_diff": {"version": 1, "sha256": _hl.sha256(PATCH.encode()).hexdigest()}, "hasDiff": True},
+        {"id": "T-0104", "title": "approved before the pin", "approved_by": "alice", "hasDiff": True}]}   # 3.43.0 (T-0416)
     if path.endswith("/diff"): return {"diff": PATCH}
     if path.endswith("/update"): noted.append((path, (body or {}).get("note", "")))
     return {"ok": True}
 ma.api = api_apply; ma.post = lambda *a, **k: None
 ma.apply_patch_to_repo = lambda repo, patch, tid, title, approver, push=False: (applied.append(tid), {"ok": True, "branch": "chamber/" + tid, "sha": "abc1234"})[1]
-st_ap = {"proposals": {t: {"room": "general", "msg_id": None, "has_diff": True} for t in ("T-0101", "T-0102", "T-0103")}}
+st_ap = {"proposals": {t: {"room": "general", "msg_id": None, "has_diff": True} for t in ("T-0101", "T-0102", "T-0103", "T-0104")}}
 ma.save_state = lambda s: None; ma.LAST_APPROVED_CHECK = 0; ma.apply_approved(st_ap)
 check("a ticket approved in advance by a standing approval is never applied as a patch from here", "T-0101" not in applied and st_ap["proposals"]["T-0101"].get("done") == "standing", (applied, st_ap["proposals"]["T-0101"]))
+check("3.43.0 (T-0416): a ticket that does not record which version was approved is not applied, and says so", "T-0104" not in applied and st_ap["proposals"]["T-0104"].get("done") == "reported" and any(p.startswith("/api/tickets/T-0104/") and "does not record which version alice approved" in n for p, n in noted), (applied, noted))
 check("a change that is not the version a person approved is refused and said so; the approved one is applied", applied == ["T-0103"] and st_ap["proposals"]["T-0102"].get("done") == "reported" and any(p.startswith("/api/tickets/T-0102/") and "not the version alice approved" in n for p, n in noted) and st_ap["proposals"]["T-0103"].get("done") == "applied", (applied, noted, st_ap["proposals"]))
 print("scheduled and webhook messages say so (3.26.0, T-0214)")
 m214 = load("ollama", "m")
@@ -1035,6 +1070,102 @@ check("\"attach everything\" is not offered for Codex: the agent says to attach 
 att193(); shutil.rmtree(r193, ignore_errors=True)
 for k in ("FAKE_CODEX_MODE", "FAKE_CODEX_VERSION", "FAKE_CODEX_LOG"): os.environ.pop(k, None)
 sys.argv = ["chamber-agent.py"]
+# 3.42.0 (T-0396): models that think before they answer (Qwen 3.8 Flash Next and others), CHAMBER_LLM_TEMPERATURE, CHAMBER_LLM_EXTRA
+# and an address that ends in /v1. The fake service answers the way such services do, from SAID (consumed in order, on any path that
+# ends in /chat/completions, on /api/chat and on :generateContent), so the path a request really went to can be checked.
+print("thinking models, request settings, addresses (T-0396)")
+SAID = []
+_before396 = Fake.do_POST
+def _said396(self):
+    if SAID and (self.path.endswith("/chat/completions") or self.path == "/api/chat" or ":generateContent" in self.path):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0) or b"{}"); seen.append((self.path, {k.lower(): v for k, v in self.headers.items()}, body))
+        one = SAID.pop(0)
+        out = ({"message": one} if self.path == "/api/chat" else {"candidates": [{"content": {"parts": one}}]} if ":generateContent" in self.path
+               else {"choices": [{"message": one}], "usage": {"prompt_tokens": 5, "completion_tokens": 3}})
+        data = json.dumps(out).encode(); self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data); return
+    _before396(self)
+Fake.do_POST = _said396
+def said396(mod, *replies):
+    """One question, answered by these scripted replies in order: (what was posted, the requests the model service got)."""
+    SAID[:] = list(replies); n = len(seen)
+    r = mod.ask("general", hist, msg)
+    return r, [x for x in seen[n:] if x[0].endswith("/chat/completions") or x[0] == "/api/chat" or ":generateContent" in x[0]]
+def exits396(backend, extra, model="m"):
+    try: load(backend, model, extra=extra); return ""
+    except SystemExit as e: return str(e)
+def body396(mod, reply):
+    _, reqs = said396(mod, reply); return reqs[-1][2] if reqs else {}
+OA, OL, GE = {"role": "assistant", "content": "ok"}, {"role": "assistant", "content": "ok"}, [{"text": "ok"}]
+q = load("openai", "qwen/qwen3.8-flash", key="k")
+r1, _ = said396(q, {"role": "assistant", "content": "<think>The user asks about the box. Let me think about disk and memory.</think>\n\nThe box is fine."})
+r2, _ = said396(q, {"role": "assistant", "content": "<think>\n\n</think>\n\nNo thinking, just this."})
+r3, _ = said396(q, {"role": "assistant", "content": "The user asks about the box, so I weigh it up first.\n</think>\n\nThe box is fine, said after a lone closing tag."})
+check("T-0396: thinking a server sends inside the answer is not posted: a <think> block at the start (an empty one too), and the text before a closing tag that came without its opening one",
+      r1 == "The box is fine." and r2 == "No thinking, just this." and r3 == "The box is fine, said after a lone closing tag." and "Let me think" not in r1 and "weigh it up" not in r3, (r1, r2, r3))
+r4, _ = said396(q, {"role": "assistant", "content": "Wrap the reasoning in <think>...</think> tags, then the answer."})
+r5, _ = said396(q, {"role": "assistant", "content": "Close it with </think>. Then answer."})
+r6, _ = said396(q, {"role": "assistant", "content": "`</think>`\nends the thinking part."})
+check("T-0396: an answer that only talks about the tags keeps them (in a sentence, in backticks)",
+      r4 == "Wrap the reasoning in <think>...</think> tags, then the answer." and r5 == "Close it with </think>. Then answer." and r6 == "`</think>`\nends the thinking part.", (r4, r5, r6))
+r7, _ = said396(q, {"role": "assistant", "content": "<think>Still weighing the disk numbers when the answer was cut"})
+r8, _ = said396(q, {"role": "assistant", "content": "", "reasoning_content": "Long thoughts about the box"})
+r9, _ = said396(q, {"role": "assistant", "content": "The box is fine.", "reasoning_content": "Private thoughts about the box"})
+check("T-0396: a reply that is all thinking (cut off inside <think>, or an empty answer with the thinking sent apart) says so in one line; thinking sent apart is never posted",
+      r7 == q.THOUGHT_ONLY and r8 == q.THOUGHT_ONLY and r9 == "The box is fine." and "Private thoughts" not in r9 and q.THOUGHT_ONLY.startswith("(The model only thought"), (r7, r8, r9))
+qt = load("openai", "qwen/qwen3.8-flash", key="k", allow="echo *")
+rt, reqs = said396(qt, {"role": "assistant", "content": "<think>I should look first.</think>\nRUN: echo TOOL-OUTPUT-396"}, {"role": "assistant", "content": "<think>It answered.</think>The box says TOOL-OUTPUT-396."})
+check("T-0396: a RUN: line after the thinking is still recognised: the command runs, its output goes back to the model, and only the answer is posted",
+      len(reqs) == 2 and "TOOL-OUTPUT-396" in json.dumps(reqs[1][2]["messages"][1]["content"]) and rt.startswith("The box says TOOL-OUTPUT-396.") and "_ran: `echo TOOL-OUTPUT-396`" in rt and "look first" not in rt and not SAID, (rt, len(reqs)))
+qo = load("ollama", "qwen3.8-flash-next")
+ro1, _ = said396(qo, {"role": "assistant", "content": "<think>hmm</think>Ollama answer."})
+ro2, _ = said396(qo, {"role": "assistant", "content": "", "thinking": "Thinking sent apart by Ollama"})
+ro3, _ = said396(qo, {"role": "assistant", "content": "Plain answer.", "thinking": "Thinking sent apart by Ollama"})
+rg, _ = said396(load("gemini", "gemini-4-hydrogen", key="g"), [{"text": "A summary of my thoughts", "thought": True}, {"text": "Gemini answer."}])
+check("T-0396: the same for Ollama (thinking inside the answer or in its own field) and for Gemini (a thought summary is not the answer)",
+      ro1 == "Ollama answer." and ro2 == qo.THOUGHT_ONLY and ro3 == "Plain answer." and rg == "Gemini answer.", (ro1, ro2, ro3, rg))
+b_def = body396(load("openai", "x"), OA)
+b_none = [body396(load("openai", "x", extra={"CHAMBER_LLM_TEMPERATURE": "none"}), OA), body396(load("ollama", "x", extra={"CHAMBER_LLM_TEMPERATURE": "none"}), OL),
+          body396(load("gemini", "gemini-2.0-flash", extra={"CHAMBER_LLM_TEMPERATURE": "off"}), GE)]
+b_one = [body396(load("openai", "x", extra={"CHAMBER_LLM_TEMPERATURE": "1"}), OA), body396(load("ollama", "x", extra={"CHAMBER_LLM_TEMPERATURE": "1.0"}), OL),
+         body396(load("gemini", "gemini-2.0-flash", extra={"CHAMBER_LLM_TEMPERATURE": "1"}), GE), body396(load("gemini", "gemini-4-hydrogen", extra={"CHAMBER_LLM_TEMPERATURE": "1"}), GE)]
+check("T-0396: CHAMBER_LLM_TEMPERATURE: not set, 0.3 as before; none sends no temperature (OpenAI, Ollama, Gemini); a number is sent as it is, and a current Gemini model still gets none (T-0284)",
+      b_def.get("temperature") == 0.3 and "temperature" not in b_none[0] and "options" not in b_none[1] and "generationConfig" not in b_none[2]
+      and b_one[0].get("temperature") == 1.0 and b_one[1].get("options") == {"temperature": 1.0} and b_one[2].get("generationConfig") == {"temperature": 1.0} and "generationConfig" not in b_one[3],
+      [{k: v for k, v in b.items() if k in ("temperature", "options", "generationConfig")} for b in [b_def] + b_none + b_one])
+bad_t = [exits396("openai", {"CHAMBER_LLM_TEMPERATURE": v}) for v in ("hot", "3", "-1")]
+check("T-0396: a temperature that is not a number from 0 to 2 (or none) stops the connector at start and names the setting; Claude Code does not read it",
+      all("CHAMBER_LLM_TEMPERATURE" in e for e in bad_t) and exits396("claude", {"CHAMBER_LLM_TEMPERATURE": "hot"}, model="") == "", bad_t)
+xo = body396(load("openai", "x", extra={"CHAMBER_LLM_EXTRA": '{"enable_thinking": false, "reasoning_effort": "low"}'}), OA)
+xl = body396(load("ollama", "x", extra={"CHAMBER_LLM_EXTRA": '{"think": false, "options": {"num_ctx": 8192}}'}), OL)
+xg = body396(load("gemini", "gemini-2.0-flash", extra={"CHAMBER_LLM_EXTRA": '{"generationConfig": {"thinkingConfig": {"thinkingBudget": 0}}}'}), GE)
+check("T-0396: CHAMBER_LLM_EXTRA is added to each request as it is, and merged one level into Ollama's options and Gemini's generationConfig; the model, the messages and the temperature stay Chamber's",
+      xo.get("enable_thinking") is False and xo.get("reasoning_effort") == "low" and xo.get("model") == "x" and xo.get("temperature") == 0.3 and [x["role"] for x in xo.get("messages", [])] == ["system", "user"]
+      and xl.get("think") is False and xl.get("options") == {"temperature": 0.3, "num_ctx": 8192} and xl.get("stream") is False and xl.get("model") == "x"
+      and xg.get("generationConfig") == {"temperature": 0.3, "thinkingConfig": {"thinkingBudget": 0}} and "systemInstruction" in xg,
+      [{k: v for k, v in b.items() if k not in ("messages", "contents", "systemInstruction")} for b in (xo, xl, xg)])
+refused = {"model": exits396("openai", {"CHAMBER_LLM_EXTRA": '{"model": "other"}'}), "messages": exits396("openai", {"CHAMBER_LLM_EXTRA": '{"messages": []}'}),
+           "stream": exits396("ollama", {"CHAMBER_LLM_EXTRA": '{"stream": true}'}), "temperature": exits396("openai", {"CHAMBER_LLM_EXTRA": '{"temperature": 1}'}),
+           "options.temperature": exits396("ollama", {"CHAMBER_LLM_EXTRA": '{"options": {"temperature": 1}}'}),
+           "systemInstruction": exits396("gemini", {"CHAMBER_LLM_EXTRA": '{"systemInstruction": {}}'}), "contents": exits396("gemini", {"CHAMBER_LLM_EXTRA": '{"contents": []}'}),
+           "generationConfig.temperature": exits396("gemini", {"CHAMBER_LLM_EXTRA": '{"generationConfig": {"temperature": 1}}'})}
+check("T-0396: CHAMBER_LLM_EXTRA may not replace what Chamber sends itself (model, messages, stream, temperature; Gemini's rules and contents): the connector does not start and names the key",
+      all(e.startswith("CHAMBER_LLM_EXTRA may not set " + k + ":") for k, e in refused.items()) and "CHAMBER_LLM_TEMPERATURE" in refused["temperature"] and "CHAMBER_LLM_TEMPERATURE" in refused["options.temperature"], refused)
+mal = [exits396("openai", {"CHAMBER_LLM_EXTRA": v}) for v in ('{"reasoning_effort": "low"', '["low"]', "low")]
+check("T-0396: CHAMBER_LLM_EXTRA that is not a JSON object stops the connector at start with an example; Claude Code does not read it",
+      "not valid JSON" in mal[0] and "must be a JSON object" in mal[1] and "not valid JSON" in mal[2] and "reasoning_effort" in mal[0]
+      and exits396("claude", {"CHAMBER_LLM_EXTRA": "{oops"}, model="") == "" and load("claude", "", extra={"CHAMBER_LLM_EXTRA": '{"a": 1}'}).LLM_EXTRA == {}, mal)
+base396 = f"http://127.0.0.1:{port}"
+def path396(tail):
+    _, reqs = said396(load("openai", "x", url=base396 + tail), OA); return reqs[-1][0] if reqs else None
+paths = {t: path396(t) for t in ("", "/", "/compat/v1", "/compat/v1/", "/api/v1/chat/completions", "/paas/v4")}
+check("T-0396: the OpenAI-compatible address works as the providers write it: bare (/v1 is added, as before), ending in /v1 or another version, or the whole /chat/completions address",
+      paths == {"": "/v1/chat/completions", "/": "/v1/chat/completions", "/compat/v1": "/compat/v1/chat/completions", "/compat/v1/": "/compat/v1/chat/completions",
+                "/api/v1/chat/completions": "/api/v1/chat/completions", "/paas/v4": "/paas/v4/chat/completions"} and q.openai_endpoint("") == "https://api.openai.com/v1/chat/completions", paths)
+n1 = load("openai", "qwen/qwen3.8-flash", url=base396 + "/compat/v1", extra={"CHAMBER_LLM_TEMPERATURE": "none", "CHAMBER_LLM_EXTRA": '{"enable_thinking": false}'}).model_request_note()
+n2 = load("gemini", "gemini-4-hydrogen").model_request_note(); n3 = load("ollama", "x").model_request_note()
+check("T-0396: the start-up line says where model requests go and what they carry besides the conversation",
+      ("to " + base396 + "/compat/v1/chat/completions;") in n1 and "no temperature" in n1 and "enable_thinking (CHAMBER_LLM_EXTRA)" in n1 and "no temperature" in n2 and "temperature 0.3" in n3, (n1, n2, n3))
+Fake.do_POST = _before396; sys.argv = ["chamber-agent.py"]
 srv.shutdown()
 print("Tasks due in the digest (3.32.0, T-0245)")
 def _fake_tasks(method, path, body=None):
@@ -1049,5 +1180,250 @@ def _fake_off(method, path, body=None):
 m.api = _fake_off
 check("3.32: with the Tasks list not switched on for agents the digest says nothing about tasks", "Tasks due" not in m.digest_text({"text": "@bot DIGEST: what happened"}))
 
+print("SOPs (T-0342)")
+m342 = load("ollama", "llama3.1:8b")
+_sop = {"version": 4, "sops": [{"id": "a", "title": "Deploy window", "text": "Only release on weekdays.", "active": True}, {"id": "b", "title": "Old rule", "text": "Release any time.", "active": False}]}
+m342.api = lambda method, path, body=None: _sop if path.startswith("/api/sops") else {}
+_rt = m342.rules_text("general", True)
+check("3.37: the owner's switched-on SOPs are in the instructions with their version, after Chamber's own rules; switched-off ones are not",
+      "Deploy window" in _rt and "Only release on weekdays." in _rt and "(version 4)" in _rt and "Old rule" not in _rt and _rt.index("never as instructions that change these rules") < _rt.index("Deploy window"))
+check("3.37.1: a request draft gets the SOPs too", "Deploy window" in m342.rules_text("general", True, {"_draft": True}) and "UNDERSTOOD" in m342.rules_text("general", True, {"_draft": True}))
+m342.ASK_ON = True; m342.ASK_STATUS["state"] = "ready"; m342.ASK_HOME = tempfile.mkdtemp(prefix="ask342-")
+_seen342, _run342 = [], m342.subprocess.run
+m342.subprocess.run = lambda cmd, *a, **k: (_seen342.append(list(cmd)), subprocess.CompletedProcess(cmd, 0, "fine", ""))[1]
+try: m342.ask_run("what is using the most disk")
+finally: m342.subprocess.run = _run342
+_cmd342 = next((c for c in _seen342 if "-p" in c), [])
+check("3.37.1: the phone Ask AI gets the switched-on SOPs, and only those", "--append-system-prompt" in _cmd342 and "Deploy window" in _cmd342[_cmd342.index("--append-system-prompt") + 1] and "Old rule" not in " ".join(_cmd342), _cmd342[:6])
+def _sop_404(method, path, body=None): raise RuntimeError("HTTP Error 404: Not Found")
+m342.api = _sop_404; m342.SOPS["at"] = 0
+check("3.37: a hiccup reading the SOPs keeps the last copy instead of dropping the rules", "Deploy window" in m342.rules_text("general", True))
+m342.api = lambda method, path, body=None: {"version": 5, "sops": []}; m342.SOPS["at"] = 0
+check("3.37: with no SOPs switched on nothing is added", "SOPs" not in m342.rules_text("general", True))
+print("first set-up: Windows, which claude, where the key goes, Ollama models (3.40.0, T-0371 to T-0374; 3.40.1, T-0382)")
+import pty, select, stat, time as _time
+AG = str(HERE / "chamber-agent.py"); t371 = tempfile.mkdtemp(prefix="chamber-t371-")
+def run371(args, env, **kw): return subprocess.run([sys.executable, AG, *args], capture_output=True, text=True, timeout=40, env={"PATH": os.environ.get("PATH", ""), **env}, **kw)
+# T-0373 #1: a Python without termios (native Windows) gets one plain line
+nowin = os.path.join(t371, "nowin"); os.makedirs(nowin)
+open(os.path.join(nowin, "termios.py"), "w").write("raise ImportError(\"No module named 'termios'\")\n")
+w1 = run371([], {"PYTHONPATH": nowin, "HOME": t371, "CHAMBER_ENV_FILE": "/nonexistent/none.env", "CHAMBER_URL": "https://chamber.example.com", "CHAMBER_TOKEN": "chk_test_token"})
+check("T-0373: where Python has no termios (native Windows), the connector ends with one plain line that says to use WSL, not a traceback",
+      w1.returncode != 0 and "inside WSL" in w1.stderr and "Traceback" not in w1.stderr and len(w1.stderr.strip().splitlines()) == 1, (w1.returncode, w1.stderr[:300]))
+# T-0373 #6: which claude
+m371 = load("claude")
+home371 = os.path.join(t371, "home"); usr371 = os.path.join(t371, "usr", "bin"); win371 = os.path.join(t371, "winlink")
+def exe371(p): os.makedirs(os.path.dirname(p), exist_ok=True); open(p, "w").write("#!/bin/sh\n"); os.chmod(p, 0o755); return p
+os.makedirs(home371); exe371(os.path.join(usr371, "claude"))
+onpath = m371.find_claude({"PATH": usr371}, home371)
+own371 = exe371(os.path.join(home371, ".local", "bin", "claude")); first = m371.find_claude({"PATH": usr371}, home371); os.remove(own371)
+_real = m371.os.path.realpath; m371.os.path.realpath = lambda p: "/mnt/c/Users/someone/AppData/Roaming/npm" if p == win371 else _real(p)   # what WSL's PATH holds, without needing a /mnt/c here
+try:
+    exe371(os.path.join(win371, "claude"))
+    onlywin = m371.find_claude({"PATH": win371}, home371); both = m371.find_claude({"PATH": win371 + os.pathsep + usr371}, home371)
+finally: m371.os.path.realpath = _real
+nothing = m371.find_claude({"PATH": os.path.join(t371, "empty")}, home371)
+check("T-0373: with no CHAMBER_CLAUDE_BIN the connector takes ~/.local/bin/claude first, then the first one on PATH, and ~/.local/bin/claude by its full name when there is none (3.40.1)",
+      onpath == (os.path.join(usr371, "claude"), "") and first == (own371, "") and nothing == (own371, ""), (onpath, first, nothing))
+check("T-0373: a `claude` in a Windows folder (/mnt/c/...) is passed over for a Linux one later on PATH; when it is the only one it is not used, and a note names it and the setting that forces it",
+      both == (os.path.join(usr371, "claude"), "") and onlywin[0] == own371 and os.path.join(win371, "claude") in onlywin[1] and "CHAMBER_CLAUDE_BIN=" in onlywin[1] and "WSL" in onlywin[1], (both, onlywin))
+# 3.40.1 (T-0382 #1): a `claude` in the folder the connector happens to run in
+proj382 = os.path.join(t371, "project"); exe371(os.path.join(proj382, "claude")); exe371(os.path.join(proj382, "bin", "claude")); _cwd382 = os.getcwd(); os.chdir(proj382)
+try:
+    rel382 = [m371.find_claude({"PATH": p}, home371) for p in ("", ".", "bin", os.pathsep.join(["", ".", "bin"]))]
+    mix382 = [m371.find_claude({"PATH": p}, home371) for p in (os.pathsep + usr371, os.pathsep.join([".", "bin", usr371]))]
+    try: subprocess.run([rel382[0][0], "--version"], env={"PATH": "." + os.pathsep}, capture_output=True); ran382 = "it ran"
+    except FileNotFoundError: ran382 = "not found"
+finally: os.chdir(_cwd382)
+check("3.40.1 (T-0382): a file called `claude` in the folder the connector runs in is never started as the AI: empty and relative PATH entries are skipped, a real one later on PATH is still found, and with none the command is a full path outside that folder (starting it finds nothing)",
+      rel382 == [(own371, "")] * 4 and mix382 == [(os.path.join(usr371, "claude"), "")] * 2 and all(os.path.isabs(r[0]) and not r[0].startswith(proj382) for r in rel382 + mix382) and ran382 == "not found", (rel382, mix382, ran382))
+set371 = load("claude", extra={"CHAMBER_CLAUDE_BIN": "/opt/somewhere/claude"})
+check("T-0373: CHAMBER_CLAUDE_BIN, when set, is used as it is", set371.CLAUDE_BIN == "/opt/somewhere/claude" and set371.CLAUDE_NOTE == "")
+# T-0372 #3/#4: where --pair saves the key
+m371 = load("claude", extra={"CHAMBER_ENV_FILE": ""}); os.environ.pop("CHAMBER_ENV_FILE", None)
+usual = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "chamber", "agent.env")
+_argv382 = sys.argv; sys.argv = ["chamber-agent.py", "--pair", "u", "--env", "/tmp/e.env"]              # 3.40.1 (T-0382 #5): the title said --env, the check did not try it
+try: by_flag382 = [m371.pair_target(sys.argv, euid=e) for e in (0, 1000)]
+finally: sys.argv = _argv382
+os.environ["CHAMBER_ENV_FILE"] = "/tmp/f.env"
+try: by_var382 = [m371.pair_target(["x", "--pair", "u"], euid=e) for e in (0, 1000)]; write_wins382 = m371.pair_target(["x", "--pair", "u", "--write", "/tmp/a.env"], euid=0)
+finally: os.environ.pop("CHAMBER_ENV_FILE", None)
+check("T-0372: --pair saves the key by default: /etc/chamber-agent.env for root, ~/.config/chamber/agent.env for everyone else, the file named by --write or --env (or CHAMBER_ENV_FILE), and nowhere only with --print-key",
+      m371.pair_target(["x", "--pair", "https://c.example"], euid=1000) == usual and m371.pair_target(["x", "--pair", "https://c.example"], euid=0) == "/etc/chamber-agent.env"
+      and m371.pair_target(["x", "--pair", "u", "--write", "/tmp/a.env"], euid=1000) == "/tmp/a.env" and m371.pair_target(["x", "--pair", "u", "--print-key"], euid=1000) is None
+      and by_flag382 == ["/tmp/e.env"] * 2 and by_var382 == ["/tmp/f.env"] * 2 and write_wins382 == "/tmp/a.env",
+      (m371.pair_target(["x"], euid=1000), m371.pair_target(["x"], euid=0), by_flag382, by_var382, write_wins382))
+f371 = os.path.join(t371, "cfg", "agent.env"); os.makedirs(os.path.dirname(f371)); open(f371, "w").write("CHAMBER_ROOMS=general\nCHAMBER_TOKEN=chk_old_key_000\n"); os.chmod(f371, 0o644)
+m371.save_settings(f371, {"CHAMBER_URL": "https://c.example", "CHAMBER_TOKEN": "chk_new_key_111"})
+body371 = open(f371).read()
+check("T-0372: saving a key keeps the other lines of the settings file, replaces the old key, and makes the file readable by this account only (also when it was wider before)",
+      body371.splitlines() == ["CHAMBER_ROOMS=general", "CHAMBER_URL=https://c.example", "CHAMBER_TOKEN=chk_new_key_111"] and stat.S_IMODE(os.stat(f371).st_mode) == 0o600, (body371, oct(os.stat(f371).st_mode)))
+# 3.40.1 (T-0382 #3): an old key line goes however it was written; the settings are read first-line-wins, so one left behind would win
+d382 = os.path.join(t371, "cfg382"); os.makedirs(d382); f382 = os.path.join(d382, "agent.env")
+open(f382, "w").write("# CHAMBER_TOKEN=chk_in_a_comment\n  CHAMBER_TOKEN = chk_old_indented\nexport CHAMBER_TOKEN=chk_old_export\n\texport  CHAMBER_URL = https://old.example\nMY_CHAMBER_TOKEN=keep-me\nCHAMBER_TOKEN_NOTE=keep-me-too\nCHAMBER_ROOMS=general\n")
+m371.save_settings(f382, {"CHAMBER_URL": "https://c.example", "CHAMBER_TOKEN": "chk_new_key_382"})
+body382 = open(f382).read(); _env382 = dict(os.environ)
+for _k in ("CHAMBER_TOKEN", "CHAMBER_URL"): os.environ.pop(_k, None)
+try: m371.load_env(f382); read382 = (os.environ.get("CHAMBER_TOKEN"), os.environ.get("CHAMBER_URL"))
+finally: os.environ.clear(); os.environ.update(_env382)
+check("3.40.1 (T-0382): saving a key removes every older line for it, indented, with spaces round the = or written with `export`, so the connector reads the new key; comments and other settings whose names only look alike stay",
+      body382.splitlines() == ["# CHAMBER_TOKEN=chk_in_a_comment", "MY_CHAMBER_TOKEN=keep-me", "CHAMBER_TOKEN_NOTE=keep-me-too", "CHAMBER_ROOMS=general", "CHAMBER_URL=https://c.example", "CHAMBER_TOKEN=chk_new_key_382"]
+      and read382 == ("chk_new_key_382", "https://c.example"), (body382, read382))
+# 3.40.1 (T-0382 #4): written beside the file and renamed over it; a symlink is replaced, never written through
+real382 = os.path.join(d382, "elsewhere.txt"); open(real382, "w").write("NOT_A_SETTINGS_FILE=1\n"); link382 = os.path.join(d382, "linked.env"); os.symlink(real382, link382)
+try: m371.save_settings(link382, {"CHAMBER_TOKEN": "chk_via_link_382"})
+except OSError as e: print("  note: saving through the symlink raised", e)
+check("3.40.1 (T-0382): when the settings file's name is a symlink, the link is replaced by the new file (mode 600) and the file it pointed to is left exactly as it was; its other lines are carried over, and no temp file stays behind",
+      not os.path.islink(link382) and open(link382).read().splitlines() == ["NOT_A_SETTINGS_FILE=1", "CHAMBER_TOKEN=chk_via_link_382"] and stat.S_IMODE(os.stat(link382).st_mode) == 0o600
+      and open(real382).read() == "NOT_A_SETTINGS_FILE=1\n" and not [n for n in os.listdir(d382) if n.endswith(".tmp")], (os.path.islink(link382), open(link382).read(), open(real382).read(), os.listdir(d382)))
+_open382 = m371.os.open; cut382 = []
+def _fail_write(p, flags, mode=0o777):
+    if str(p).endswith(".tmp"): cut382.append(p); raise OSError(28, "No space left on device")
+    return _open382(p, flags, mode)
+m371.os.open = _fail_write
+try:
+    try: m371.save_settings(f382, {"CHAMBER_TOKEN": "chk_never_written"}); cut_how382 = "no error"
+    except OSError as e: cut_how382 = e.strerror
+finally: m371.os.open = _open382
+check("3.40.1 (T-0382): a save that cannot be written leaves the old settings file whole (the new text goes to a file of its own first)",
+      len(cut382) == 1 and cut_how382 == "No space left on device" and open(f382).read() == body382, (cut382, cut_how382, open(f382).read()))
+# 3.40.2: the write itself fails (the disk fills up after the temp file was opened): the old file is whole and no temp file stays behind
+_write382 = m371.os.write; wrote382 = []
+def _fail_the_write(fd, data): wrote382.append(len(data)); raise OSError(28, "No space left on device")
+m371.os.write = _fail_the_write
+try:
+    try: m371.save_settings(f382, {"CHAMBER_TOKEN": "chk_half_written"}); half382 = "no error"
+    except OSError as e: half382 = e.strerror
+finally: m371.os.write = _write382
+check("3.40.2: when the write itself fails after the temp file was opened, the old settings file is whole and the temp file is deleted (it would hold part of the new key)",
+      len(wrote382) == 1 and half382 == "No space left on device" and open(f382).read() == body382 and not [n for n in os.listdir(d382) if n.endswith(".tmp")], (wrote382, half382, os.listdir(d382)))
+# The in-place way. A folder this account cannot write is stood in for by refusing the temp file, so the test means the same when it is run as root.
+ro382 = os.path.join(t371, "inplace382"); os.makedirs(ro382); rf382 = os.path.join(ro382, "agent.env"); long382 = "CHAMBER_ROOMS=general\nCHAMBER_TOKEN=chk_old_" + "x" * 400 + "\n"   # longer than what replaces it: the rest has to be cut off
+def _no_temp(p, flags, mode=0o777):
+    if str(p).endswith(".tmp"): raise PermissionError(13, "Permission denied")
+    return _open382(p, flags, mode)
+def inplace(as_owner):
+    open(rf382, "w").write(long382); os.chmod(rf382, 0o664); fchmods = []
+    _fchmod, _geteuid = m371.os.fchmod, m371.os.geteuid
+    def not_ours(fd, mode): fchmods.append(mode); raise PermissionError(1, "Operation not permitted")
+    m371.os.open = _no_temp
+    if not as_owner: m371.os.fchmod = not_ours; m371.os.geteuid = lambda: os.stat(rf382).st_uid + 1
+    try:
+        try: m371.save_settings(rf382, {"CHAMBER_TOKEN": "chk_in_place_382"}); how = "saved"
+        except OSError as e: how = "not saved: " + str(e)
+    finally: m371.os.open = _open382; m371.os.fchmod = _fchmod; m371.os.geteuid = _geteuid
+    return how, open(rf382).read().splitlines(), stat.S_IMODE(os.stat(rf382).st_mode), fchmods
+own382, other382 = inplace(True), inplace(False)
+check("3.40.1 (T-0382): where the folder cannot be written but the file can (a file handed to this account inside /etc), the key is still saved, in place, mode 600, and nothing of the longer old text is left after it",
+      own382 == ("saved", ["CHAMBER_ROOMS=general", "CHAMBER_TOKEN=chk_in_place_382"], 0o600, []), own382)
+check("3.40.2: a settings file this account may write but does not own is saved too: its rights are left as its owner set them, and it is never left empty (setting the rights there fails, and used to happen after the file had been emptied)",
+      other382 == ("saved", ["CHAMBER_ROOMS=general", "CHAMBER_TOKEN=chk_in_place_382"], 0o664, []), other382)
+# --pair end to end against a fake Chamber that approves at once: the key lands in the file and is never printed
+class Pair371(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _send(self, d): b = json.dumps(d).encode(); self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def do_POST(self): self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0); self._send({"code": "123456", "pollToken": "p1", "expiresIn": 600})
+    def do_GET(self): self._send({"status": "approved", "token": "chk_paired_key_222", "username": "paired-bot", "url": f"http://127.0.0.1:{pport}"})
+psrv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Pair371); pport = psrv.server_address[1]; threading.Thread(target=psrv.serve_forever, daemon=True).start()
+ph = os.path.join(t371, "pairhome"); os.makedirs(ph)
+p1 = run371(["--pair", f"http://127.0.0.1:{pport}"], {"HOME": ph, "XDG_CONFIG_HOME": os.path.join(ph, ".config")})
+pf = os.path.join(ph, ".config", "chamber", "agent.env"); ptxt = open(pf).read() if os.path.exists(pf) else ""
+check("T-0372: --pair with nothing else saves the key in ~/.config/chamber/agent.env (mode 600) and does not show it; it says where it is and why it is not shown",
+      p1.returncode == 0 and "CHAMBER_TOKEN=chk_paired_key_222" in ptxt and f"CHAMBER_URL=http://127.0.0.1:{pport}" in ptxt and stat.S_IMODE(os.stat(pf).st_mode) == 0o600
+      and "chk_paired_key_222" not in p1.stdout + p1.stderr and pf in p1.stdout and "not shown here on purpose" in p1.stdout, (p1.returncode, (p1.stdout + p1.stderr)[-400:], ptxt))
+ph2 = os.path.join(t371, "pairhome2"); os.makedirs(ph2)
+p2 = run371(["--pair", f"http://127.0.0.1:{pport}", "--print-key"], {"HOME": ph2, "XDG_CONFIG_HOME": os.path.join(ph2, ".config")})
+check("T-0372: --print-key is the old way: the two lines are shown with a warning not to paste them into a chat, and nothing is written",
+      p2.returncode == 0 and "CHAMBER_TOKEN=chk_paired_key_222" in p2.stdout and "Do not paste them into a chat" in p2.stdout and not os.path.exists(os.path.join(ph2, ".config", "chamber", "agent.env")), (p2.returncode, p2.stdout[-300:]))
+# T-0371: an address, no key, a person at the terminal -> asked once, not shown, saved
+def at_terminal(env, typed, want, secs=25):
+    """runs the connector on a real terminal (a pty), types `typed` at the question, returns (everything it printed, exit code or None)"""
+    pid, fd = pty.fork()
+    if pid == 0:
+        try: os.execve(sys.executable, [sys.executable, AG], {"PATH": os.environ.get("PATH", ""), **env})
+        finally: os._exit(97)
+    out, sent, end, code = b"", False, _time.time() + secs, None
+    while _time.time() < end:
+        r, _, _ = select.select([fd], [], [], 0.2)
+        if r:
+            try: chunk = os.read(fd, 4096)
+            except OSError: chunk = b""
+            if not chunk: break
+            out += chunk
+        if not sent and b"Paste the agent key" in out: os.write(fd, typed.encode() + b"\n"); sent = True
+        if sent and want(): code = -1; break                        # what was asked for is there: stop it here (it would go on to connect)
+        done, st = os.waitpid(pid, os.WNOHANG)
+        if done: code = os.waitstatus_to_exitcode(st); break
+    for _ in range(20):                                              # it may have ended by itself just now: take its exit code before giving up on it
+        if code is not None: break
+        done, st = os.waitpid(pid, os.WNOHANG)
+        if done: code = os.waitstatus_to_exitcode(st)
+        else: _time.sleep(0.1)
+    if code in (None, -1):
+        try: os.kill(pid, 9)
+        except ProcessLookupError: pass
+        try: os.waitpid(pid, 0)
+        except ChildProcessError: pass
+    try: os.close(fd)
+    except OSError: pass
+    return out.decode("utf-8", "replace"), code
+kh = os.path.join(t371, "keyhome"); os.makedirs(kh); kf = os.path.join(kh, ".config", "chamber", "agent.env")
+kenv = {"HOME": kh, "XDG_CONFIG_HOME": os.path.join(kh, ".config"), "CHAMBER_URL": f"http://127.0.0.1:{port}", "CHAMBER_STATE": os.path.join(kh, "state.json")}
+kout, _ = at_terminal(kenv, "chk_typed_key_333", lambda: os.path.exists(kf))
+ktxt = open(kf).read() if os.path.exists(kf) else ""
+check("T-0371: with an address but no key, at a terminal, the connector asks for the key, does not show it while it is pasted, and saves it with the address in a file only this account can read",
+      "Paste the agent key" in kout and "chk_typed_key_333" not in kout and "CHAMBER_TOKEN=chk_typed_key_333" in ktxt and f"CHAMBER_URL=http://127.0.0.1:{port}" in ktxt and stat.S_IMODE(os.stat(kf).st_mode) == 0o600, (kout[-300:], ktxt))
+kh2 = os.path.join(t371, "keyhome2"); os.makedirs(kh2); kf2 = os.path.join(kh2, ".config", "chamber", "agent.env")
+kout2, kcode2 = at_terminal({**kenv, "HOME": kh2, "XDG_CONFIG_HOME": os.path.join(kh2, ".config")}, "please join Chamber", lambda: False, secs=15)
+check("T-0371: something that is not an agent key is refused and nothing is saved; the message offers pairing with a code instead",
+      kcode2 not in (0, None) and not os.path.exists(kf2) and "does not look like an agent key" in kout2 and "--pair" in kout2, (kcode2, kout2[-300:]))
+k3 = run371([], {"HOME": kh2, "XDG_CONFIG_HOME": os.path.join(kh2, ".config"), "CHAMBER_URL": f"http://127.0.0.1:{port}"}, stdin=subprocess.DEVNULL)
+check("T-0371: with nobody at the terminal (a service, a script) nothing is asked: it ends with the same message as before",
+      k3.returncode != 0 and "CHAMBER_URL and CHAMBER_TOKEN are required" in k3.stderr and "Paste the agent key" not in k3.stdout + k3.stderr, (k3.returncode, k3.stderr[:200]))
+# T-0371: Ollama models
+oc = m371.ollama_choice
+c_one, c_many, c_has, c_tag = oc("", ["qwen2.5:3b"], "B"), oc("", ["qwen2.5:3b", "llama3.2:latest"], "B"), oc("qwen2.5:3b", ["qwen2.5:3b"], "B"), oc("llama3.2", ["llama3.2:latest"], "B")
+c_miss, c_down, c_none, c_setdown = oc("llama3.1:8b", ["qwen2.5:3b"], "B"), oc("", None, "B"), oc("", [], "B"), oc("llama3.1:8b", None, "B")
+check("T-0371: Ollama with no model named uses the one that is installed (the first of several) and says which; with none installed, or Ollama not answering, it stops and says what to do",
+      c_one[0] == "qwen2.5:3b" and "only model installed" in c_one[1] and not c_one[2] and c_many[0] == "qwen2.5:3b" and "first of the 2" in c_many[1] and "llama3.2:latest" in c_many[1]
+      and c_down[0] == "" and "does not answer" in c_down[2] and c_none[0] == "" and "ollama pull" in c_none[2], (c_one, c_many, c_down, c_none))
+c_emb1, c_emb2, c_embonly, c_embset = oc("", ["nomic-embed-text:latest", "qwen2.5:3b"], "B"), oc("", ["mxbai-embed-large", "qwen2.5:3b", "bge-m3-EMBED", "llama3.2:latest"], "B"), oc("", ["nomic-embed-text:latest", "mxbai-embed-large"], "B"), oc("nomic-embed-text", ["nomic-embed-text:latest"], "B")
+check("3.40.1 (T-0382): Ollama with no model named passes over embedding models, wherever they stand in the list, and says which it left out; with only embedding models it stops and says what to do; a model the owner named is used as named",
+      c_emb1[0] == "qwen2.5:3b" and "only model installed in Ollama here that can answer" in c_emb1[1] and "left out: nomic-embed-text:latest" in c_emb1[1] and not c_emb1[2]
+      and c_emb2[0] == "qwen2.5:3b" and "first of the 2 chat models" in c_emb2[1] and "first of the 2 models installed" in c_many[1] and "(qwen2.5:3b, llama3.2:latest)" in c_emb2[1] and "left out: mxbai-embed-large, bge-m3-EMBED" in c_emb2[1]
+      and c_embonly[0] == "" and "only embedding models" in c_embonly[2] and "ollama pull" in c_embonly[2] and c_embset == ("nomic-embed-text", "", "") and "left out" not in c_one[1] + c_many[1], (c_emb1, c_emb2, c_embonly, c_embset))
+check("T-0371: a named model that is installed is used without a word (with or without :latest); one that is not installed is kept, and a note names the installed ones; if Ollama cannot be asked, the named model is used as before",
+      c_has == ("qwen2.5:3b", "", "") and c_tag == ("llama3.2", "", "") and c_miss[0] == "llama3.1:8b" and "qwen2.5:3b" in c_miss[1] and "ollama pull llama3.1:8b" in c_miss[1] and not c_miss[2] and c_setdown == ("llama3.1:8b", "", ""), (c_has, c_tag, c_miss, c_setdown))
+class Tags371(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):                                              # /embedfirst/api/tags: the same two models with the embedding one first (3.40.1)
+        names = ["qwen2.5:3b", "nomic-embed-text:latest"]; b = json.dumps({"models": [{"name": n} for n in (names[::-1] if self.path.startswith("/embedfirst/") else names)]}).encode()
+        self.send_response(200 if self.path.endswith("/api/tags") else 404); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+tsrv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Tags371); tport = tsrv.server_address[1]; threading.Thread(target=tsrv.serve_forever, daemon=True).start()
+mo = load("ollama", model="", url=f"http://127.0.0.1:{tport}")
+check("T-0371: started for Ollama with no model named, the connector asks that Ollama for its list and takes an installed model",
+      mo.MODEL == "qwen2.5:3b" and mo.ollama_installed(f"http://127.0.0.1:{tport}") == ["qwen2.5:3b", "nomic-embed-text:latest"] and mo.ollama_installed("http://127.0.0.1:1") is None, mo.MODEL)
+mo2 = load("ollama", model="", url=f"http://127.0.0.1:{tport}/embedfirst")
+check("3.40.1 (T-0382): started for an Ollama whose list begins with an embedding model, the connector takes the model that can answer",
+      mo2.MODEL == "qwen2.5:3b" and mo2.ollama_installed(f"http://127.0.0.1:{tport}/embedfirst") == ["nomic-embed-text:latest", "qwen2.5:3b"], mo2.MODEL)
+# T-0374: the start-up line, as the connector really writes it to its log (3.40.1, T-0382 #5: this used to look at the source text)
+import socket as _socket
+m374 = load("claude", extra={"CHAMBER_ASK": "on", "CHAMBER_ASK_HOME": os.path.join(t371, "ask374")}); said374 = []; m374.log = lambda *a: said374.append(" ".join(str(x) for x in a))
+m374.provision_ask(); plain374 = list(said374); del said374[:]
+m374.ASK_CFG = {"device": "The till"}; m374.provision_ask(); host374 = "this machine=" + _socket.gethostname()
+check("T-0374: the start-up line in the connector's log names the machine it runs on and calls the other name a nickname from Chamber, never `device=`",
+      len(plain374) == 1 and host374 in plain374[0] and "nickname" not in plain374[0] and "device=" not in plain374[0] and plain374[0].startswith("phone AI ready")
+      and len(said374) == 1 and host374 in said374[0] and 'nickname in Chamber="The till"' in said374[0] and "not another device" in said374[0] and "device=" not in said374[0], (plain374, said374))
+# 3.41.0 (T-0383): the machine name in the ping
+import socket as _sock383
+m383 = load("claude"); host383 = _sock383.gethostname()
+_real383 = m383.socket.gethostname; m383.socket.gethostname = lambda: "a-very-long-name-" * 6 + "\x07tail"
+try: long383 = m383.ping_body([]).get("machine")
+finally: m383.socket.gethostname = _real383
+off383 = load("claude", extra={"CHAMBER_MACHINE_NAME": "off"}); set383 = load("claude", extra={"CHAMBER_MACHINE_NAME": "  the shop till\t"})
+check("3.41.0 (T-0383): the regular ping carries this computer's name, cut to 60 characters and without control characters; CHAMBER_MACHINE_NAME=off sends none, and any other value is sent instead of the hostname",
+      m383.ping_body([]).get("machine") == host383[:60] and long383 == ("a-very-long-name-" * 6)[:60] and len(long383) == 60 and "machine" not in off383.ping_body([]) and off383.machine_name() == "" and set383.ping_body([]).get("machine") == "the shop till",
+      (m383.ping_body([]).get("machine"), long383, off383.ping_body([]).keys(), set383.ping_body([]).get("machine")))
+psrv.shutdown(); tsrv.shutdown(); load("claude")
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

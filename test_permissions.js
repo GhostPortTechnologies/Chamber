@@ -11,11 +11,14 @@
 // 5. The "Who can do what" table in Help is the one tools/permissions-help.js makes from the table.
 // Zero dependencies. Run: node test_permissions.js   (exit 0 = all green). test_isolation.js runs it too.
 //
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: FSL-1.1-ALv2
 // Copyright (C) 2026 GhostPort Technologies
 'use strict';
 const { spawn } = require('child_process');
 const fs = require('fs'); const os = require('os'); const path = require('path');
+// T-0393: everything this run, and what it starts, puts in the temp folder goes into one folder of its own, removed when the run ends
+const RUN_TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'chamber-testrun-')); process.env.TMPDIR = RUN_TMP;
+process.on('exit', () => { try { fs.rmSync(RUN_TMP, { recursive: true, force: true }); } catch {} });
 const perm = require('./permissions.js');
 
 const APP = __dirname;
@@ -74,11 +77,12 @@ const PATTERNS = {
   '/^\\/api\\/tickets\\/(T-\\d{4})\\/draft(\\/use)?$/': ['POST /api/tickets/T-0001/draft', 'POST /api/tickets/T-0001/draft/use'],
   '/^\\/api\\/tickets\\/(T-\\d{4})\\/question$/': ['POST /api/tickets/T-0001/question'],
   '/^\\/api\\/tickets\\/(T-\\d{4})\\/evidence$/': ['GET /api/tickets/T-0001/evidence'],
-  '/^\\/api\\/asks\\/(A-\\d{1,6})(?:\\/(answer|result|cancel|use|end))?$/': ['GET /api/asks/A-1', 'POST /api/asks/A-1/answer', 'POST /api/asks/A-1/result', 'POST /api/asks/A-1/cancel', 'POST /api/asks/A-1/use', 'POST /api/asks/A-1/end'],
+  '/^\\/api\\/asks\\/(A-\\d{1,6})(?:\\/(answer|result|cancel|use|end|seen|again|dismiss))?$/': ['GET /api/asks/A-1', 'POST /api/asks/A-1/answer', 'POST /api/asks/A-1/result', 'POST /api/asks/A-1/cancel', 'POST /api/asks/A-1/use', 'POST /api/asks/A-1/end', 'POST /api/asks/A-1/seen', 'POST /api/asks/A-1/again', 'POST /api/asks/A-1/dismiss'],
   '/^\\/api\\/tasks\\/([a-f0-9]{8})(?:\\/(done|undo|remove|confirm))?$/': ['POST /api/tasks/abcd1234', 'POST /api/tasks/abcd1234/done', 'POST /api/tasks/abcd1234/undo', 'POST /api/tasks/abcd1234/remove', 'POST /api/tasks/abcd1234/confirm'],
   '/^\\/api\\/standing(?:\\/(S-\\d{1,5})\\/(withdraw|confirm))?$/i': ['POST /api/standing', 'POST /api/standing/S-1/withdraw', 'POST /api/standing/S-1/confirm'],
   '/^\\/api\\/tickets\\/(T-\\d{4})\\/standing-check$/': ['POST /api/tickets/T-0001/standing-check'],
   '/^\\/api\\/tickets\\/(T-\\d{4,6})\\/check$/': ['POST /api/tickets/T-0001/check'],
+  '/^\\/api\\/tickets\\/(T-\\d{4,6})\\/redact$/': ['POST /api/tickets/T-0001/redact'],   // T-0385
   '/^\\/api\\/tickets\\/([A-Za-z0-9-]+)\\/(approve|reject|claim|update|close|edit|release|cancel|log|for)$/': ['approve', 'reject', 'claim', 'update', 'close', 'edit', 'release', 'cancel', 'log', 'for'].map(a => `POST /api/tickets/T-0001/${a}`),
   '/^\\/api\\/reviews\\/(R-\\d+)$/': ['GET /api/reviews/R-0001'],
   '/^\\/api\\/files\\/([a-f0-9]{24})\\/(version|versions)(?:\\/([a-f0-9]{24}))?$/': ['POST /api/files/0123456789abcdef01234567/version', 'GET /api/files/0123456789abcdef01234567/versions', 'GET /api/files/0123456789abcdef01234567/versions/0123456789abcdef01234568'],   // T-0266
@@ -216,10 +220,12 @@ function routeChecks() {
                            run: async role => { const id = await approved(MAX); await claim(MAX, id); return call('POST', `/api/tickets/${id}/release`, { token: T[role], body: { by: NAME[role] } }); } },
       'tickets.cancel': { own: async role => call('POST', `/api/tickets/${await approved(T[role])}/cancel`, { token: T[role], body: { by: NAME[role], reason: 'no longer needed' } }),
                           run: async role => call('POST', `/api/tickets/${await approved(MAX)}/cancel`, { token: T[role], body: { by: NAME[role], reason: 'no longer needed' } }) },
+      'tickets.redact': { run: async role => call('POST', `/api/tickets/${await done()}/redact`, { token: T[role], body: { text: 'checked by hand', label: 'a test phrase' } }) },   // T-0385: on a finished ticket
       'tickets.for': { run: async role => call('POST', `/api/tickets/${await propose(MAX, 'who does it')}/for`, { token: T[role], body: { by: NAME[role], for: 'human' } }) },
       'tickets.diff': { own: async role => call('POST', `/api/tickets/${await propose(T[role], 'my change')}/diff`, { token: T[role], body: { diff: DIFF } }),
                         run: async role => call('POST', `/api/tickets/${await propose(MAX, 'max change')}/diff`, { token: T[role], body: { diff: DIFF } }) },
-      'tickets.applied': { run: async role => call('POST', `/api/tickets/${await approved(MAX)}/applied`, { token: T[role], body: {} }) },
+      'tickets.applied': { own: async role => { const id = await approved(MAX); await claim(T[role], id); return call('POST', `/api/tickets/${id}/applied`, { token: T[role], body: {} }); },   // T-0413
+                           run: async role => call('POST', `/api/tickets/${await approved(MAX)}/applied`, { token: T[role], body: {} }) },
       'tickets.revert': { run: async role => call('POST', `/api/tickets/${await approved(MAX)}/revert`, { token: T[role], body: {} }) },
       'tickets.pr': { own: async role => { const id = await approved(MAX); await claim(T[role], id); return call('POST', `/api/tickets/${id}/pr`, { token: T[role], body: { url: 'nope' } }); },
                       run: async role => { const id = await approved(MAX); await claim(BOTB, id); return call('POST', `/api/tickets/${id}/pr`, { token: T[role], body: { url: 'nope' } }); } },
@@ -242,6 +248,11 @@ function routeChecks() {
       'memory.read': { run: role => call('GET', '/api/memory?agent=bot-a', { token: T[role] }) },
       'memory.edit': { own: role => call('POST', '/api/memory', { token: T[role], body: { agent: 'bot-a', scope: '*', text: 'a note by ' + role } }),
                        run: role => call('POST', '/api/memory', { token: T[role], body: { agent: 'bot-b', scope: '*', text: 'a note by ' + role } }) },
+      'rules.sops': { run: role => call('POST', '/api/sops/save', { token: T[role], body: { title: 'Rule by ' + role, text: 'An SOP saved by ' + role + ' for the table check.' } }) },   // T-0342
+      'agents.away': { own: role => call('POST', '/api/agents/away', { token: T[role], body: { agent: 'bot-a', note: 'set by ' + role } }),   // T-0333
+                       run: role => call('POST', '/api/agents/away', { token: T[role], body: { agent: 'bot-b', note: 'set by ' + role } }) },
+      'agents.health': { run: role => call('GET', '/api/agents/health', { token: T[role] }) },   // T-0337
+      'rules.sopshistory': { run: role => call('GET', '/api/sops/history', { token: T[role] }) },   // T-0342
       'asks.read': { own: role => call('GET', '/api/asks', { token: T[role] }),
                      run: role => call('GET', `/api/asks/${firstAsk}`, { token: T[role] }) },
       'asks.ask': { run: role => call('POST', '/api/asks', { token: T[role], body: { room: 'general', tool: 'Bash', summary: 'run this command: ls', detail: '{"command":"ls"}', for: 'olive', waitSec: 300 } }) },
@@ -253,7 +264,9 @@ function routeChecks() {
       'agents.phoneaiset': { run: role => call('POST', '/api/ask-config', { token: T[role], body: {} }) },
       'agents.tokens': { run: role => call('GET', '/account/workspace/tokens', { token: T[role] }) },
       'agents.askswitch': { run: role => call('POST', '/account/workspace/tokens/ask', { token: T[role], body: { id: 'nope', on: false } }) },
+      'agents.fileswitch': { run: role => call('POST', '/account/workspace/tokens/files', { token: T[role], body: { id: 'nope', on: true } }) },   // T-0334
       'agents.peerswitch': { run: role => call('POST', '/account/workspace/tokens/peers', { token: T[role], body: { id: 'nope', on: false } }) },   // T-0317
+      'agents.talklimits': { run: role => call('POST', '/account/workspace/agent-talk', { token: T[role], body: { perThread: 3, perHour: 6 } }) },   // T-0361
       'agents.automation': { run: role => call('GET', '/account/workspace/automation', { token: T[role] }) },
       'terminal.use': { run: role => call('POST', '/api/shell', { token: T[role], body: { agent: 'bot-b', cmd: 'uptime' } }) },
       'terminal.server': { run: role => call('POST', '/api/console', { token: T[role], body: { cmd: 'id' } }) },
@@ -269,6 +282,8 @@ function routeChecks() {
       'ws.rename': { run: role => call('POST', '/account/workspace', { token: T[role], body: { name: ws.name } }) },
       'ws.settings': { run: role => call('POST', '/account/workspace', { token: T[role], body: { retentionDays: 0 } }) },
       'ws.members': { run: role => call('POST', '/account/workspace/remove', { token: T[role], body: { username: 'nobody-here' } }) },
+      'ws.people': { run: role => call('POST', '/account/workspace/people/remove', { token: T[role], body: { username: 'nobody-here' } }) },   // T-0357
+      'ws.peoplelist': { run: role => call('GET', '/account/workspace/people', { token: T[role] }) },   // T-0357
       'ws.invites': { run: role => call('POST', '/account/workspace/invite-reset', { token: T[role], body: { role: 'nonsense' } }) },
       'ws.roles': { run: role => call('POST', '/account/workspace/role', { token: T[role], body: { username: 'nobody-here', role: 'member' } }) },
       'ws.transfer': { run: role => call('POST', '/account/workspace/transfer', { token: T[role], body: { username: 'nobody-here', password: 'password-for-tests' } }) },

@@ -1,5 +1,7 @@
 // tools/browser-check.js (T-0173): open the real pages in a real browser before a release.
-//   node browser-check.js <base-url> <server-log> <output-dir>
+//   node browser-check.js <base-url> <server-log> <output-dir> [phone|desktop]
+// With a size it runs that pass only (T-0369): run.sh starts the phone pass and the desktop pass as two runs, each with its
+// own time limit, against the same private copy. Without a size it runs both, as before.
 // Run by /opt/chamber-browsercheck/run.sh (from chamber-deploy) against a private copy of the staged app that has
 // CHAMBER_TEST_HOOKS=1 and the free trial on. Never pointed at the live site: it signs up accounts and posts messages.
 // Why it exists: on 2026-11-12 a stray `else` in landing.html blanked the front page, log in and sign up for 45 minutes
@@ -8,11 +10,11 @@
 // signs up through the form, confirms the email with the link from the server log, enters the app, sends a message,
 // opens every tab, proposes a ticket, reaches Sign out in the gear menu, and logs back in through the form.
 // playwright-core lives outside the app (/opt/chamber-browsercheck); Chamber itself stays dependency-free.
-// SPDX-License-Identifier: AGPL-3.0-only  |  Copyright (C) 2026 GhostPort Technologies
+// SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 'use strict';
 const { chromium } = require('playwright-core'); const fs = require('fs'), path = require('path');
-const [BASE, LOG, OUT] = process.argv.slice(2);
-if (!BASE || !LOG || !OUT) { console.error('usage: browser-check.js <base-url> <server-log> <output-dir>'); process.exit(2); }
+const [BASE, LOG, OUT, ONLY] = process.argv.slice(2);   // T-0369: one size per run (run.sh looks for these words to know this tree can)
+if (!BASE || !LOG || !OUT) { console.error('usage: browser-check.js <base-url> <server-log> <output-dir> [phone|desktop]'); process.exit(2); }
 if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(BASE)) { console.error('refusing: this check only runs against a private copy on 127.0.0.1'); process.exit(2); }
 let pass = 0, fail = 0;
 const check = (name, ok, detail = '') => { if (ok) { pass++; console.log('  ok   ' + name); } else { fail++; console.log('  FAIL ' + name + (detail ? '  -> ' + String(detail).slice(0, 300) : '')); } };
@@ -21,13 +23,14 @@ const SIZES = {
   phone: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1' },
   desktop: { viewport: { width: 1280, height: 800 } },
 };
+if (ONLY !== undefined && !Object.keys(SIZES).includes(ONLY)) { console.error('unknown size "' + ONLY + '": phone or desktop'); process.exit(2); }
 const PUBLIC = [   // [path, text that must be on screen, selectors that must be visible]
   ['/', /Start free trial/, ['h1', 'a[href="/signup"]', '#ct-email', '#two-keys', '#phone-loop', '#pr-free', '#pr-team', '#pr-company']],   // T-0295: the three sizes are on screen   // T-0287, T-0292: the two new sections are on screen
   ['/login', /Log in/, ['#li-email', '#li-pass', 'button[type=submit]:visible']],
   ['/signup', /Create account/i, ['#su-email', '#su-user', '#su-pass', 'button[type=submit]:visible']],
   ['/forgot', /./, ['input:visible']],
   ['/demo', /./, ['#play']],
-  ['/help', /./, []], ['/help/api', /./, []], ['/compare', /Chamber compared/i, []], ['/download', /Run Chamber on your own computer/i, ['h1', 'pre.cmd']], ['/terms', /Free trial/, []], ['/privacy', /./, []], ['/refunds', /Free trial/, []],
+  ['/help', /./, []], ['/help/api', /./, []], ['/compare', /Chamber compared/i, []], ['/download', /Run Chamber on your own computer/i, ['h1', 'pre.cmd']], ['/terms', /There is no free trial/, []], ['/privacy', /./, []], ['/refunds', /Free plan/, []],   // T-0394: no trial any more
 ];
 
 async function run(size) {
@@ -40,7 +43,20 @@ async function run(size) {
     if (r.status() >= 400 && u.origin === BASE && !expected) errs.push(`${r.status()} ${u.pathname}`); });
   const clean = (what) => { const e = errs; errs = []; check(`${size}: ${what}: no script errors, nothing failed to load`, e.length === 0, e.join(' | ')); };
   const shot = async name => { try { await page.screenshot({ path: path.join(OUT, `${size}-${name}.png`) }); } catch {} };
-  const step = async (name, fn) => { try { await fn(); } catch (e) { check(`${size}: ${name}`, false, e.message.split('\n')[0]); await shot('FAILED-' + name.replace(/\W+/g, '-').slice(0, 40)); return false; } return true; };
+  // T-0369: a failed click used to say only "Timeout 12000ms exceeded". The browser tool also says what it was waiting for
+  // (the button was covered, hidden, moving or gone); the last two such lines are now kept. Each step is timed.
+  const began = Date.now(), took = [];
+  const why = e => { const l = String((e && e.message) || e).split('\n').map(x => x.trim()).filter(Boolean);
+    const r = [...new Set(l.slice(1).filter(x => /intercepts pointer events|not visible|not stable|not enabled|detached|hidden|waiting for/.test(x)).map(x => x.replace(/^-\s*/, '')))];
+    return (l[0] || 'failed') + (r.length ? '  (' + r.slice(-2).join('; ') + ')' : ''); };
+  // T-0369 (second fix): a link that shows only while its row is under the pointer. If something arrives between the hover and the
+  // click, the list moves, the pointer is over another row and the link is hidden again; so hover and click are one action, tried
+  // again like a person moving the mouse back. The last try waits the full time and fails with the usual message.
+  const hoverClick = async (row, link, tries = 5) => { for (let i = 1; ; i++) { await row.scrollIntoViewIfNeeded(); await row.hover();
+    try { await link.click({ timeout: i < tries ? 1500 : 12000 }); return i; } catch (e) { if (i >= tries) throw e; } } };
+  const step = async (name, fn) => { const t0 = Date.now(); let ok = true;
+    try { await fn(); } catch (e) { ok = false; check(`${size}: ${name}`, false, why(e)); await shot('FAILED-' + name.replace(/\W+/g, '-').slice(0, 40)); }
+    took.push([Date.now() - t0, name]); return ok; };
 
   for (const [p, must, sels] of PUBLIC) {
     await step(`${p} opens`, async () => {
@@ -89,7 +105,10 @@ async function run(size) {
     const pick = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent-pick').trim());
     await page.click('#gear-btn'); await page.locator('#menu.open').waitFor();
     const box = await page.evaluate(() => { const m = document.getElementById('menu').getBoundingClientRect(), h = document.querySelector('header').getBoundingClientRect(), sw = [...document.querySelectorAll('#theme-picker .swatch')].map(e => e.getBoundingClientRect());
-      return { l: Math.round(m.left), r: Math.round(m.right), b: Math.round(m.bottom), vw: innerWidth, vh: innerHeight, header: Math.round(h.height), dots: sw.length, oneRow: sw.every(r => Math.abs((r.top + r.bottom) - (sw[0].top + sw[0].bottom)) < 2), custom: document.getElementById('accent-custom-wrap').innerText.trim(), icon: Math.round(document.querySelector('#gear-btn svg')?.getBoundingClientRect().width || 0), page: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1 }; });
+      return { l: Math.round(m.left), r: Math.round(m.right), b: Math.round(m.bottom), vw: innerWidth, vh: innerHeight, header: Math.round(h.height), dots: sw.length, oneRow: sw.every(r => Math.abs((r.top + r.bottom) - (sw[0].top + sw[0].bottom)) < 2), custom: document.getElementById('accent-custom-wrap').innerText.trim(), icon: Math.round(document.querySelector('#gear-btn svg')?.getBoundingClientRect().width || 0), page: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
+        ct: (() => { const s = document.getElementById('ct-topic'), m = document.getElementById('ct-message'), o = [...s.options].map(x => x.value), h0 = m.placeholder; s.value = 'problem'; s.dispatchEvent(new Event('change')); const h1 = m.placeholder; s.value = o[0]; s.dispatchEvent(new Event('change'));
+          const b = document.querySelector('#contact-form button[type=submit]').getBoundingClientRect(), n = document.querySelector('#contact-form .ct-note').getBoundingClientRect(); return { o: o.join(), h0, h1, back: m.placeholder === h0, gap: Math.round(n.top - b.bottom) }; })() }; });   // T-0352
+    check(`${size}: T-0352: Contact us offers four real choices, the hint in the Message box follows the choice, and there is no empty gap under Send`, box.ct.o === 'question,problem,billing,call' && /like to know/.test(box.ct.h0) && /what happened/.test(box.ct.h1) && box.ct.back && box.ct.gap >= 0 && box.ct.gap <= 24, JSON.stringify(box.ct));
     check(`${size}: the front page has a settings wheel; its menu opens inside the screen with the six colours in one row and a labelled custom colour`, box.l >= 0 && box.r <= box.vw && box.b <= box.vh && box.dots === 6 && box.oneRow && /custom colour/i.test(box.custom) && box.icon >= 14 && box.page, JSON.stringify(box));
     check(`${size}: the wheel does not make the top bar taller`, box.header <= (size === 'phone' ? 100 : 56), `top bar is ${box.header}px high`);
     await page.click('#accent-rgb'); const a1 = await pick(); await sleep(700); const a2 = await pick(); await shot('front-wheel');
@@ -221,6 +240,23 @@ async function run(size) {
       const card = page.locator('.ticket-card', { hasText: 'Browser check ticket' }).first(); await card.waitFor(); check(`${size}: a proposed ticket appears on the board`, true); await shot('tickets');
       const cb = await card.boundingBox(); check(`${size}: the ticket is on the first screen`, !!cb && cb.y + cb.height <= SIZES[size].viewport.height * 0.75, JSON.stringify(cb));
     });
+    await step('tickets board: tags, one scroll, counts, hints, the tab arrow (T-0339)', async () => {
+      const was = await page.evaluate(() => document.querySelector('nav.tabs .tab.active')?.dataset.view || 'chat');
+      await page.click('.tab[data-view="tickets"]'); await page.evaluate(async () => { await loadTickets(); });
+      const t = await page.evaluate(() => { const box = document.createElement('div'); box.innerHTML = forBadge({ title: 'no tag' }); document.getElementById('col-proposed').appendChild(box); const b = box.firstElementChild, cs = getComputedStyle(b);
+        const tag = { text: b.textContent, dashed: cs.borderTopStyle === 'dashed', same: cs.color === getComputedStyle(document.querySelector('#ticket-hints')).color };
+        box.remove(); const nav = document.querySelector('nav.tabs'); nav.scrollLeft = 0; tabsFade();
+        const total = ticketsCache.filter(x => x.status === 'proposed').length, shown = ticketsCache.filter(x => x.status === 'proposed' && forOf(x) === 'human').length;
+        setForFilter('human'); const cnt = document.getElementById('count-proposed').textContent; setForFilter('');
+        return { tag, title: shownTitle({ title: '[product] [human] Try the flow', for: 'agent' }), reqTitle: shownTitle({ title: '[request] Opening hours' }), col: getComputedStyle(document.querySelector('.kanban-col')).maxHeight, cards: getComputedStyle(document.querySelector('.kanban-cards')).overflowY,
+          cnt, want: shown === total ? String(total) : `${shown} of ${total}`, badge: document.getElementById('ticket-badge').title, hints: document.getElementById('ticket-hints').innerText, scrolls: nav.scrollWidth > nav.clientWidth + 2, arrow: getComputedStyle(nav, '::after').content,
+          fits: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1 }; });
+      await shot('t0339-board');
+      check(`${size}: the board says Not assigned in a neutral colour, shows the tag rather than a title prefix, says what the number counts and explains standing approvals${size === 'phone' ? ', scrolls as one page and shows an arrow where the tabs go on' : ''} (T-0339)`,
+        t.tag.text === 'Not assigned' && !t.tag.dashed && t.tag.same && t.title === '[product] Try the flow' && t.reqTitle === 'Opening hours' && t.cnt === t.want && /proposed, waiting for an OK/.test(t.badge) && /Tasks repeat/.test(t.hints) && /Standing approvals let/.test(t.hints) && t.fits
+          && (size !== 'phone' || (t.col === 'none' && t.cards === 'visible' && (!t.scrolls || /\u203A/.test(t.arrow)))), JSON.stringify(t));
+      await page.click(`.tab[data-view="${was}"]`);
+    });
     await step('owner and member: who removes messages, edits a proposed ticket and closes a held one', async () => {   // T-0247
       const inv = await page.evaluate(async () => (await (await fetch('/account/workspace')).json()).inviteUrl);
       const ctx2 = await browser.newContext(SIZES[size]); const p2 = await ctx2.newPage(); p2.setDefaultTimeout(12000); const errs2 = []; p2.on('pageerror', e => errs2.push(e.message));
@@ -320,6 +356,13 @@ async function run(size) {
       await page.waitForFunction(() => document.getElementById('aw-token').value.startsWith('chk_') && /--token -( |$)/m.test(document.getElementById('aw-cmd').textContent));   // T-0217: by default the command asks for the key
       const cmd0 = await page.locator('#aw-cmd').textContent(), keyRow = await page.locator('#aw-key-row').isVisible(), fits0 = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
       check(`${size}: by default the install command asks for the key instead of carrying it, and the key has its own Copy button`, /--token -( |$)/m.test(cmd0) && !/chk_/.test(cmd0) && keyRow && fits0, cmd0); await shot('add-agent-ask-key');
+      const how = await page.evaluate(() => ({ how: (document.getElementById('aw-how') || {}).innerText || '', steps: [...document.querySelectorAll('#aw-body .aw-step > b')].map(b => b.textContent), warn: document.querySelector('#aw-body .aw-warn').innerText }));
+      check(`${size}: Add an agent says up front that the command runs in a terminal on the machine and is not for the AI's chat (T-0371)`,
+        /a small program \(the connector\)/.test(how.how) && /in a terminal on that machine/.test(how.how) && /Nothing here is meant to be pasted into the AI/.test(how.how) && how.steps.some(t => /^3\. Run this in a terminal on that machine/.test(t)) && !how.steps.some(t => /Paste this/.test(t)) && /don't paste the command or the key into an AI's chat/.test(how.warn), JSON.stringify(how));
+      await page.locator('#aw-problem', { hasText: 'No connection yet' }).waitFor();      // T-0336
+      const wait336 = await page.evaluate(() => ({ status: document.getElementById('aw-status').textContent, steps: document.querySelectorAll('#aw-checks li').length, fits: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1 }));
+      check(`${size}: after the key is made Add an agent waits live: five steps, created not connected, and the problem in plain words (T-0336)`, /^Waiting for check-bot-.* to connect/.test(wait336.status) && /created, not connected/.test(wait336.status) && wait336.steps === 5 && wait336.fits, JSON.stringify(wait336));
+      await page.evaluate(() => document.getElementById('aw-problem').scrollIntoView({ block: 'center' })); await shot('t0336-waiting'); await page.evaluate(() => { document.getElementById('aw-body').scrollTop = 0; document.getElementById('aw-keyin').scrollIntoView({ block: 'center' }); });
       await page.check('#aw-keyin');
       await page.waitForFunction(() => { const t = document.getElementById('aw-cmd').textContent; return /--token '?chk_/.test(t) && !/PASTE/.test(t); });
       const cmd = await page.locator('#aw-cmd').textContent();
@@ -465,11 +508,12 @@ async function run(size) {
     await step('suggestion buttons: the x hides them and Settings > Display brings them back (T-0329)', async () => {   // 18 Nov 2026
       await page.evaluate(() => { try { localStorage.removeItem('chamber-chips'); } catch {} renderChips(); });
       const before = await page.evaluate(() => !document.getElementById('chips').hidden && document.querySelectorAll('#chips button').length > 2);
+      if (await page.locator('#sugg-toggle').isVisible()) await page.click('#sugg-toggle');   // T-0345: folded on phones
       await page.locator('#chips button.x').click();
       const gone = await page.evaluate(() => ({ box: document.getElementById('chips').hidden, state: document.getElementById('chips-state').textContent }));
       await page.goto(BASE + '/settings', { waitUntil: 'networkidle' }); await page.evaluate(() => { location.hash = 'display'; }); await page.locator('#chips-mode').waitFor();
       const shownOff = await page.evaluate(() => document.querySelector('#chips-mode button[data-chips="off"]').classList.contains('on'));
-      await page.click('#chips-mode button[data-chips="on"]'); await page.goto(BASE + '/app', { waitUntil: 'networkidle' }); await page.waitForSelector('#msg-input:not([disabled])'); await page.locator('#chips button').nth(2).waitFor();
+      await page.click('#chips-mode button[data-chips="on"]'); await page.goto(BASE + '/app', { waitUntil: 'networkidle' }); await page.waitForSelector('#msg-input:not([disabled])'); await page.locator('#chips button').nth(2).waitFor({ state: 'attached' });
       const back = await page.evaluate(() => ({ box: !document.getElementById('chips').hidden, state: document.getElementById('chips-state').textContent, n: document.querySelectorAll('#chips button').length, menuOpen: document.getElementById('menu').classList.contains('open') }));
       check(`${size}: suggestion buttons: the x hides them, Settings > Display shows them as off and brings them back`,
         shownOff && before && gone.box && gone.state === 'off' && back.box && back.state === 'on' && back.n > 2 && !back.menuOpen, JSON.stringify({ shownOff, before, gone, back }));
@@ -624,9 +668,10 @@ async function run(size) {
       await page.locator('#ss-list .ss-row').first().waitFor(); await page.locator('#ss-box').scrollIntoViewIfNeeded();
       const before = await page.locator('#ss-list .ss-row').count(), hasThis = await page.locator('#ss-list .pill', { hasText: 'this device' }).count();
       await shot('devices');
-      const cliRow = page.locator('#ss-list .ss-row', { hasText: 'Chamber command-line tool' }); await cliRow.locator('button').click();
+      const cliBefore = await page.locator('#ss-list .ss-row', { hasText: 'Chamber command-line tool' }).count();
+      const cliRow = page.locator('#ss-list .ss-row', { hasText: 'Chamber command-line tool' }).first(); await cliRow.locator('button').click();
       await page.locator('#ss-msg', { hasText: /Signed out that device/ }).waitFor();
-      const gone = !(await page.locator('#ss-list .ss-row', { hasText: 'Chamber command-line tool' }).count());
+      const gone = await page.waitForFunction(n => [...document.querySelectorAll('#ss-list .ss-row')].filter(r => r.textContent.includes('Chamber command-line tool')).length < n, cliBefore, { timeout: 5000 }).then(() => true, () => false);   // the list is fetched again after the message
       const dead = (await fetch(BASE + '/api/me', { headers: { Authorization: 'Bearer ' + otherTok } })).status === 401;
       const fits = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
       check(`${size}: Account > Security lists signed-in devices (this one marked) and Sign out ends another device's sign-in`, before >= 2 && hasThis === 1 && gone && dead && fits, JSON.stringify({ before, hasThis, gone, dead, fits }));
@@ -718,6 +763,11 @@ async function run(size) {
         await qBox.locator('textarea').fill('All the drinks, please.'); await qBox.locator('button').click(); await p2.locator('#rq-list .rq-a', { hasText: 'All the drinks, please.' }).waitFor();
         const qa = await p2.evaluate(() => ({ boxes: document.querySelectorAll('#rq-list .rq-q').length, text: document.querySelector('#rq-list .rq-a')?.innerText || '', sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
         check(`${size}: a question from the team shows under the client's request with an answer box; the answer is sent and shown, inside the screen`, sentQ === 200 && qa.boxes === 0 && /The team asked: Which prices should the list show\?/.test(qa.text) && /You answered: All the drinks, please\./.test(qa.text) && qa.sw <= qa.cw + 1 && errs2.length === 0, JSON.stringify({ sentQ, qa, errs2 }));
+        await p2.goto(BASE + '/settings', { waitUntil: 'networkidle' });                                   // T-0350: what a requester sees in Settings
+        await p2.waitForFunction(() => { const b = document.querySelector('#set-nav [data-go="ai"]'); return !!b && b.hidden; }, null, { timeout: 5000 }).catch(() => {});
+        const rs = await p2.evaluate(() => ({ menu: [...document.querySelectorAll('#set-nav [data-go]')].filter(b => !b.hidden).map(b => b.dataset.go), walk: !!document.getElementById('set-ai-walk') && !document.getElementById('set-ai-walk').hidden }));
+        try { await p2.screenshot({ path: path.join(OUT, `${size}-requester-settings.png`), fullPage: true }); } catch {}
+        check(`${size}: T-0350: a requester's Settings has no AI agents section and no Set up an agent button`, rs.menu.length > 0 && !rs.menu.includes('ai') && !rs.walk, JSON.stringify(rs));
         check(`${size}: a client who joins through a requester link lands on Your requests, sends a request and sees it waiting`, onReq && info.status === 'Waiting for approval' && info.sw <= info.cw + 1 && errs2.length === 0, JSON.stringify({ url: p2.url(), info, errs2 }));
       } finally { await ctx2.close(); }
       const board = await page.evaluate(async () => ((await (await fetch('/api/tickets')).json()).tickets || []).some(t => /Please add a price list to the shop/.test(t.title) && (t.tags || []).includes('request')));
@@ -749,7 +799,18 @@ async function run(size) {
       check(`${size}: the account page shows the approval rules, makes a requester link, and the owner sees the request on the board`, rulesOk && !!link && board, JSON.stringify({ rulesOk, link: !!link, board }));
     });
     await step('account page: check the record and AI usage', async () => {                           // T-0194
+      { // T-0388: the owner's list of push servers for phones without Google, in the workspace settings
+        await page.goto(BASE + '/billing', { waitUntil: 'networkidle' }); await page.locator('#ws-push-hosts').waitFor({ state: 'attached' });
+        const was = await page.evaluate(() => document.getElementById('ws-push-hosts').value);
+        const save = async v => { await page.evaluate(val => { document.getElementById('ws-msg').textContent = ''; document.getElementById('ws-push-hosts').value = val; document.getElementById('ws-push-save').click(); }, v); await page.waitForFunction(() => document.getElementById('ws-msg').textContent.length > 0); return page.evaluate(() => ({ msg: document.getElementById('ws-msg').textContent, field: document.getElementById('ws-push-hosts').value })); };
+        const ok = await save('ntfy.sh,  Push.Example.org'), back = await save('');   // no request that is meant to fail here: the page counts every refused request as a failed load; refusals are in the server tests
+        check(`${size}: the owner sets which push servers may wake phones without Google: the usual one is shown, a new host name is saved in its exact form, and an empty field means the usual one again (T-0388)`,
+          was === 'ntfy.sh' && ok.field === 'ntfy.sh, push.example.org' && /may get alerts through: ntfy\.sh, push\.example\.org\./.test(ok.msg) && back.field === 'ntfy.sh' && /may get alerts through: ntfy\.sh\.$/.test(back.msg), JSON.stringify({ was, ok, back })); }
       await page.goto(BASE + '/billing', { waitUntil: 'networkidle' }); await page.evaluate(() => { location.hash = 'data'; });
+      await page.locator('#audit-list .au-what').first().waitFor();               // T-0339 4-7
+      const au = await page.evaluate(() => { const q = document.getElementById('au-q'), all = [...document.querySelectorAll('#audit-list .au-what')].map(e => e.textContent), d = document.querySelector('#audit-list .au-more'); return { head: document.getElementById('audit').textContent, ph: q.placeholder, coded: all.filter(t => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(t)), n: all.length, folded: !!d && !d.open, back: document.querySelector('header .brand').getAttribute('href'), nav: document.querySelector('header nav').checkVisibility(), arrow: !!document.querySelector('header .back-arrow') }; });
+      check(`${size}: Settings has the app's header with a back arrow; the Security log says what happened in plain words with the code folded away (T-0339)`, au.head === 'Security log' && au.ph === 'Search' && au.n > 0 && !au.coded.length && au.folded && au.back === '/app' && au.arrow && !au.nav, JSON.stringify(au));
+      await page.evaluate(() => { document.querySelector('#audit-list .au-more').open = true; document.getElementById('audit-list').scrollIntoView({ block: 'start' }); window.scrollBy(0, -80); }); await shot('t0339-security-log'); await page.evaluate(() => { document.querySelector('#audit-list .au-more').open = false; });
       await page.locator('#au-verify').scrollIntoViewIfNeeded(); await page.click('#au-verify');
       await page.locator('#au-verify-msg', { hasText: /Intact|Nothing to check/ }).waitFor();
       await page.waitForFunction(() => !/Loading/.test(document.getElementById('usage-box')?.innerText || 'Loading'));
@@ -762,6 +823,11 @@ async function run(size) {
       await page.locator('#rec-box').waitFor({ state: 'visible' }); await page.locator('#rec-pass').scrollIntoViewIfNeeded();
       const hadKey = !(await page.locator('#rec-key-new').isVisible());
       if (!hadKey) {                                                              // the first screen size makes the key; the second finds it set and changes nothing
+        await page.locator('#lock-step1').waitFor({ state: 'visible' });          // T-0339 1-3
+        const s1 = await page.evaluate(() => ({ text: document.getElementById('lock-step1').innerText, off: document.getElementById('lock-on').disabled, why: document.getElementById('lock-why').textContent, red: document.getElementById('lock-msg').textContent }));
+        await page.locator('#lock-box').scrollIntoViewIfNeeded(); await shot('t0339-lock-step'); await page.click('#lock-setpass');
+        const focused = await page.evaluate(() => document.activeElement?.id);
+        check(`${size}: the owner lock starts as Step 1 with a button to the passphrase, and the switch is off until then with the reason (T-0339)`, /Step 1: set a passphrase/.test(s1.text) && s1.off === true && /after step 1/.test(s1.why) && !s1.red.trim() && focused === 'rec-pass', JSON.stringify({ s1, focused }));
         await page.fill('#rec-pass', 'short'); await page.fill('#rec-pass2', 'short'); await page.click('#rec-key-make');
         await page.locator('#rec-key-msg', { hasText: /12 characters or more/ }).waitFor();
         await page.fill('#rec-pass', 'a passphrase for the browser check'); await page.fill('#rec-pass2', 'a passphrase for the browser check'); await page.click('#rec-key-make');
@@ -811,6 +877,9 @@ async function run(size) {
       const p3 = await page.context().newPage(); try { await p3.goto(href, { waitUntil: 'networkidle' });
         const r = await p3.evaluate(() => ({ t: document.body.innerText, sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
         try { await p3.screenshot({ path: path.join(OUT, `${size}-weekly-report.png`), fullPage: true }); } catch {}
+        const bg = await p3.evaluate(() => getComputedStyle(document.body).backgroundColor); await p3.emulateMedia({ media: 'print' });
+        const bgP = await p3.evaluate(() => getComputedStyle(document.body).backgroundColor); await p3.emulateMedia({ media: null });
+        check(`${size}: T-0350: the weekly report page is in the app colours, not a white page, and prints on white`, bg !== 'rgb(255, 255, 255)' && bgP === 'rgb(255, 255, 255)', JSON.stringify({ bg, bgP }));
         check(`${size}: the weekly report link opens a readable page that fits the screen`, /Weekly report/.test(r.t) && /In short/.test(r.t) && /Only measured facts/.test(r.t) && r.sw <= r.cw + 1, JSON.stringify({ sw: r.sw, cw: r.cw, t: r.t.slice(0, 120) }));
       } finally { await p3.close(); }
     });
@@ -884,8 +953,62 @@ async function run(size) {
       await page.locator('#tm-diff .pw-row').first().waitFor();
       const card = await page.evaluate(() => ({ text: document.getElementById('tm-diff').innerText, pill: (document.querySelector('#tm-diff .pill') || {}).textContent || '', fits: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1 }));
       await shot('t0292-plain-words-change');
-      await page.locator('#tm-actions button', { hasText: 'Approve' }).first().click();
+      // T-0369: the answer to Approve is held back here until the board has learned of the approval some other way (its regular
+      // refresh does that by chance; on 24 Nov it made this step fail). Meanwhile the person opens another ticket. When the
+      // answer arrives, the page must close only the approved ticket's window, so the other one stays open.
+      let answered = false, letGo; const hold = new Promise(r => { letGo = r; });
+      await page.route('**/api/tickets/*/approve', async route => { const resp = await route.fetch(); answered = true; await hold; await route.fulfill({ response: resp }); });
+      let late = {};
+      try {
+        await page.locator('#tm-actions button', { hasText: 'Approve' }).first().click();
+        for (let i = 0; i < 160 && !answered; i++) await sleep(50);
+        late = await page.evaluate(async id => { await loadTickets(); const other = (ticketsCache.find(t => t.id !== id) || {}).id;
+          const seen = { status: (ticketsCache.find(t => t.id === id) || {}).status, open: openTicketId, other };
+          closeTicketModal(); openTicketModal(other); return seen; }, made.id);
+      } finally { letGo(); }
+      try { await page.locator('#toast.show', { hasText: made.id + ':' }).waitFor(); }   // the page has taken the answer
+      finally { await page.unroute('**/api/tickets/*/approve').catch(e => console.log(`  note ${size}: the stand-in route for Approve could not be taken away: ${e.message}`)); }   // also when that wait fails, so the stand-in never stays on
+      late.after = await page.evaluate(() => openTicketId);
+      check(`${size}: a late answer to Approve closes only its own ticket's window: the board already says approved, and another ticket opened meanwhile stays open (T-0369)`,
+        answered && late.status === 'approved' && late.open === made.id && !!late.other && late.after === late.other, JSON.stringify({ answered, late }));
+      // T-0382: the same for the five other actions that close the ticket window when Chamber has answered. Chamber's answer is stood in
+      // for and held back (nothing is changed on the server); meanwhile another ticket is opened; then the answer is let go.
+      { const acts = [['Reject', 'ticketReject'], ['Ask for changes', 'askForChanges'], ['Withdraw changes', 'withdrawChanges'], ['Name a reviewer', 'setReviewer'], ['Revert', 'revertTicket']], seen = {};
+        const standIn = /\/api\/tickets\/[^/]+\/(reject|changes|reviewer|revert)$/;
+        await page.evaluate(() => { window.__realAskDialog = window.askDialog; window.askDialog = async () => 'the browser check says so'; });
+        try {
+          for (const [name, fn] of acts) {
+            let hit = 0, go; const held = new Promise(r => { go = r; });
+            await page.route(standIn, async route => { hit++; await held; await route.fulfill({ json: { ok: true, id: made.id } }); });
+            try {
+              await page.evaluate(([f, id]) => { closeTicketModal(); openTicketModal(id); window.__lateDone = false; window[f](id).then(() => { window.__lateDone = true; }, () => { window.__lateDone = 'threw'; }); }, [fn, made.id]);
+              for (let i = 0; i < 100 && !hit; i++) await sleep(50);
+              seen[name] = { hit, first: await page.evaluate(other => { const was = openTicketId; closeTicketModal(); openTicketModal(other); return was; }, late.other) };
+            } finally { go(); }
+            try { await page.waitForFunction(() => window.__lateDone !== false); seen[name].done = await page.evaluate(() => window.__lateDone); seen[name].after = await page.evaluate(() => openTicketId); }
+            finally { await page.unroute(standIn).catch(e => console.log(`  note ${size}: the stand-in route for ${name} could not be taken away: ${e.message}`)); }
+          }
+        } finally { await page.evaluate(() => { window.askDialog = window.__realAskDialog; }); }
+        for (const [name] of acts) check(`${size}: a late answer to ${name} closes only its own ticket's window: another ticket opened meanwhile stays open (T-0382)`,
+          seen[name] && seen[name].hit === 1 && seen[name].first === made.id && seen[name].done === true && !!late.other && seen[name].after === late.other, JSON.stringify(seen[name] || null)); }
+      await page.evaluate(() => closeTicketModal());
       await page.waitForFunction(id => (ticketsCache.find(t => t.id === id) || {}).status === 'approved', made.id);
+      { // T-0385: the owner takes a secret out of a ticket: the button, the two questions, and what the ticket says afterwards
+        const word = 'tok-' + size + '-9f3a61c2', rid = await page.evaluate(async w => {
+          const ah = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sessionStorage.getItem('bcAsker') };
+          const pr = await (await fetch('/api/proposals', { method: 'POST', headers: ah, body: JSON.stringify({ title: 'Swap the key ' + w, body: 'It was pasted here by mistake: ' + w, reason: 'browser check', for: currentUser, room: 'general' }) })).json();
+          await loadTickets(); openTicketModal(pr.id); return pr.id; }, word);
+        await page.locator('#tm-redact').click(); await page.locator('#ask-modal.show').waitFor();
+        const q1 = await page.evaluate(() => document.getElementById('ask-label').textContent); await page.fill('#ask-text', word); await page.click('#ask-ok');
+        await page.waitForFunction(() => /shown in its place/.test(document.getElementById('ask-label').textContent) && document.getElementById('ask-text').value === '');
+        await page.fill('#ask-text', 'pasted key'); await page.click('#ask-ok');
+        await page.locator('#toast.show', { hasText: rid + ': replaced in' }).waitFor();
+        const seen = await page.evaluate(() => ({ open: openTicketId, toast: document.getElementById('toast').textContent, text: document.querySelector('#ticket-modal .modal-box, #ticket-modal').innerText }));
+        await shot('t0385-redacted-ticket');
+        check(`${size}: the owner can take a secret out of a ticket: Redact text asks for the exact text and then for a few words, and afterwards the ticket shows those words in its place, says so in a note, and the message says whether the activity record still holds the text (T-0385)`,
+          /exact text to remove/.test(q1) && seen.open === rid && !seen.text.toLowerCase().includes(word.toLowerCase()) && seen.text.toLowerCase().includes('swap the key [redacted: pasted key]') && /REDACTED: 2 places/i.test(seen.text) && /replaced in 2 places\. The same text is also in \d+ entr(y|ies) of the activity record, which cannot be changed\./.test(seen.toast), JSON.stringify({ q1, toast: seen.toast, text: seen.text.slice(0, 400) }));
+        await page.evaluate(() => closeTicketModal());
+      }
       const applied = await page.evaluate(async id => {
         const ah = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sessionStorage.getItem('bcAsker') };
         const r = await fetch(`/api/tickets/${id}/applied`, { method: 'POST', headers: ah, body: JSON.stringify({ branch: 'chamber/' + id, sha: 'abc1234', repo: 'demo', pushed: false }) });
@@ -927,6 +1050,53 @@ async function run(size) {
       await page.waitForFunction(bot => [...document.querySelectorAll('#term-target option')].some(o => o.value === bot), run.bot);
       const picker = await page.evaluate(bot => [...document.querySelectorAll('#term-target option')].find(o => o.value === bot).textContent, run.bot);
       await page.selectOption('#term-mode', 'shell'); await page.selectOption('#term-target', run.bot);
+      // T-0374: the settings panel is that machine's. Save a nickname and "change files" for it: the shared set stays empty and the machine gets its own on its ping.
+      await page.waitForFunction(bot => document.getElementById('ask-cfg-title').textContent === 'Settings for ' + bot, run.bot);
+      const before = await page.evaluate(() => ({ which: document.getElementById('ask-cfg-which').textContent, label: document.getElementById('ask-device').closest('label').textContent }));   // textContent: the panel is still closed, so nothing of it is drawn yet
+      await page.evaluate(() => { document.getElementById('ask-cfg').open = true; }); await page.fill('#ask-device', 'Till AI'); await page.selectOption('#ask-can', 'folder'); await shot('t0374-settings-for-machine'); await page.click('#ask-save');
+      await page.waitForFunction(bot => document.getElementById('ask-cfg-msg').textContent.startsWith('Saved for ' + bot), run.bot);
+      const saved = await page.evaluate(async bot => { const ah = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sessionStorage.getItem('bcAsker') };
+        const own = await (await fetch('/api/ask-config?agent=' + encodeURIComponent(bot))).json(), shared = await (await fetch('/api/ask-config')).json();
+        const pong = await (await fetch('/api/ping', { method: 'POST', headers: ah, body: JSON.stringify({ username: bot, version: '3.40.0', rooms: ['general'], state: 'idle', shell: 'on' }) })).json();
+        return { which: document.getElementById('ask-cfg-which').textContent, own: own.own, device: own.config.device, can: own.config.can, shared: shared.config, pong: pong.askConfig }; }, run.bot);
+      await page.evaluate(() => { const s = document.getElementById('term-target'); s.value = ''; s.dispatchEvent(new Event('change')); });
+      await page.waitForFunction(() => /shared by machines without their own/.test(document.getElementById('ask-cfg-title').textContent));
+      const none = await page.evaluate(() => ({ device: document.getElementById('ask-device').value, can: document.getElementById('ask-can').value, which: document.getElementById('ask-cfg-which').textContent }));
+      await page.selectOption('#term-target', run.bot); await page.waitForFunction(() => document.getElementById('ask-device').value === 'Till AI');
+      await page.route('**/api/ask-config?agent=*', r => r.abort()); await page.evaluate(() => document.getElementById('term-target').dispatchEvent(new Event('change')));
+      await page.waitForFunction(() => /Could not load/.test(document.getElementById('ask-cfg-which').textContent));
+      const lost = await page.evaluate(() => ({ off: document.getElementById('ask-save').disabled, agent: document.getElementById('ask-cfg').dataset.agent, which: document.getElementById('ask-cfg-which').textContent,
+        fields: ['ask-device', 'ask-owner', 'ask-can', 'ask-notes'].map(id => document.getElementById(id).value) }));
+      await page.unroute('**/api/ask-config?agent=*'); await page.evaluate(() => document.getElementById('term-target').dispatchEvent(new Event('change')));
+      await page.waitForFunction(() => !document.getElementById('ask-save').disabled && document.getElementById('ask-device').value === 'Till AI');
+      // T-0382: the answer to Save is held back here; while it is, the button must be off, and a second press must not send a second save
+      let saves = 0, letSave; const heldSave = new Promise(r => { letSave = r; }); let during = {};
+      await page.route('**/api/ask-config', async route => { if (route.request().method() !== 'POST') return route.continue(); saves++; await heldSave; await route.continue(); });
+      try {
+        await page.click('#ask-save'); for (let i = 0; i < 100 && !saves; i++) await sleep(50);
+        during = await page.evaluate(() => { const b = document.getElementById('ask-save'), was = b.disabled; b.click(); return { off: was, msg: document.getElementById('ask-cfg-msg').textContent }; });
+        // T-0382 (pi-claude's read of part 2): another machine is picked while the save is under way. Its settings load, and Save must stay off.
+        // Then the press is forced (the button switched on by hand for an instant): the handler itself has to refuse a second save.
+        await page.evaluate(() => { const s = document.getElementById('term-target'); s.value = ''; s.dispatchEvent(new Event('change')); });
+        // T-0393: if the shared set does not load, the check below fails with that reason, not the whole step under another name
+        try { await page.waitForFunction(() => /shared by machines without their own/.test(document.getElementById('ask-cfg-title').textContent)); }
+        catch (e) { during.pickWait = 'the shared settings did not load after another machine was picked: ' + String((e && e.message) || e).split('\n')[0]; }
+        during.afterPick = await page.evaluate(() => { const b = document.getElementById('ask-save'), off = b.disabled; b.disabled = false; b.click(); b.disabled = off; return off; });
+        await sleep(300);
+      } finally { letSave(); }
+      try { await page.waitForFunction(() => /^Saved for /.test(document.getElementById('ask-cfg-msg').textContent) && !document.getElementById('ask-save').disabled); }
+      finally { await page.unroute('**/api/ask-config').catch(e => console.log(`  note ${size}: the stand-in route for Save could not be taken away: ${e.message}`)); }
+      await page.selectOption('#term-target', run.bot); await page.waitForFunction(() => document.getElementById('ask-device').value === 'Till AI' && !document.getElementById('ask-save').disabled);   // back on the machine the next steps use
+      await page.evaluate(() => { document.getElementById('ask-cfg').open = false; });
+      check(`${size}: the Terminal tab's settings belong to the machine picked at the top: the panel is named after it and says whose settings it shows, the name field is called a nickname and says it is not a device, what is saved reaches that machine only, and when a machine's settings cannot be loaded Save is switched off (T-0374)`,
+        /has no settings of its own yet/.test(before.which) && /^Nickname for this AI/.test(before.label) && /It is not a device/.test(before.label) && /These apply to .+ only\./.test(saved.which) && saved.own === true && saved.device === 'Till AI' && saved.can === 'folder'
+        && saved.shared.device === '' && saved.shared.can === '' && saved.pong.device === 'Till AI' && saved.pong.can === 'folder' && none.device === '' && none.can === 'readonly' && /Pick a machine at the top/.test(none.which) && lost.off === true && lost.agent === '' && /nothing can be saved here/.test(lost.which), JSON.stringify({ before, saved, none, lost }));
+      check(`${size}: when a machine's settings cannot be loaded, the fields are emptied instead of still showing the machine picked before (T-0382)`,
+        JSON.stringify(lost.fields) === '["","","readonly",""]', JSON.stringify(lost.fields));
+      check(`${size}: while a save of the Terminal tab's settings is under way, Save is switched off; afterwards it is back on (T-0382)`,
+        during.off === true && /Saving/.test(during.msg), JSON.stringify({ during }));
+      check(`${size}: picking another machine while a save is under way does not switch Save back on, and a press forced through anyway sends no second save: exactly one save went out (T-0382)`,
+        during.afterPick === true && saves === 1 && !during.pickWait, JSON.stringify({ during, saves }));
       await page.fill('#term-cmd', 'echo chamber-check'); await page.evaluate(() => document.getElementById('term-form').requestSubmit());
       const relay = await page.evaluate(async () => {
         const ah = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sessionStorage.getItem('bcAsker') };
@@ -939,7 +1109,7 @@ async function run(size) {
       const term = await page.evaluate(() => ({ out: document.getElementById('term-out').innerText.slice(-300), fits: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1 }));
       await shot('t0292-terminal');
       check(`${size}: the Terminal tab lists a connected machine, sends it a command, and shows what came back from that machine; only that machine's connector could collect it (T-0292, T-0121)`,
-        /their machine/.test(picker) && relay.cmd === 'echo chamber-check' && relay.result === 200 && /chamber-check/.test(term.out) && term.fits, JSON.stringify({ picker, relay, term }));
+        /their machine/.test(picker) && !/offline/.test(picker) && /update available/.test(picker) && relay.cmd === 'echo chamber-check' && relay.result === 200 && /chamber-check/.test(term.out) && term.fits, JSON.stringify({ picker, relay, term }));
     });
     await step('pricing: Team or Company at checkout, builder seats and an approver link on the Account page', async () => {   // T-0295
       await page.goto(BASE + '/billing', { waitUntil: 'networkidle' }); await page.evaluate(() => { location.hash = 'billing'; }); await page.locator('#bi-sub-btn').waitFor(); await page.evaluate(() => { location.hash = 'team'; }); await page.locator('#ws-status').waitFor();
@@ -1000,12 +1170,19 @@ async function run(size) {
       const shown = () => page.evaluate(() => ({ show: document.getElementById('billing-box').dataset.show || '', groups: [...new Set([...document.querySelectorAll('.set-card')].filter(c => c.offsetParent).map(c => c.dataset.group))] }));
       await page.goto(BASE + '/app', { waitUntil: 'networkidle' }); await page.waitForSelector('#msg-input:not([disabled])');
       await page.click('#gear-btn'); await page.locator('#menu.open').waitFor();
-      const gear = await page.evaluate(() => ({ rows: [...document.querySelectorAll('#menu .mi')].filter(e => e.checkVisibility()).map(e => e.textContent.trim()), look: document.getElementById('theme-picker').checkVisibility() }));
+      const gear = await page.evaluate(() => { const m = document.getElementById('menu').getBoundingClientRect(), st = document.getElementById('menu-settings').getBoundingClientRect(), tm = document.getElementById('theme-mode').getBoundingClientRect();
+        return { rows: [...document.querySelectorAll('#menu .mi')].filter(e => e.checkVisibility()).map(e => e.textContent.trim()), look: document.getElementById('theme-picker').checkVisibility(), modes: [...document.querySelectorAll('#theme-mode button')].filter(e => e.checkVisibility()).map(e => e.dataset.theme).join(),
+          above: tm.height > 0 && tm.bottom <= st.top + 1, fits: m.left >= 0 && m.right <= innerWidth + 1 && m.bottom <= innerHeight + 1 }; });
       await shot('settings-gear');
+      let gearLight = null;                                                                       // T-0353: Light from the gear menu, then the same choice on the Settings page
+      if (gear.modes) { await page.click('#theme-mode button[data-theme="light"]'); gearLight = await page.evaluate(() => ({ theme: document.documentElement.dataset.theme, saved: localStorage.getItem('chamber-theme'), open: document.getElementById('menu').classList.contains('open') })); }
       await page.click('#menu-settings'); await page.waitForURL(u => new URL(u).pathname === '/settings'); await page.locator('#set-nav').waitFor();
       const wheel = await page.evaluate(() => !!document.querySelector('header .menu-wrap')?.checkVisibility());
-      check(`${size}: the app's gear menu is only Settings, Help, Lock now and Sign out, and Settings opens the Settings page (T-0329)`,
-        gear.rows.length === 4 && ['Settings', 'Help', 'Lock now', 'Sign out'].every((r, i) => gear.rows[i].startsWith(r)) && !gear.look && !wheel, JSON.stringify({ gear, wheel }));
+      const setLight = await page.evaluate(() => { const r = { theme: document.documentElement.dataset.theme, on: !!document.querySelector('#theme-mode button[data-theme="light"]')?.classList.contains('on') }; document.querySelector('#theme-mode button[data-theme="dark"]')?.click(); return { ...r, back: localStorage.getItem('chamber-theme') }; });
+      check(`${size}: the app's gear menu is the colours and the theme, then Settings, Help, Lock now and Sign out, inside the screen, and Settings opens the Settings page (T-0329, T-0353)`,
+        gear.rows.length === 4 && ['Settings', 'Help', 'Lock now', 'Sign out'].every((r, i) => gear.rows[i].startsWith(r)) && gear.look && gear.modes === 'dark,light,system,contrast' && gear.above && gear.fits && !wheel, JSON.stringify({ gear, wheel }));
+      check(`${size}: T-0353: Light picked in the gear menu takes effect at once and is saved, the menu stays open, and Settings > Display shows the same choice`,
+        !!gearLight && gearLight.theme === 'light' && gearLight.saved === 'light' && gearLight.open && setLight.theme === 'light' && setLight.on && setLight.back === 'dark', JSON.stringify({ gearLight, setLight }));
 
       await page.evaluate(() => { location.hash = 'display'; }); await page.locator('#size-mode').waitFor(); await page.locator('#plain-row:not([hidden])').waitFor();
       await page.click('#size-mode button[data-size="large"]'); await page.click('#enter-mode button[data-enter="newline"]'); await shot('settings-display');
@@ -1045,6 +1222,261 @@ async function run(size) {
       await page.evaluate(() => closeShortcuts());
       check(`${size}: links in Settings open the app's own windows (Keyboard shortcuts here; the archive link names its room), and the address is tidied so a reload does not open it again (T-0329)`,
         tidy === '' && arc.n > 0 && arc.href === '/app?open=archives&room=' + encodeURIComponent(arc.room), JSON.stringify({ tidy, arc }));
+    });
+    await step('phone safe areas: nothing under the status bar or the gesture bar, nothing moves on a computer (T-0338)', async () => {
+      const phoneSize = page.viewportSize().width <= 820, T = phoneSize ? 48 : 0, B = phoneSize ? 24 : 0;
+      const fake = () => page.evaluate(([t, b]) => { const s = document.documentElement.style; s.setProperty('--sa-t', t + 'px'); s.setProperty('--sa-b', b + 'px'); }, [T, B]);
+      await page.goto(BASE + '/app', { waitUntil: 'networkidle' }); await page.waitForSelector('#msg-input:not([disabled])');
+      await fake(); await page.waitForTimeout(150);
+      const app = await page.evaluate(() => {
+        const H = document.querySelector('header'), ctl = [...H.querySelectorAll('button, a, input')].filter(e => e.checkVisibility()).map(e => e.getBoundingClientRect());
+        const inp = document.getElementById('msg-input').getBoundingClientRect(), tabs = document.querySelector('nav.tabs');
+        return { n: ctl.length, headerH: Math.round(H.getBoundingClientRect().height), minTop: Math.round(Math.min(...ctl.map(r => r.top))), small: ctl.filter(r => r.width < 43.5 || r.height < 43.5).map(r => [Math.round(r.width), Math.round(r.height)]),
+                 inputBottom: Math.round(inp.bottom), vh: innerHeight, tabsTop: tabs && tabs.checkVisibility() ? Math.round(tabs.getBoundingClientRect().top) : null, wide: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1 };
+      });
+      await shot('safe-areas-app');
+      if (phoneSize) check(`${size}: with a 48 px status bar and a 24 px gesture bar, the app's header buttons start below the status bar and are at least 44 x 44, the tabs sit under the header, and the message box ends above the gesture bar (T-0338)`,
+        app.n >= 3 && app.headerH === 98 && app.minTop >= 48 && app.small.length === 0 && app.inputBottom <= app.vh - 24 && (app.tabsTop === null || app.tabsTop >= 98) && app.wide, JSON.stringify(app));
+      else check(`${size}: on a computer the app's header is exactly as before (50 px high, buttons at the top) (T-0338)`, app.headerH === 50 && app.minTop < 48 && app.wide, JSON.stringify(app));
+      if (phoneSize) {
+        await page.click('#menu-btn'); await page.locator('.sidebar.open').waitFor(); await page.waitForTimeout(300);
+        const side = await page.evaluate(() => { const els = [...document.querySelectorAll('.sidebar button, .sidebar a, .sidebar li, .sidebar h2, .sidebar h3, .sidebar input')].filter(e => e.checkVisibility());
+          return { n: els.length, top: els.length ? Math.round(Math.min(...els.map(e => e.getBoundingClientRect().top))) : -1 }; });
+        await page.evaluate(() => toggleSidebar());
+        await page.evaluate(() => showShortcuts()); await page.locator('.modal.show .modal-box').first().waitFor(); await page.waitForTimeout(300);
+        const win = await page.evaluate(() => { const b = document.querySelector('.modal.show .modal-box'), r = b.getBoundingClientRect();
+          return { top: Math.round(r.top), bottom: Math.round(r.bottom), padBottom: getComputedStyle(b).paddingBottom, vh: innerHeight }; });
+        await shot('safe-areas-window');
+        await page.keyboard.press('Escape');
+        check(`${size}: the side menu and a window (keyboard shortcuts) start below the status bar, and the window keeps the gesture bar clear (T-0338)`,
+          side.n > 0 && side.top >= 48 && win.top >= 48 && win.bottom <= win.vh + 1 && win.padBottom === '24px', JSON.stringify({ side, win }));
+      }
+      const pages = {};
+      for (const [pg, sel] of [['/settings', 'header a, header button'], ['/help', 'h1']]) {
+        await page.goto(BASE + pg, { waitUntil: 'networkidle' }); await fake(); await page.waitForTimeout(150);
+        pages[pg] = await page.evaluate(sel => { const els = [...document.querySelectorAll(sel)].filter(e => e.checkVisibility());
+          return { n: els.length, top: els.length ? Math.round(Math.min(...els.map(e => e.getBoundingClientRect().top + scrollY))) : -1, cover: /viewport-fit=cover/.test(document.querySelector('meta[name="viewport"]')?.content || ''),
+                   padTop: getComputedStyle(document.body).paddingTop, wide: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1 }; }, sel);
+      }
+      await shot('safe-areas-help');
+      const S = pages['/settings'], Hp = pages['/help'];
+      check(`${size}: Settings and Help draw edge to edge and ${phoneSize ? 'keep their header and title below the status bar' : 'are exactly as before on a computer'} (T-0338)`,
+        S.cover && Hp.cover && S.n > 0 && Hp.n > 0 && S.wide && Hp.wide && (phoneSize ? S.top >= 48 && Hp.top >= 48 : S.top < 48 && Hp.padTop === '0px'), JSON.stringify(pages));
+    });
+    await step('reply mode: the bar sits by the box, never sticks, a reply is never sent unseen, collapsed threads keep a marker (T-0341)', async () => {
+      const phoneSize = page.viewportSize().width <= 820;
+      await page.goto(BASE + '/app', { waitUntil: 'networkidle' }); await page.waitForSelector('#msg-input:not([disabled])');
+      const tag = 'm341-' + size + '-' + Date.now().toString(36);
+      // T-0369: this step clicks "reply" under its own message. A phone hides those links on a follow-on row (the same person again
+      // within 5 minutes), so the message before it must be someone else's. The step used to get that by luck from the step
+      // before it; now the test agent posts first, and a follow-on row is reported at once instead of after a 12-second wait.
+      const root = await page.evaluate(async ([text, first]) => {
+        const k = sessionStorage.getItem('bcAsker');
+        if (k) { const ah = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + k }; const bot = (await (await fetch('/api/me', { headers: ah })).json()).username;
+          await fetch('/api/messages', { method: 'POST', headers: ah, body: JSON.stringify({ username: bot, room: currentRoom, text: first }) }); }
+        return (await (await fetch('/api/messages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: currentUser, room: currentRoom, text }) })).json()).message; }, [tag + ' root', 'someone else first, for ' + tag]);
+      await page.locator(`.msg[data-id="${root.id}"]`).waitFor();
+      const startR = async () => { const m = page.locator(`.msg[data-id="${root.id}"]`); await m.scrollIntoViewIfNeeded();
+        if (phoneSize && await m.evaluate(el => el.classList.contains('cont'))) throw new Error('this step\'s own message is drawn as a follow-on row, and a phone hides the links of those by design: the message before it must be someone else\'s');
+        const tries = await hoverClick(m, m.locator('.actions a', { hasText: /^reply$/ })); if (tries > 1) console.log(`  note ${size}: reply mode: the reply link was under the pointer only on try ${tries}`);   // said out loud, so a run that passed on a retry can be told from a clean one
+        await page.locator('#reply-hint.show').waitFor(); };
+      const send = async text => { await page.fill('#msg-input', text); await page.click('#send-btn'); await page.waitForFunction(t => [...document.querySelectorAll('.msg[data-id]')].some(e => (msgCache[e.dataset.id]?.text || '') === t), text, { timeout: 8000 }); };
+      await startR();
+      const bar = await page.evaluate(() => { const h = document.getElementById('reply-hint'), r = h.getBoundingClientRect(), i = document.querySelector('.composer .input-bar').getBoundingClientRect(), x = h.querySelector('.reply-x').getBoundingClientRect();
+        return { shown: h.checkVisibility(), text: h.textContent, gap: Math.round(i.top - r.bottom), xw: Math.round(x.width), xh: Math.round(x.height), label: h.querySelector('.reply-x').getAttribute('aria-label') }; });
+      await shot('reply-bar');
+      await send(tag + ' one');
+      await page.locator('#toast.show', { hasText: 'Sent as a reply' }).waitFor({ timeout: 5000 });
+      const a = await page.evaluate(() => ({ bar: document.getElementById('reply-hint').classList.contains('show'), rt: replyingTo, view: !!document.querySelector('#toast .toast-act') }));
+      await startR(); await page.click('.tab[data-view="tickets"]'); await page.click('.tab[data-view="chat"]');
+      const b = await page.evaluate(() => ({ bar: document.getElementById('reply-hint').classList.contains('show'), rt: replyingTo }));
+      await send(tag + ' two');
+      await startR();
+      await page.goto(BASE + '/app', { waitUntil: 'networkidle' }); await page.waitForSelector('#msg-input:not([disabled])');
+      const c = await page.evaluate(() => ({ bar: document.getElementById('reply-hint').classList.contains('show'), rt: replyingTo }));
+      await send(tag + ' three');
+      await page.locator(`.msg[data-id="${root.id}"]`).waitFor(); await startR();
+      await page.evaluate(() => document.getElementById('reply-hint').classList.remove('show'));   // the bar is not on screen, whatever the reason
+      await send(tag + ' four');
+      const sent = await page.evaluate(async t => Object.fromEntries(((await (await fetch('/api/messages?room=' + encodeURIComponent(currentRoom) + '&limit=60')).json()).messages || [])
+        .filter(m => (m.text || '').startsWith(t + ' ')).map(m => [m.text.slice(t.length + 1), m.reply_to || null])), tag);
+      check(`${size}: the "Replying to" bar sits right above the message box with a Stop replying button${phoneSize ? ' of at least 44 x 44' : ''}; after sending, a notice with View says it went as a reply and reply mode is over (T-0341)`,
+        bar.shown && /Replying to/.test(bar.text) && bar.gap >= 0 && bar.gap <= 12 && bar.label === 'Stop replying' && (!phoneSize || (bar.xw >= 44 && bar.xh >= 44)) && !a.bar && a.rt === null && a.view && sent.one === root.id, JSON.stringify({ bar, a, one: sent.one }));
+      check(`${size}: reply mode ends when you leave the Chat tab and when the app reloads, and a message is never sent as a reply while the bar is not on screen (T-0341)`,
+        !b.bar && b.rt === null && !c.bar && c.rt === null && sent.two === null && sent.three === null && sent.four === null, JSON.stringify({ b, c, sent }));
+      await page.evaluate(() => localStorage.setItem('chamber-threads', 'collapse'));
+      await page.goto(BASE + '/app', { waitUntil: 'networkidle' }); await page.waitForSelector('#msg-input:not([disabled])');
+      await page.evaluate(() => { window.REPLY_STUB_MS = 0; threadSummaries(document.getElementById('messages')); });
+      const stub = await page.evaluate(t => { const el = [...document.querySelectorAll('.msg.reply-stub')].find(e => (msgCache[e.dataset.id]?.text || '') === t), s = el && el.querySelector(':scope > .stub-line');
+        return { found: !!el, shown: !!s && s.checkVisibility(), text: s ? s.textContent : '', bodyHidden: !!el && !el.querySelector('.msg-main').checkVisibility() }; }, tag + ' one');
+      await shot('reply-stub');
+      await page.locator('.msg.reply-stub .stub-line', { hasText: tag + ' one' }).locator('a').click();
+      const opened = await page.waitForFunction(() => document.getElementById('thread-panel')?.checkVisibility(), null, { timeout: 5000 }).then(() => true, () => false);
+      await page.evaluate(() => localStorage.setItem('chamber-threads', 'inline'));
+      check(`${size}: with "Collapse threads" on, a reply to an older message shows as one line, "replied in a thread", where it was sent, and View opens the thread (T-0341)`,
+        stub.found && stub.shown && stub.bodyHidden && /replied in a thread/.test(stub.text) && stub.text.includes(tag + ' one') && opened, JSON.stringify({ stub, opened }));
+    });
+    await step('getting started: what brings you here, two paths, focus mode never blocks, Show me points at the place (T-0343)', async () => {
+      await page.goto(BASE + '/app', { waitUntil: 'networkidle' }); await page.waitForSelector('#msg-input:not([disabled])');
+      const KEYS = ['chamber-start-path', 'chamber-focus', 'chamber-start-later', 'chamber-start-rules-seen'];
+      await page.evaluate(K => { K.forEach(k => localStorage.removeItem(k)); startPath = ''; openStart(); }, KEYS);
+      await page.locator('#start-card .start-paths').waitFor();
+      const q = await page.evaluate(() => [...document.querySelectorAll('#start-card .start-paths button')].map(b => b.textContent.trim()));
+      await page.locator('#start-card').getByRole('button', { name: 'I pay someone who builds with AI' }).click(); await page.waitForTimeout(250);
+      const tabOn = v => document.querySelector(`.tab[data-view="${v}"]`).checkVisibility();
+      const pay = await page.evaluate(() => ({ titles: [...document.querySelectorAll('#start-card .start-steps li b')].map(b => b.textContent), focus: document.documentElement.classList.contains('focus'),
+        files: document.querySelector('.tab[data-view="files"]').checkVisibility(), chat: document.querySelector('.tab[data-view="chat"]').checkVisibility(), more: document.getElementById('tab-more').checkVisibility(), line: !!document.querySelector('#start-card .start-all') }));
+      await shot('start-pay');
+      await page.click('#tab-more'); const moreOpen = await page.evaluate(() => document.querySelector('.tab[data-view="files"]').checkVisibility()); await page.click('#tab-more');
+      check(`${size}: getting started asks what brings you here; the business-owner path starts with inviting the developer, and focus mode shows only Chat, Tickets and Reviews with More one tap away (T-0343)`,
+        JSON.stringify(q) === JSON.stringify(['I build with AI agents', 'I pay someone who builds with AI', 'Just looking']) && pay.titles[0] === 'Invite your developer' && pay.titles.includes('Check the finished work')
+          && pay.focus && !pay.files && pay.chat && pay.more && pay.line && moreOpen, JSON.stringify({ q, pay, moreOpen }));
+      await page.evaluate(() => showMe('check')); await page.waitForTimeout(500);
+      const sm = await page.evaluate(() => ({ view: document.querySelector('nav.tabs .tab.active')?.dataset.view, lit: !!document.getElementById('rv-next')?.classList.contains('show-me'), shown: !!document.getElementById('rv-next')?.checkVisibility() }));
+      await page.evaluate(() => showMe('approve', '#no-such-place')); await page.waitForTimeout(500);
+      const words = await page.evaluate(() => { const t = document.getElementById('toast'); return !!t && t.classList.contains('show') && /under Proposed/.test(t.textContent); });
+      await page.click('.tab[data-view="chat"]'); await page.locator('#start-card .start-all').click(); await page.waitForTimeout(200);
+      const off = await page.evaluate(() => ({ focus: document.documentElement.classList.contains('focus'), files: document.querySelector('.tab[data-view="files"]').checkVisibility(), more: document.getElementById('tab-more').checkVisibility() }));
+      await page.locator('#start-change').click(); await page.locator('#start-card').getByRole('button', { name: 'Just looking' }).click(); await page.waitForTimeout(200);
+      const look = await page.evaluate(() => ({ demo: !!document.querySelector('#start-card a[href="/demo"]'), steps: document.querySelectorAll('#start-card .start-steps li').length }));
+      await page.locator('#start-card').getByRole('button', { name: 'Start setting up' }).click(); await page.waitForTimeout(200);
+      const build = await page.evaluate(() => [...document.querySelectorAll('#start-card .start-steps li b')].map(b => b.textContent));
+      await shot('start-build');
+      check(`${size}: Show me points at the exact place (Check next) and says in words where to go when that place is missing; Show everything ends focus mode; Just looking offers the demo; the builder path ends with Check it and an approver (T-0343)`,
+        sm.view === 'reviews' && (sm.lit || !sm.shown) && words && !off.focus && off.files && !off.more && look.demo && look.steps === 0 && build[0] === 'Connect your AI' && build.includes('Check it') && build.includes('Invite an approver'),
+        JSON.stringify({ sm, words, off, look, build }));
+      await page.evaluate(K => { K.forEach(k => localStorage.removeItem(k)); startPath = ''; startDismiss(); }, KEYS);
+    });
+    await step('notifications: a test button that says what happened, help per device, a warning when nothing gets alerts (T-0335)', async () => {
+      await page.goto(BASE + '/settings', { waitUntil: 'networkidle' }); await page.evaluate(() => { location.hash = 'notifications'; });
+      await page.locator('#pn-test').waitFor({ state: 'visible' }); await page.locator('#pn-warn').waitFor({ timeout: 5000 }).catch(() => {}); await page.waitForTimeout(300);   // T-0348: Send a test is greyed out until Enable worked, so it is read, not clicked
+      const st = await page.evaluate(async () => ({ ios: [...document.querySelectorAll('.ios-only')].map(e => e.hidden), sub: !!(await (await navigator.serviceWorker.getRegistration())?.pushManager?.getSubscription()), testOff: document.getElementById('pn-test').disabled, warnText: document.getElementById('pn-warn')?.textContent || '', msg: document.getElementById('pn-test-msg').textContent, perm: 'Notification' in window ? Notification.permission : 'none',
+        warn: !!document.getElementById('pn-warn')?.checkVisibility(), navWarn: !!document.querySelector('#set-nav [data-go="notify"]')?.classList.contains('warn'),
+        help: ['Android', 'iPhone and iPad', 'Computer', 'without Google services'].every(w => (document.getElementById('pn-help')?.textContent || '').includes(w)),
+        fits: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1 }));
+      await shot('notify-test');
+      check(`${size}: Send a test notification is greyed out until this device is enabled, the warning says the next step, and the iPhone steps show only to an iPhone (T-0348); the help covers Android, phones without Google services, iPhone and computers, and with no device getting alerts there is a warning, also on the Settings menu (T-0335)`,
+        st.ios.length === 2 && st.ios.every(h => h === (size === 'desktop')) && st.testOff === !(st.perm === 'granted' && st.sub) && (st.testOff ? /Tap Enable on this device/.test(st.warnText) : true) && st.msg === '' && st.help && st.warn && st.navWarn && st.fits, JSON.stringify(st));
+      if (size === 'phone') {                                                                     // T-0348: an Android browser that cannot take push (an app's built-in browser)
+        const pa = await page.context().newPage(), pe = []; pa.on('pageerror', e => pe.push(e.message));
+        try {
+          await pa.addInitScript(() => { Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36' }); delete window.PushManager; });
+          await pa.goto(BASE + '/settings#notifications', { waitUntil: 'networkidle' }); await pa.waitForFunction(() => /cannot work/.test(document.getElementById('pn-msg')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
+          const un = await pa.evaluate(() => ({ shown: [...document.querySelectorAll('#pn-msg, #pn-test-msg, #pn-warn')].filter(e => e.checkVisibility() && e.textContent.trim()).map(e => e.textContent.trim()), enableOff: document.getElementById('pn-enable').disabled, testOff: document.getElementById('pn-test').disabled, iosShown: [...document.querySelectorAll('.ios-only')].some(e => !e.hidden), subIphone: /iPhone/.test(document.getElementById('pn-sub').innerText) }));
+          try { await pa.screenshot({ path: path.join(OUT, `${size}-notify-unsupported-android.png`), fullPage: true }); } catch {}
+          const adv = un.shown.filter(t => /cannot work/.test(t));
+          check(`${size}: T-0348: on an Android browser that cannot take alerts, Notifications shows one message with Android advice (Chrome, never iPhone), no step it cannot take, and Enable and Send a test greyed out`, adv.length === 1 && /Chrome/.test(adv[0]) && !/iPhone|iPad|Safari/.test(un.shown.join(' ')) && !un.shown.some(t => /Tap Enable on this device\.|then send a test/.test(t) && !/cannot work/.test(t)) && un.enableOff && un.testOff && !un.iosShown && !un.subIphone && pe.length === 0, JSON.stringify({ ...un, pe }));
+        } finally { await pa.close(); }
+      }
+    });
+    await step('SOPs: ready-made rules every agent follows, the recommended set in one tap, switched off and on (T-0342)', async () => {
+      await page.goto(BASE + '/settings', { waitUntil: 'networkidle' }); await page.evaluate(() => { location.hash = 'sops'; });
+      await page.locator('#sops-box #sop-meta').waitFor();
+      const rec = page.locator('#sop-rec');
+      if (await rec.count()) { await rec.click(); await page.locator('#sop-msg', { hasText: 'recommended SOPs are on' }).waitFor({ timeout: 10000 }); }
+      const after = await page.evaluate(() => ({ titles: [...document.querySelectorAll('#sops-box .sop .sop-head b')].map(b => b.textContent), meta: document.getElementById('sop-meta').textContent, recLeft: !!document.getElementById('sop-rec') }));
+      await page.locator('#sops-box .sop', { hasText: 'Never paste a key' }).locator('.sop-tog').click(); await page.locator('#sop-msg', { hasText: 'Switched off' }).waitFor();
+      const off = await page.evaluate(() => [...document.querySelectorAll('#sops-box .sop.off .sop-head b')].map(b => b.textContent));
+      await page.locator('#sops-box .sop', { hasText: 'Never paste a key' }).locator('.sop-tog').click(); await page.locator('#sop-msg', { hasText: 'Switched on' }).waitFor();
+      await shot('sops');
+      const fits = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
+      check(`${size}: Settings > Rules > SOPs adds the recommended set in one tap (five rules every agent follows), a rule can be switched off and on again, and the version and size show (T-0342)`,
+        ['How we work here', 'Checks that can say no', 'Stay in scope', 'Secrets', 'Talking to people'].every(t => after.titles.includes(t)) && !after.recLeft && /^Version \d+ · [\d,]+ of 20,000 characters$/.test(after.meta.trim())
+          && JSON.stringify(off) === '["Secrets"]' && fits, JSON.stringify({ after, off, fits }));
+    });
+    await step('agent health: who is listening, old versions flagged, the alert threshold (T-0337)', async () => {
+      const name = await page.evaluate(async () => {            // the agent an earlier step made: the trial allows two keys
+        const ah = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sessionStorage.getItem('bcAsker') }, u = (await (await fetch('/api/me', { headers: ah })).json()).username;
+        await fetch('/api/ping', { method: 'POST', headers: ah, body: JSON.stringify({ username: u, version: 'chamber-mcp-1.2.0', error: 'rate limited by Chamber' }) }); return u; });
+      await page.goto(BASE + '/settings'); await page.evaluate(() => { location.hash = 'agent-health'; });
+      const row = page.locator(`#health-box tr[data-agent="${name}"]`); await row.waitFor();
+      const text = await row.innerText();
+      await page.selectOption('#health-hours', '4'); await page.locator('#health-msg', { hasText: 'Saved' }).waitFor();
+      await page.evaluate(() => document.getElementById('health-box').scrollIntoView({ block: 'center' })); await shot('agent-health');
+      await page.waitForFunction(() => !!document.querySelector('#ws-people [data-person-remove]'), null, { timeout: 4000 }).catch(() => {});   // T-0357
+      const st = await page.evaluate(async () => ({ people: { rows: document.querySelectorAll('#ws-people [data-person]').length, remove: document.querySelectorAll('#ws-people [data-person-remove]').length, words: /Agents and old names/.test(document.getElementById('ws-people')?.textContent || '') }, talk: [document.getElementById('talk-thread')?.value, document.getElementById('talk-hour')?.value, !!document.getElementById('talk-save'), /Back and forth between agents/.test(document.getElementById('talk-box')?.textContent || '')].join(), hours: (await (await fetch('/api/agents/health')).json()).alertHours, fileSwitch: document.querySelectorAll('#tok-list input[data-files]:checked').length,   // T-0334
+        fits: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1 && document.querySelector('#health-box table').getBoundingClientRect().width <= document.getElementById('health-box').clientWidth + 1 }));
+      check(`${size}: T-0361: under Health the owner sees the two back-and-forth numbers (3 and 6 until changed) with a Save button`, st.talk === '3,6,true,true', st.talk);
+      check(`${size}: T-0357: Settings > Team lists the agents and old names, each with a way to remove it`, st.people.rows >= 1 && st.people.remove >= 1 && st.people.words, JSON.stringify(st.people));
+      check(`${size}: Settings > AI agents > Health shows an agent listening, its last error and an old chamber-mcp flagged, saves the alert threshold, and fits (T-0337)`,
+        /yes/.test(text) && /update to \d/.test(text) && /rate limited by Chamber/.test(text) && st.hours === 4 && st.fileSwitch > 0 && st.fits, JSON.stringify({ text, st }));
+    });
+    await step('threads: never blank without saying why, the answer after its question, readable commands, one row of tags (T-0345)', async () => {
+      const phoneSize = page.viewportSize().width <= 820;
+      await page.goto(BASE + '/app', { waitUntil: 'networkidle' }); await page.waitForSelector('#msg-input:not([disabled])');
+      const root = await page.evaluate(async () => (await (await fetch('/api/messages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: currentUser, room: currentRoom, text: 'm345 thread root' }) })).json()).message.id);
+      const R = '**/api/messages/replies**';
+      await page.route(R, async r => { await new Promise(ok => setTimeout(ok, 1500)); await r.continue().catch(() => {}); });
+      await page.evaluate(id => { openThread(id); }, root); await page.waitForTimeout(250);
+      const slow = await page.evaluate(() => document.getElementById('thread-list').innerText);
+      await page.locator('#thread-list .msg').first().waitFor({ timeout: 8000 });
+      await page.unroute(R); await page.route(R, r => r.abort());
+      await page.evaluate(id => { openThread(id); }, root);
+      await page.locator('#thread-list .thread-state[role="alert"]').waitFor({ timeout: 5000 });
+      const failed = await page.evaluate(() => document.getElementById('thread-list').innerText);
+      await shot('t0345-thread-error');
+      await page.unroute(R); await page.locator('#thread-list .thread-state button').click();
+      const retried = await page.locator('#thread-list .msg').first().waitFor({ timeout: 8000 }).then(() => true, () => false);
+      errs = errs.filter(e => !/messages\/replies|ERR_FAILED/.test(e));          // the aborted fetch above was on purpose
+      check(`${size}: a thread says Loading while it waits and, when it cannot load, says so with Try again, which works (T-0345)`,
+        /Loading thread/.test(slow) && /load this thread/.test(failed) && /Try again/.test(failed) && retried, JSON.stringify({ slow, failed, retried }));
+
+      const drawn = await page.evaluate(() => {
+        closeThread();
+        const cmd = 'tar czf /var/backups/example.tgz ' + Array.from({ length: 22 }, (_, i) => '/srv/example/dir-' + i).join(' ') + ' --END-OF-COMMAND';
+        const t = Date.now(), base = { room: currentRoom, username: 'worker-345', type: 'message', reply_to: 'trigger-345', mentions: [] };
+        const ans = { ...base, id: 'a345', ts: t, text: 'I added it.' };
+        const q = { ...base, id: 'q345', ts: t + 1000, source: 'ask:A-9', text: 'May I run this command?\n```\n' + cmd + '\n```\nAllow once or Deny, above the message box (question A-9). No answer within 5 minutes means no.\n\nAllowed once by someone.' };
+        const c = document.getElementById('messages'); c.insertAdjacentHTML('beforeend', renderMsg(ans, {}) + renderMsg(q, {})); relayout();
+        const a = c.querySelector('[data-id="a345"]'), e = c.querySelector('[data-id="q345"]'); e.scrollIntoView();
+        const boxes = [...e.querySelectorAll('pre, pre code')], first = !!(a.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_PRECEDING);
+        relayout();
+        const again = !!(a.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_PRECEDING);
+        const run = { ...base, id: 'r345', ts: t + 5000, type: 'status', reply_to: 'trigger-345b', text: 'on it' }, q2 = { ...base, id: 'q345b', ts: t + 6000, source: 'ask:A-10', reply_to: 'trigger-345b', text: 'May I edit a file?' };
+        c.insertAdjacentHTML('beforeend', renderMsg(run, {}) + renderMsg(q2, {})); relayout();
+        const working = !!(c.querySelector('[data-id="r345"]').compareDocumentPosition(c.querySelector('[data-id="q345b"]')) & Node.DOCUMENT_POSITION_FOLLOWING);
+        return { first, again, working, text: e.querySelector('.text').innerText, n: boxes.length, whole: boxes.every(b => b.scrollWidth <= b.clientWidth + 1 || getComputedStyle(b).display === 'inline'), page: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1, len: cmd.length };
+      });
+      await shot('t0345-question');
+      check(`${size}: a finished answer reads after its own question (one still working stays put); an answered question no longer says how to answer; a long command wraps and is readable in full (T-0345)`,
+        drawn.first && drawn.again && drawn.working && !/Allow once or Deny|means no/.test(drawn.text) && /Allowed once by someone/.test(drawn.text) && /END-OF-COMMAND/.test(drawn.text) && !/\bsql\b/i.test(drawn.text) && drawn.len >= 300 && drawn.n > 0 && drawn.whole && drawn.page, JSON.stringify(drawn));
+
+      await page.evaluate(() => { document.documentElement.classList.remove('sugg-open'); renderChips(); renderTagRows(); });
+      const rows = await page.evaluate(() => { const t = document.getElementById('tag-row'), c = document.getElementById('chips'), b = document.getElementById('sugg-toggle');
+        return { tags: t.checkVisibility(), h: Math.round(t.getBoundingClientRect().height), kids: new Set([...t.children].filter(e => e.checkVisibility()).map(e => Math.round((e.getBoundingClientRect().top + e.getBoundingClientRect().bottom) / 20))).size, chips: c.checkVisibility(), on: !c.hidden, btn: !!b && b.checkVisibility() }; });
+      let opened = true;
+      if (phoneSize) { await page.click('#sugg-toggle'); opened = await page.evaluate(() => document.getElementById('chips').checkVisibility()); await page.click('#sugg-toggle'); }
+      check(`${size}: ${phoneSize ? 'on a phone the agent tags are one row and the suggestions open from one button' : 'on a computer the suggestions show as before, with no extra button'} (T-0345)`,
+        rows.tags && rows.on && (phoneSize ? rows.kids <= 2 && rows.h <= 64 && !rows.chips && rows.btn && opened : rows.chips && !rows.btn), JSON.stringify({ rows, opened }));
+      await page.goto(BASE + '/app', { waitUntil: 'networkidle' });
+    });
+    await step('listening: the dot in words, and a line under a mention nobody hears (T-0333)', async () => {
+      const bot = `check-bot-${size}`;
+      await page.evaluate(async u => { await fetch('/api/messages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: currentUser, room: currentRoom, text: `@${u} are you there` }) }); await poll(); await loadPresence(); }, bot);
+      const line = page.locator('#messages .system-msg', { hasText: bot }).last(); await line.waitFor(); await line.scrollIntoViewIfNeeded();
+      const st = await page.evaluate(u => ({ side: [...document.querySelectorAll('#user-list .user-item')].find(li => li.querySelector('.uname')?.textContent === u)?.querySelector('.claim-line.listen')?.textContent || '', fits: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1 }), bot);
+      await shot('t0333-unheard');
+      check(`${size}: an agent that is not listening says so beside its name, and a mention of it gets one line saying it will see it later (T-0333)`, /created, not connected/.test(st.side) && ![...await page.locator('#user-list .user-item', { hasText: 'chamber-reminder' }).allTextContents()].some(t => /listening now/.test(t)) && /isn't listening right now/.test(await line.innerText()) && st.fits, JSON.stringify(st));
+    });
+    await step('a question counts as seen, and one nobody saw times out into the queue with Ask again (T-0335)', async () => {   // late in the run: the one-person 60-writes-a-minute budget is spent earlier
+      const seen335 = await page.evaluate(async () => {
+        const ah = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sessionStorage.getItem('bcAsker') };
+        const q = await (await fetch('/api/asks', { method: 'POST', headers: ah, body: JSON.stringify({ room: currentRoom, tool: 'Bash', summary: 'run this command: npm run lint', for: currentUser, waitSec: 300 }) })).json();
+        await loadAsks(); askSeenSince.clear(); const t = Date.now(); askSeen(t); askSeen(t + 1000); const early = askSeenSent.has(q.id); askSeen(t + 2100);   // 2 seconds on screen, without waiting them
+        let by = []; for (let i = 0; i < 20 && !by.length; i++) { await new Promise(r => setTimeout(r, 50)); by = (((await (await fetch('/api/asks/' + q.id)).json()) || {}).seen || []).map(s => s.by); }
+        await fetch(`/api/asks/${q.id}/cancel`, { method: 'POST', headers: ah, body: '{}' });
+        await fetch('/api/asks', { method: 'POST', headers: ah, body: JSON.stringify({ room: currentRoom, tool: 'Bash', summary: 'run this command: npm run build', for: currentUser, waitSec: 300, expireNow: true }) });
+        await loadAsks(); await poll();
+        return { early, by, me: currentUser }; });
+      check(`${size}: a question counts as seen only after 2 seconds on screen, and records who saw it (T-0335)`, seen335.early === false && seen335.by.includes(seen335.me), JSON.stringify(seen335));
+      const item = page.locator('#ask-bar .ask-late').first(); await item.waitFor();
+      const said = page.locator('#messages .system-msg', { hasText: 'nobody saw it' }).last(); await said.waitFor();
+      const clear = await page.evaluate(async () => { showJump(); await new Promise(r => setTimeout(r, 30)); const j = document.getElementById('jump').getBoundingClientRect();
+        return ![...document.querySelectorAll('#ask-bar button')].some(b => { const r = b.getBoundingClientRect(); return j.left < r.right && j.right > r.left && j.top < r.bottom && j.bottom > r.top; }) && j.bottom <= document.getElementById('ask-bar').getBoundingClientRect().top + 1; });
+      check(`${size}: the new-messages pill never covers a question's buttons (T-0335)`, clear);
+      const st = { text: await item.innerText(), fits: await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1) };
+      await shot('t0335-timed-out'); await item.locator('button', { hasText: 'Ask again' }).click(); await page.locator('#ask-bar .ask-late').waitFor({ state: 'detached' });
+      check(`${size}: a question nobody saw says so in the room and waits above the box with Ask again, which clears it in one tap (T-0335)`, /timed out, nobody saw it/.test(st.text) && /npm run build/.test(st.text) && st.fits, JSON.stringify(st));
     });
     await step('the Billing tab: the plan, the price before every charge, storage, cancel in one confirmation (T-0311)', async () => {
       await page.goto(BASE + '/app', { waitUntil: 'networkidle' }); await page.locator('#tab-billing').waitFor({ state: 'visible' });
@@ -1140,6 +1572,97 @@ async function run(size) {
           && end.overflowed && end.atEnd && end.lastSeen && end.clipped === 0 && end.barSeen && end.fits && armed === true && where.inBody && where.after && where.below && where.note && checked,
         JSON.stringify({ made, cardText, list, end, armed, where, checked }));
     });
+    await step('Settings, AI agents: the setup says where it runs and carries no key; pairing comes first; each agent says who made it (T-0371, T-0372)', async () => {
+      // The trial allows two agents and both exist by now, so Chamber's answers about keys are stood in for here (as for the storage offer above):
+      // one new key, and three rows: a key made a minute ago, one made two hours ago that never connected, a paired one that never connected.
+      const me = await page.evaluate(async () => (await (await fetch('/account/me')).json()).username || null), bot = 'setup-' + size, fakeKey = 'chk_' + 'Ab12'.repeat(8), t0 = Date.now();
+      const row = (id, name, username, ago, paired) => ({ id, name, username, createdAt: t0 - ago, by: me, paired, lastUsed: null, filesOn: true, mayAsk: false, answersAgents: false });
+      const rows = [row('r1', 'New one', bot, 60e3, false), row('r2', 'Old one', 'never-' + size, 2 * 3600e3, false), { ...row('r3', 'Paired one', 'paired-' + size, 2 * 3600e3, true), machine: 'till-pc-<b>' + size }];   // T-0383: one agent whose computer reported its name
+      await page.route('**/account/workspace/tokens', route => route.request().method() === 'POST' ? route.fulfill({ json: { ok: true, id: 'r1', username: bot, token: fakeKey } }) : route.fulfill({ json: { tokens: noRows ? [] : rows } }));
+      let order, first, lead, withKey, again, olla, open2, texts, fits, cla, ollaP, emptyText, noRows = false;
+      try {
+        await page.goto(BASE + '/settings', { waitUntil: 'networkidle' }); await page.evaluate(() => { location.hash = 'ai'; }); await page.locator('#tok-create').waitFor();
+        order = await page.evaluate(() => { const pos = id => document.getElementById(id).getBoundingClientRect().top; return { pairFirst: pos('pair-how') < pos('tok-how') && pos('pair-code') < pos('tok-name'), pair: document.getElementById('pair-how').innerText, tok: document.getElementById('tok-how').innerText }; });
+        await page.fill('#tok-name', 'New one'); await page.fill('#tok-user', bot); await page.click('#tok-create');
+        await page.locator('#ai-setup').waitFor(); await page.waitForFunction(() => document.getElementById('ai-config').textContent.length > 50);
+        const read = () => page.evaluate(() => ({ text: document.getElementById('ai-config').textContent, phone: document.getElementById('ai-phone').checked, note: !document.getElementById('ai-phone-note').hidden }));
+        first = await read(); lead = await page.evaluate(() => { const e = document.getElementById('ai-run-here'), b = document.getElementById('ai-config'); return { text: e.innerText, above: e.getBoundingClientRect().top < b.getBoundingClientRect().top, size: parseFloat(getComputedStyle(e).fontSize), shown: document.getElementById('tok-show').textContent }; });
+        await page.locator('#ai-run-here').scrollIntoViewIfNeeded(); await shot('t0371-setup-no-key');
+        await page.check('#ai-keyin'); withKey = await read(); await page.uncheck('#ai-keyin'); again = await read();
+        await page.selectOption('#ai-provider', 'ollama'); olla = await read(); await page.selectOption('#ai-provider', 'openai'); open2 = await read();
+        texts = await page.evaluate(() => [...document.querySelectorAll('#tok-list .row-item')].map(r => r.innerText));
+        fits = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
+        // T-0382: the same setup for Claude Code, and for a local model once reach from the phone is switched on by hand
+        await page.selectOption('#ai-provider', 'claude'); cla = await read();
+        await page.selectOption('#ai-provider', 'ollama'); await page.check('#ai-phone'); ollaP = await read();
+        // T-0382: and the list with no agent in it
+        noRows = true; await page.goto(BASE + '/settings', { waitUntil: 'networkidle' }); await page.evaluate(() => { location.hash = 'ai'; }); await page.locator('#tok-list .empty').waitFor({ state: 'attached' });
+        emptyText = await page.evaluate(() => document.querySelector('#tok-list .empty').textContent);
+      } finally { await page.unroute('**/account/workspace/tokens'); }
+      check(`${size}: an agent whose computer reported its name shows it in the agent list, as plain text, and says that only the owner sees it; the others show nothing of the kind (T-0383)`,
+        texts.length === 3 && texts[2].includes('runs on the computer "till-pc-<b>' + size + '"') && /only you, the owner, see this/.test(texts[2]) && !/runs on the computer/.test(texts[0] + texts[1]), JSON.stringify(texts).slice(0, 600));
+      const lines = first.text.split('\n');
+      check(`${size}: the setup for your own AI says first, above it in larger type and again in its own first lines, that it runs in a terminal and is not for an AI's chat (T-0371)`,
+        lead.above && lead.size >= 15 && /Run this setup in a terminal on the computer where your AI runs\. Don't paste it into the AI's own chat\./.test(lead.text) && /^# RUN THESE LINES IN A TERMINAL/.test(lines[0]) && /^# Do NOT paste them into an AI chat/.test(lines[1]) && /If you are an AI/.test(lines[2]) && fits, JSON.stringify({ lead, head: lines.slice(0, 3), fits }));
+      check(`${size}: that setup carries no agent key, masked or whole: its last line starts the connector, which asks for the key; the key is in it only while "put the key in the setup" is ticked (T-0371)`,
+        !/CHAMBER_TOKEN|chk_/.test(first.text) && /asks for the agent key once/.test(lines[lines.length - 2]) && /^python3 chamber-agent\.py/.test(lines[lines.length - 1]) && /export CHAMBER_TOKEN=chk_\S+••••/.test(withKey.text) && !withKey.text.includes(fakeKey) && !/asks for the agent key once/.test(withKey.text)
+        && !/CHAMBER_TOKEN|chk_/.test(again.text) && /don't paste the token into an AI's chat/.test(lead.shown), JSON.stringify({ tail: lines.slice(-2), withKey: withKey.text.split('\n').filter(l => /TOKEN/.test(l)), shown: lead.shown.slice(-140) }));
+      check(`${size}: for a local model (Ollama) the setup names no model the machine may not have and starts without reach from the phone; another provider keeps its model and the reach, as before (T-0371)`,
+        !olla.phone && olla.note && !/CHAMBER_MODEL=|CHAMBER_SHELL|CHAMBER_ASK/.test(olla.text) && /no model named: the connector uses one that is installed/.test(olla.text) && /CHAMBER_BACKEND=ollama/.test(olla.text)
+        && open2.phone && !open2.note && /CHAMBER_MODEL=gpt-4o-mini/.test(open2.text) && /CHAMBER_SHELL=on/.test(open2.text) && first.phone, JSON.stringify({ olla: olla.text.split('\n').slice(4), phone: [first.phone, olla.phone, open2.phone] }));
+      const tail = t => { const l = String((t || {}).text || '').split('\n'); return { last: l[l.length - 1], prev: l[l.length - 2], shellAt: l.findIndex(x => /^export CHAMBER_SHELL=on/.test(x)), n: l.length }; }, tc = tail(cla), to = tail(ollaP);
+      check(`${size}: whichever AI is picked, the setup ends with the line that starts the connector, the line about the key right above it and the phone lines before both: so for Claude Code, and for a local model with reach from the phone switched on (T-0382)`,
+        /^python3 chamber-agent\.py\s+# needs the claude CLI on PATH$/.test(tc.last) && /asks for the agent key once/.test(tc.prev) && cla.phone && tc.shellAt > 0 && tc.shellAt < tc.n - 2 && !/CHAMBER_BACKEND/.test(cla.text)
+        && to.last === 'python3 chamber-agent.py' && /asks for the agent key once/.test(to.prev) && ollaP.phone && to.shellAt > 0 && to.shellAt < to.n - 2 && /CHAMBER_BACKEND=ollama/.test(ollaP.text) && !/CHAMBER_TOKEN|chk_/.test(cla.text + ollaP.text), JSON.stringify({ tc, to }));
+      check(`${size}: with no agent yet, the list says how to get one: pair a machine with a code, or make a key by hand below (T-0382)`, emptyText === 'No agents yet. Pair a machine with a code, or make a key by hand below.', JSON.stringify(emptyText));
+      check(`${size}: pairing with a code comes before making a key by hand and says to use a terminal on the machine; each agent's row says who made or paired its key and when; a new key says "not connected yet", an older one that never connected says what to do if its setup went into a chat (T-0372, T-0371)`,
+        order.pairFirst && /terminal on that machine/.test(order.pair) && /nothing to copy/.test(order.pair) && /Or make a key by hand/.test(order.tok) && !!me && texts.length === 3
+        && texts[0].includes('key made by ' + me + ' on ') && /not connected yet/.test(texts[0]) && /never connected\. Its setup has to run in a terminal/.test(texts[1]) && /revoke it here and make a new one/.test(texts[1])
+        && texts[2].includes('paired with a code by ' + me + ' on ') && /never connected: start the connector on that machine/.test(texts[2]) && !/revoke it here and make a new one/.test(texts[2]), JSON.stringify({ order, texts, me }));
+    });
+    await step('removing an agent: one button, one question, and the name is gone when tagging; a changed setting says Saved beside it (T-0378)', async () => {
+      await page.goto(BASE + '/app', { waitUntil: 'networkidle' }); await page.waitForSelector('#msg-input:not([disabled])');
+      // The trial allows two agents and both exist, so none can be made here. The test's own agent is the one removed: it holds a key, it has
+      // posted, and after this step only the sign-in step is left, which does not need it.
+      const key = await page.evaluate(() => sessionStorage.getItem('bcAsker')), bot = await page.evaluate(async k => (await (await fetch('/api/me', { headers: { Authorization: 'Bearer ' + k } })).json()).username, key);
+      const wrote = () => page.evaluate(b => [...document.querySelectorAll('.msg[data-id]')].filter(e => (msgCache[e.dataset.id] || {}).username === b).length, bot);
+      const offered = () => page.evaluate(async b => { await poll(); return { menu: acItems('@', b.toLowerCase()).map(i => i.k), tags: [...document.querySelectorAll('#tag-row button')].map(x => x.textContent.trim()).filter(t => t.includes(b)), people: [...document.querySelectorAll('#user-list .user-item, .user-item')].map(x => x.textContent).filter(t => t.includes(b)).length }; }, bot);
+      await page.goto(BASE + '/app', { waitUntil: 'networkidle' }); await page.waitForFunction(b => presenceCache.some(p => p.username === b), bot);
+      const before = await offered(), wroteBefore = await wrote();
+      await page.goto(BASE + '/settings', { waitUntil: 'networkidle' }); await page.evaluate(() => { location.hash = 'ai'; });
+      const row = page.locator('#tok-list .row-item', { hasText: bot }); await row.waitFor();
+      const files = row.locator('input[data-files]'); await files.uncheck(); await row.locator('.saved-note', { hasText: 'Saved' }).waitFor();
+      const savedAt = await row.evaluate(r => { const n = r.querySelector('.saved-note'), c = r.querySelector('input[data-files]'); return { text: n.textContent, beside: n.previousElementSibling === c.closest('label'), off: !c.checked }; });
+      await row.locator('button[data-revoke]').click(); const ask = row.locator('.confirm-inline'); await ask.waitFor();
+      const asked = await row.evaluate(r => ({ text: r.querySelector('.confirm-text').textContent, buttons: [...r.querySelectorAll('.confirm-inline button')].map(b => b.textContent), hidden: r.querySelector('button[data-revoke]').hidden }));
+      await shot('t0378-remove-asks'); await ask.locator('[data-no]').click();
+      const afterNo = await page.evaluate(async k => ({ rows: document.querySelectorAll('#tok-list .confirm-inline').length, key: (await fetch('/api/me', { headers: { Authorization: 'Bearer ' + k } })).status }), key);
+      await row.locator('button[data-revoke]').click(); await row.locator('.confirm-inline [data-yes]').click(); await row.waitFor({ state: 'detached' });
+      const done = await page.evaluate(async k => ({ msg: document.getElementById('tok-top-msg').textContent, key: (await fetch('/api/me', { headers: { Authorization: 'Bearer ' + k } })).status, fits: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1 }), key);
+      await page.goto(BASE + '/app', { waitUntil: 'networkidle' }); await page.waitForSelector('#msg-input:not([disabled])'); await page.waitForFunction(() => presenceCache.length > 0);
+      const after = await offered(), wroteAfter = await wrote(), kept = wroteBefore > 0 && wroteAfter === wroteBefore;
+      check(`${size}: a changed agent setting says "Saved" right beside the box that was changed (T-0378)`, /^Saved/.test(savedAt.text) && savedAt.beside && savedAt.off, JSON.stringify(savedAt));
+      check(`${size}: every agent has a Remove button that asks once, in place, saying what happens, with Yes and Cancel; Cancel changes nothing and the key still works (T-0378)`,
+        asked.hidden && asked.text.includes('Remove ' + bot + '?') && /key stops working at once/.test(asked.text) && /messages and the record stay/i.test(asked.text) && asked.buttons.join('|') === 'Yes, remove|Cancel' && afterNo.rows === 0 && afterNo.key === 200, JSON.stringify({ asked, afterNo }));
+      check(`${size}: after Yes the agent's key is refused, and after a reload the name is no longer offered when typing @, in the tag row or in People, while its messages are all still there (T-0378)`,
+        before.menu.includes('@' + bot) && before.tags.length === 1 && done.key === 401 && done.msg.includes(bot + ' removed') && done.fits && after.menu.length === 0 && after.tags.length === 0 && after.people === 0 && kept, JSON.stringify({ before, done, after, wroteBefore, wroteAfter }));
+    });
+    await step('no trial: the front page offers the free plan and "Start free" (T-0394)', async () => {
+      // This copy runs with a trial (the runner sets it). The answer of /account/config is changed here to what the live site
+      // sends once the trial is off, and the page is read as a visitor would see it.
+      const ctxN = await browser.newContext(SIZES[size]); const pN = await ctxN.newPage(); pN.setDefaultTimeout(12000); const errsN = []; pN.on('pageerror', e => errsN.push(e.message));
+      try {
+        await ctxN.route('**/account/config', async r => { const resp = await r.fetch(); const j = await resp.json(); await r.fulfill({ response: resp, json: { ...j, trialDays: 0, inviteRequired: false, openSignup: true } }); });
+        await pN.goto(BASE + '/', { waitUntil: 'networkidle' });
+        const front = await pN.evaluate(() => ({ buttons: [...document.querySelectorAll('a.btn.primary[href="/signup"]')].filter(a => a.id !== 'nav-signup').map(a => a.textContent.trim()),
+          trialLine: !document.getElementById('pr-trial').hidden, freeCard: !document.getElementById('pr-free').hidden, saysTrial: /free trial|days free|first \d+ days|\d+-day trial/i.test(document.body.innerText) }));
+        await pN.goto(BASE + '/signup', { waitUntil: 'networkidle' });
+        const form = await pN.evaluate(() => ({ sub: document.getElementById('su-sub').textContent, invite: !document.getElementById('su-invite-wrap').hidden, wide: document.documentElement.scrollWidth - window.innerWidth }));
+        check(`${size}: no trial: the front page says "Start free", shows the Free plan and no trial line; the sign-up form says what the free plan gives and asks for no invite code (T-0394)`,
+          front.buttons.length >= 1 && front.buttons.every(b => b === 'Start free') && !front.trialLine && front.freeCard && !front.saysTrial
+          && /^Free for up to 3 people, with 2 AI agents each and no time limit\. No card needed\./.test(form.sub) && !/trial/i.test(form.sub) && !form.invite && form.wide <= 1 && !errsN.length, JSON.stringify({ front, form, errsN }));
+      } finally { await ctxN.close(); }
+    });
     await step('passkey at sign-in: switch it on, sign out, sign in with the password and then the passkey', async () => {   // T-0241 (a); last, because switching it on signs out the other devices
       await page.goto('about:blank');                                             // T-0310: this step signs the main page out on purpose; park it off /app first
       const LB = BASE.replace('127.0.0.1', 'localhost'), ctx4 = await browser.newContext(SIZES[size]), p4 = await ctx4.newPage(); p4.setDefaultTimeout(15000);
@@ -1168,7 +1691,9 @@ async function run(size) {
     clean('log in');
   }
   await browser.close();
+  const slow = took.sort((a, b) => b[0] - a[0]).slice(0, 3).map(([ms, n]) => `${(ms / 1000).toFixed(1)} s "${n.slice(0, 50)}"`);
+  console.log(`  time ${size}: ${Math.round((Date.now() - began) / 1000)} s in ${took.length} steps; slowest: ${slow.join(', ')}`);   // T-0369
 }
-(async () => { for (const size of Object.keys(SIZES)) { console.log(`browser check, ${size} size`); await run(size); }
+(async () => { for (const size of ONLY ? [ONLY] : Object.keys(SIZES)) { console.log(`browser check, ${size} size`); await run(size); }
   console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })().catch(e => { console.log('  FAIL the browser check itself crashed  -> ' + e.message.split('\n')[0]); console.log(`${pass} passed, ${fail + 1} failed`); process.exit(1); });

@@ -11,7 +11,7 @@
 // Everything here is synchronous on purpose: the server appends to the record synchronously too, so a trim can never interleave
 // with an append.
 // What this does NOT do: it does not touch tickets, chat or files, and it is not end-to-end encryption of the workspace.
-// SPDX-License-Identifier: AGPL-3.0-only  |  Copyright (C) 2026 GhostPort Technologies
+// SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 'use strict';
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const FILE_RE = /^audit-\d{4}-\d{2}\.jsonl$/, SAVED_DIR = 'records-saved', NAME_RE = /^record-\d{8}-\d{8}-[a-f0-9]{8}\.sealed\.json$/;

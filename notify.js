@@ -1,7 +1,7 @@
 // notify.js — per-person push routing for Chamber (T-0078): per-room level + quiet hours.
 // Pure functions, no side effects, no dependencies beyond Intl — tested directly in test_isolation.js, like cron.js.
 // The push sender (accounts.pushTo) and the quiet-hours flush (accounts.flushQuietHeld) are the only callers.
-// SPDX-License-Identifier: AGPL-3.0-only  |  Copyright (C) 2026 GhostPort Technologies
+// SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 'use strict';
 
 const LEVELS = ['all', 'mentions', 'muted'];                       // per-room notification level
@@ -49,7 +49,10 @@ function inQuietHours(quiet, now = new Date()) {
 // The whole decision for one message and one account: 'send' | 'hold' | 'skip'.
 function decide(acct, { room, isDmRecipient, mentioned } = {}, now = new Date()) {
   if (!wantsPush(levelFor(acct, room), { isDmRecipient, mentioned })) return 'skip';
-  return inQuietHours(acct && acct.quiet, now) ? 'hold' : 'send';
+  return inQuietHours(acct && acct.quiet, now) || isDriving(acct, now) ? 'hold' : 'send';   // T-0381: a trip holds alerts like quiet hours do
 }
+// T-0381: a person is driving from the moment their own session said so until it says stop, and never longer than 12 hours.
+const DRIVING_MAX_MS = 12 * 3600e3;
+function isDriving(acct, now = new Date()) { const d = acct && acct.driving, t = now instanceof Date ? now.getTime() : Number(now); return !!d && typeof d.since === 'number' && t >= d.since && t - d.since < DRIVING_MAX_MS; }
 
-module.exports = { LEVELS, levelFor, wantsPush, inQuietHours, decide, parseHM, minutesOfDay };
+module.exports = { LEVELS, levelFor, wantsPush, inQuietHours, decide, parseHM, minutesOfDay, isDriving, DRIVING_MAX_MS };

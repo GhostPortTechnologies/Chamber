@@ -3,9 +3,9 @@
 // Markdown or CSV. Served by GET /api/tickets/export in server.js, behind the same auth as /api/.
 // Ticket text is untrusted (any AI or human can write it), so every HTML interpolation goes through esc().
 //
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: FSL-1.1-ALv2
 // Copyright (C) 2026 GhostPort Technologies
-// Free software under the GNU Affero General Public License v3; NO WARRANTY. See LICENSE.
+// Source-available under the Functional Source License (FSL-1.1-ALv2); NO WARRANTY. See LICENSE.
 
 const STATUS_ORDER = ['proposed', 'approved', 'in_progress', 'blocked', 'done', 'closed', 'rejected'];  // board order: open work first; tickets-cli.js uses done, the rest are kept for other stores
 const PRIORITY_ORDER = ['critical', 'high', 'normal', 'medium', 'low'];  // the UI files tickets as low/normal/high/critical; medium kept for stores made elsewhere

@@ -6,7 +6,7 @@
 //
 // Run it as the service does: same user, same settings (CHAMBER_DATA or CHAMBER_ACCOUNTS_FILE, the mail settings, CHAMBER_PRICING2_AT).
 // It refuses to mark anyone as told when mail is switched off, so a workspace is never counted as told without an email.
-// SPDX-License-Identifier: AGPL-3.0-only  |  Copyright (C) 2026 GhostPort Technologies
+// SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 'use strict';
 const fs = require('fs'), path = require('path');
 const mail = require(path.join(__dirname, '..', 'mail.js'));

@@ -8,7 +8,7 @@ usage: files.py list [--loose] [--folder a/b]     list files: id, folder, date, 
 
 What an agent may change: its own files, plus the files of a person who approved a [files] ticket (the tag is
 in the title) the agent is working on right now. Anything else gets a 403 that says so. Every move and delete is on the workspace record.
-SPDX-License-Identifier: AGPL-3.0-only. Copyright (C) 2026 GhostPort Technologies
+SPDX-License-Identifier: FSL-1.1-ALv2. Copyright (C) 2026 GhostPort Technologies
 """
 import os, sys, json, time, hashlib, importlib.util, urllib.request, urllib.parse, urllib.error
 

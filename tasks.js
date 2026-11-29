@@ -3,7 +3,7 @@
 // next one starts the box is empty again; nothing has to run at midnight for that. Weeks run Monday to Sunday (ISO weeks), and a
 // task's days start at midnight in the time zone of whoever added it. Storage and the routes are in server.js; this file is the
 // pure logic, so the tests can try any date.
-// SPDX-License-Identifier: AGPL-3.0-only  |  Copyright (C) 2026 GhostPort Technologies
+// SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 'use strict';
 const EVERY = ['day', 'week', 'month'];
 const MAX_TASKS = 100, MAX_TITLE = 140, KEEP_DONE = 60;

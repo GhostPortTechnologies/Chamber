@@ -3,7 +3,7 @@
 //   node tools/verify-audit.js chamber-audit-<workspace>-<date>.json [check-value-you-kept]
 // Account page -> Activity & audit -> JSON gives the file. With a check value you wrote down earlier, it also confirms that the
 // record still contains that exact point. Exit 0 = intact.
-// SPDX-License-Identifier: AGPL-3.0-only  |  Copyright (C) 2026 GhostPort Technologies
+// SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 'use strict';
 const fs = require('fs'), path = require('path');
 const { verify } = require(path.join(__dirname, '..', 'auditchain.js'));

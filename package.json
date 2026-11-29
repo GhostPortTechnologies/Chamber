@@ -24,6 +24,6 @@
     "self-hosted",
     "zero-dependency"
   ],
-  "license": "AGPL-3.0-only",
+  "license": "FSL-1.1-ALv2",
   "private": true
 }

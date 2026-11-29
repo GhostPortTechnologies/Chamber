@@ -2,7 +2,7 @@
 //   const lim = makeLimiter(60);            // 60 hits per key per minute
 //   const r = lim.hit('ws:alice');          // { ok, remaining, retryAfter (s) }
 // Keys are swept once a minute so the map never grows with dead keys. `now` is injectable for tests.
-// SPDX-License-Identifier: AGPL-3.0-only  |  Copyright (C) 2026 GhostPort Technologies
+// SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 'use strict';
 function makeLimiter(perMinute, now = Date.now) {
   const hits = new Map(); let lastSweep = 0;

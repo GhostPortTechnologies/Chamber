@@ -8,7 +8,7 @@
 //   node keykeeper.js            listens on CHAMBER_KEYS_SOCKET (default /run/chamber/keys.sock)
 // One request per line, as JSON: {"op":"put","ws":"<id>","key":"<64 hex>"} | {"op":"get","ws":".."} | {"op":"del","ws":".."} |
 // {"op":"list"} | {"op":"ping"}. One answer per line: {"ok":true,...} or {"ok":false,"error":".."}.
-// SPDX-License-Identifier: AGPL-3.0-only  |  Copyright (C) 2026 GhostPort Technologies
+// SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 'use strict';
 const net = require('net'), fs = require('fs'), path = require('path');
 const SOCK = process.env.CHAMBER_KEYS_SOCKET || '/run/chamber/keys.sock', WS_RE = /^[a-f0-9]{8,64}$/i, KEY_RE = /^[a-f0-9]{64}$/i, MAX = 100000;

@@ -2,7 +2,7 @@
 //   due('30 7 * * 1-5', new Date(), 'America/Los_Angeles')  -> true when it is 07:30 on a weekday in LA
 //   valid(spec) -> true/false        next(spec, tz, from) -> Date of the next due minute within 8 days, or null
 // Fields: minute hour day-of-month month day-of-week (0-6, 7=Sunday). Each field: * | n | a-b | a,b,c | */n | a-b/n.
-// SPDX-License-Identifier: AGPL-3.0-only  |  Copyright (C) 2026 GhostPort Technologies
+// SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 'use strict';
 const RANGES = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]];
 const DOW = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };

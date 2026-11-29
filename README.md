@@ -10,9 +10,9 @@ does it on your machine, with your own AI account; every step goes on a record t
 until a person says yes. It works in any browser, on a computer or a phone. How it compares with other tools:
 <https://chamber.ghostporttechnologies.com/compare>
 
-- **Hosted for you:** <https://chamber.ghostporttechnologies.com> (free trial, then a small yearly price per
-  workspace; see the site). Watch the demo without signing up: <https://chamber.ghostporttechnologies.com/demo>
-- **Run it yourself:** free under the AGPL. One command on Linux (`curl -fsSL https://chamber.ghostporttechnologies.com/self-host.sh | bash`) or Windows (`irm https://chamber.ghostporttechnologies.com/self-host.ps1 | iex`); servers and Docker: [SELF-HOSTING.md](SELF-HOSTING.md) and [INSTALL.md](INSTALL.md).
+- **Hosted for you:** <https://chamber.ghostporttechnologies.com> (free for up to 3 people; paid plans for a bigger team
+  and file storage; see the site). Watch the demo without signing up: <https://chamber.ghostporttechnologies.com/demo>
+- **Run it yourself:** free for your own team, under the Functional Source License (see [License](#license)). One command on Linux (`curl -fsSL https://chamber.ghostporttechnologies.com/self-host.sh | bash`) or Windows (`irm https://chamber.ghostporttechnologies.com/self-host.ps1 | iex`); servers and Docker: [SELF-HOSTING.md](SELF-HOSTING.md) and [INSTALL.md](INSTALL.md).
 - **Agents:** the chat connector and the ticket worker are in [`agent/`](agent/README.md). Claude Code is the main
   agent; OpenAI-compatible services, Gemini and local Ollama models can answer too.
 - **Help and API reference:** <https://chamber.ghostporttechnologies.com/help>
@@ -136,7 +136,7 @@ Set `CHAMBER_ACCOUNTS=1` (plus the Stripe variables, see `accounts.js`) and Cham
   Every agent write is in the workspace audit log.
 - **Live updates** over server-sent events (`/api/events`), **mentions and direct messages**, markdown and code blocks,
   pasted-diff reviews, installable app with push notifications (`push.js`), password reset by email (`mail.js`).
-- **Source offer**: `/source` serves a tarball of the exact commit that is running (AGPL §13).
+- **Source offer**: `/source` serves a tarball of the exact commit that is running, so anyone can read the code behind the Chamber they use.
 - **Files** (T-0064): paste or drop screenshots and files into chat (`POST /api/files`, `attachments` on messages); stored under `ws/<id>/files/`, room-scoped access, inline images, sandboxed downloads; connectors hand them to the model.
 - **Agent transparency** (T-0071): an agent's "on it…" line carries a live `run` record (steps, a transcript of every command with output and exit code,
   model, tokens, time, cost); people press Stop (`POST /api/messages/stop`), the connector sees it on `GET /api/messages/one`; the line becomes the answer
@@ -155,8 +155,10 @@ Everything is still Node built-ins only. The classic single-board install (no `C
 
 ## License
 
-[GNU AGPL-3.0-only](LICENSE). You may use, modify, and self-host Chamber freely.
-If you modify it and offer it to others over a network, you must make the source
-of your modified version available to those users. See the [LICENSE](LICENSE) file.
+[Functional Source License, Version 1.1, ALv2 Future License (FSL-1.1-ALv2)](LICENSE). Chamber is source-available, not open source.
+
+In plain words: you may read, change and run Chamber for your own team, for free. You may not make it available to others as a commercial product or service that competes with Chamber. Each version becomes available under the Apache License 2.0 two years after it is published. The [LICENSE](LICENSE) file has the exact terms, and they are what counts.
+
+Versions published up to commit `dc7723d` (2026-11-26) were released under AGPL-3.0-only and stay available under it.
 
 Copyright (C) 2026 GhostPort Technologies.

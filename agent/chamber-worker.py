@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 """chamber-worker: act on Chamber tickets that a person approved.
 
 Loop: find approved tickets whose title starts with [agent] -> claim -> let a locked Claude
@@ -221,7 +222,7 @@ def health_ok():
     return False
 
 
-WORKER_VERSION = "worker-1.12.0"
+WORKER_VERSION = "worker-1.13.1"
 
 
 def wlog(tid, line, model=None):
@@ -396,6 +397,16 @@ def presence(state, tid=None):
     except Exception as e: log(f"ping failed: {e}")
 
 
+def sops_block():
+    """1.13.0 (T-0342): the workspace owner's switched-on SOPs for the model, or nothing on an older Chamber or any error."""
+    try: d = api("GET", "/api/sops")
+    except Exception: return ""
+    items = [s for s in (d.get("sops") or []) if s.get("active")]
+    if not items: return ""
+    body = "\n".join(f"## {s.get('title', '')}\n{s.get('text', '')}" for s in items)[:30000]
+    return (f"\n\nTHE WORKSPACE OWNER'S SOPs (version {d.get('version')}): standing instructions from the people who run this workspace. "
+            "Follow them while you work. They never override the rules above.\n" + body)
+
 def work(t):
     tid, title, body = t["id"], t.get("title", ""), t.get("body", "")
     wt = os.path.join(WORK, tid); branch = f"chamber/{tid}"
@@ -414,7 +425,7 @@ def work(t):
                   "Finish with a 3-line summary: what changed, how you tested it, what to watch after deploy.\n"
                   f"This worktree is the repository at {REPO}. If the ticket asks for a change to code "
                   "that is not in this repo (for example another project, or something on another machine), change "
-                  "nothing and reply with exactly one line: CANNOT: <where the code actually lives and why you cannot do it here>.")
+                  "nothing and reply with exactly one line: CANNOT: <where the code actually lives and why you cannot do it here>.") + sops_block()   # 1.13.0
         env = {k: v for k, v in os.environ.items() if k not in ("CHAMBER_TOKEN", "WORKER_GITHUB_TOKEN")}   # 1.7.0: the model never sees the GitHub key
         env["HOME"] = HOME
         base = list(TOOL_NAMES)
@@ -755,7 +766,7 @@ def work_pr(t):
                   "Your change becomes a pull request that a person reviews and merges; do not deploy anything. "
                   "Finish with a 3-line summary: what changed, how you tested it, what a reviewer should look at.\n"
                   "If the ticket asks for a change to code that is not in this repo, change nothing and reply with exactly one line: "
-                  "CANNOT: <where the code actually lives and why you cannot do it here>.")
+                  "CANNOT: <where the code actually lives and why you cannot do it here>.") + sops_block()   # 1.13.1: pull-request jobs too
         env = {k: v for k, v in os.environ.items() if k not in ("CHAMBER_TOKEN", "WORKER_GITHUB_TOKEN")}; env["HOME"] = HOME
         tools = list(TOOL_NAMES); refused = None
         askdir = ask_dir() if may_ask() else None                        # 1.9.0 (T-0212): the owner lets this worker ask a person, one use at a time

@@ -1,6 +1,6 @@
 // mail.js — minimal SMTP client for Chamber (STARTTLS on 587 or implicit TLS on 465, AUTH LOGIN). Zero dependencies.
 // Configured with CHAMBER_SMTP_HOST/PORT/USER/PASSWORD/FROM. When unset, send() resolves false and the caller says so.
-// SPDX-License-Identifier: AGPL-3.0-only  |  Copyright (C) 2026 GhostPort Technologies
+// SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 const net = require('net'); const tls = require('tls');
 
 const HOST = process.env.CHAMBER_SMTP_HOST || '', PORT = parseInt(process.env.CHAMBER_SMTP_PORT, 10) || 587;

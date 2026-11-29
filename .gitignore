@@ -1,6 +1,7 @@
 # Runtime data — never commit chat history or review artifacts
 chamber.json
 reviews.json
+vapid.json
 *.tmp.*
 
 # Local environment config

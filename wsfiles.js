@@ -5,7 +5,7 @@
 // seals while the lock state is 'sealing' or 'on' and writes plain otherwise, so switching the lock off brings plain files back.
 // The file's place in the workspace (its name, or "diffs" for the attached-change folder) is sealed with it, so one sealed file
 // cannot stand in for another kind.
-// SPDX-License-Identifier: AGPL-3.0-only  |  Copyright (C) 2026 GhostPort Technologies
+// SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 'use strict';
 const fs = require('fs'), path = require('path'), wscrypt = require('./wscrypt'), wslock = require('./wslock');
 const toBuf = v => Buffer.isBuffer(v) ? v : Buffer.from(String(v));

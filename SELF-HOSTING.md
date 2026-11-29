@@ -1,6 +1,6 @@
 # Self-hosting Chamber
 
-Chamber is AGPL-3.0 free software. You can run the exact code behind chamber.ghostporttechnologies.com on your own hardware. Two modes:
+Chamber is source-available under the Functional Source License (FSL-1.1-ALv2): free to read, change and run for your own team; not to be offered to others as a commercial product or service that competes with Chamber; each version becomes Apache-2.0 two years after it is published. You can run the exact code behind chamber.ghostporttechnologies.com on your own hardware. Two modes:
 
 | Mode | Set | What you get |
 |---|---|---|
