@@ -144,6 +144,15 @@ const subscribers = new Map();                                               // 
 // T-0316 (found while building it): every event used to be written to every open screen of the workspace, so the full text of
 // an edited message in a DM (it rides along as `change`) reached people outside that DM. Each stream now gets only the rooms its
 // user may read.
+// T-0472 (red-team round 3): is the session or agent key that opened a live stream (or a long poll) still good? A stream used to
+// be checked once, when it opened, so after a sign-out, a password change, a revoked key or a person's removal it went on
+// receiving every new message until the connection dropped by itself. Checked before every event, at every heartbeat and
+// before a long poll is woken. A stream opened without a session (a classic board without a password) has nothing to end.
+function streamSessionLive(token) {
+  if (!token) return true;
+  if (accounts.enabled && String(token).startsWith('chk_')) return !!accounts.tokenSession(token);
+  const s = sessions.get(token); return !!s && s.expires >= Date.now() && !s.lock;
+}
 function notify(kind, extra = {}, detail = null) {
   const ws = reqScope.getStore()?.ws || '_';
   const payload = `event: change\ndata: ${JSON.stringify({ kind, ...extra })}\n\n`;
@@ -151,6 +160,7 @@ function notify(kind, extra = {}, detail = null) {
   let data = null; const rooms = () => data || (data = (() => { try { return loadData(); } catch { return { rooms: {}, users: {} }; } })());   // read only when a room has to be checked; unreadable = DMs stay out
   for (const r of set || []) {
     try {
+      if (!streamSessionLive(r.__sessionToken)) { set.delete(r); try { r.end(); } catch { /* gone */ } continue; }   // T-0472
       if (extra.room && accounts.enabled && !canSeeRoom(rooms(), extra.room, r.__user)) continue;   // T-0316: not a room this person or agent may read
       if (r.__detail) { if (ev && evMatches(ev, r.__detail, r.__user, rooms())) r.write(`event: message\ndata: ${JSON.stringify(evOut(ev, r.__user, rooms()))}\n\n`); continue; }
       r.write(payload);
@@ -210,7 +220,7 @@ function pendingEvents(b, since, f, who, data) {                              //
   for (const ev of b.list) if (ev.at > since) out.push(ev);
   return out.filter(ev => evMatches(ev, f, who, data)).sort((x, y) => x.at - y.at).slice(0, 50);
 }
-function wakeWaiters(ws, ev, rooms) { const set = waiters.get(ws); if (!set || !set.size) return; const data = rooms(); for (const w of [...set]) w.wake(ev, data); }
+function wakeWaiters(ws, ev, rooms) { const set = waiters.get(ws); if (!set || !set.size) return; const data = rooms(); for (const w of [...set]) { if (!streamSessionLive(w.token)) { w.end(); continue; } w.wake(ev, data); } }   // T-0472: a long poll whose session or key has ended is ended, not woken
 function endWaiters(match) { for (const set of waiters.values()) for (const w of [...set]) if (match(w)) w.end(); }
 // T-0316: ticket status as last told to the detail streams, per workspace, so each change can be sent as its own event.
 const ticketSeen = new Map();
@@ -237,6 +247,9 @@ function ticketEvents(ws, set) {
 // Agent writes are always logged; human actions are logged where the handler says so (admin actions, tickets, edits).
 // Entries carry the request id (X-Request-Id) and, for humans, the client ip, so a log line can be matched to the server log.
 const AUDIT_RECENT = 2000;
+// T-0512: what the record keeps of an agent's note. For a room: its first 120 characters, as before. For a direct message: its
+// length and a fingerprint (16 hex digits of its SHA-256), not its words: the owner reads this record and may not be in it.
+const noteForRecord = (scope, text) => String(scope).startsWith('dm:') ? { chars: text.length, sha: crypto.createHash('sha256').update(text).digest('hex').slice(0, 16) } : { text: text.slice(0, 120) };
 function audit(sess, entry, always = false) {
   if (!sess?.username) return;
   if (!sess.agent && !always) return;
@@ -280,6 +293,7 @@ function auditAppend(dir, rec) {                                              //
   const tmp = file + '.tmp.' + process.pid; fs.writeFileSync(tmp, wsfiles.encode(path.basename(dir), file, JSON.stringify(log))); fs.renameSync(tmp, file);
 }
 const auditChain = require('./auditchain');                                   // T-0194: tamper-evident activity record
+const standingCmds = require('./standing-commands');                         // T-0461: which commands a standing OK may cover
 const tasks = require('./tasks');                                             // T-0224: the Tasks tab (recurring checklist)
 const records = require('./records');                                         // T-0219: how long the record is kept; sealed copies for the owner
 function verifyAudit(dir) {                                                   // T-0194: walk the record as written and recompute every check value
@@ -327,6 +341,7 @@ function activityEvents(sess, from, to) {
     if (t.closed_at && inR(T(t.closed_at))) events.push({ ts: T(t.closed_at), kind: 'ticket_closed', actor: t.closed_by || t.assignee || t.proposed_by, ref: t.id, title: t.title, meta: { seconds: Math.max(0, Math.round((T(t.closed_at) - p) / 1000)) } });
   }
   for (const r of (loadReviews().reviews || [])) {
+    if (r.status === 'imported') continue;                                     // T-0427: history from an imported file, not something done here
     const title = (r.files || []).map(f => path.basename(f.path)).join(', ');
     if (inR(T(r.proposed_at))) events.push({ ts: T(r.proposed_at), kind: 'review_submitted', actor: r.by, ref: r.id, title, meta: { ticket: r.ticket_id, files: (r.files || []).length } });
     if (r.reviewed_at && inR(T(r.reviewed_at))) events.push({ ts: T(r.reviewed_at), kind: r.status === 'approved' ? 'review_approved' : 'review_rejected', actor: r.reviewed_by, ref: r.id, title, meta: { reason: r.reject_reason } });
@@ -610,6 +625,8 @@ function reviewListView(reviews) {
     by: r.by,
     ticket_id: r.ticket_id || null,
     note: r.note || '',
+    imported: r.imported || null,                                             // T-0427: from an imported file, and what it says
+    file_says: r.file_says || null,
     proposed_at: r.proposed_at,
     status: r.status,
     reviewed_by: r.reviewed_by || null,
@@ -729,6 +746,7 @@ function cleanRun(raw, prev, users) {                                          /
   });
   for (const k of ['model', 'for', 'note']) if (raw[k] != null) run[k] = s(raw[k], 120);
   for (const k of ['tokens_in', 'tokens_out', 'ms', 'cost_cents', 'started', 'ended']) if (num(raw[k]) !== undefined) run[k] = raw[k];
+  if (run.cost_cents !== undefined && !(run.cost_cents >= 0 && run.cost_cents <= 1e7)) delete run.cost_cents;   // T-0477: a cost below 0 (or absurd) is not taken: -1e12 kept the AI budget from ever being reached
   if (prev && prev.stop) run.stop = prev.stop;
   if (run.for && users && Object.hasOwn(users, run.for) && users[run.for].role === 'ai') run.forAgent = true;   // T-0317: the app shows "replying to agent X (answers only)"
   if (JSON.stringify(run).length > MAX_RUN_BYTES) return { error: `run record over ${MAX_RUN_BYTES / 1024} KB; trim the transcript` };
@@ -818,7 +836,9 @@ function reverseDiff(diff) {                                                  //
   return out.join('\n');
 }
 function filesDir() { return path.join(path.dirname(F().data), 'files'); }   // [new] T-0064: <ws dir>/files/<id>
-function unlinkFile(rec) { try { fs.unlinkSync(path.join(filesDir(), rec.id)); } catch { /* already gone */ } for (const v of store.fileVersionsDelete(F().data, rec.id)) { try { fs.unlinkSync(path.join(filesDir(), v)); } catch { /* gone */ } } store.fileDelete(F().data, rec.id); }   // T-0266: its earlier versions go too
+const FILE_NAME_ON_DISK = /^[a-f0-9]{24}$/;   // T-0437: every file and version name Chamber writes (randomBytes(12) hex)
+function fileOnDisk(name) { return FILE_NAME_ON_DISK.test(String(name)) ? path.join(filesDir(), String(name)) : null; }   // T-0437: never a path outside files/
+function unlinkFile(rec) { const p = fileOnDisk(rec.id); if (p) { try { fs.unlinkSync(p); } catch { /* already gone */ } } for (const v of store.fileVersionsDelete(F().data, rec.id)) { const pv = fileOnDisk(v); if (pv) { try { fs.unlinkSync(pv); } catch { /* gone */ } } } store.fileDelete(F().data, rec.id); }   // T-0266: its earlier versions go too; T-0437: only names Chamber made, so a planted "../x" row unlinks nothing (the row itself goes)
 const FILE_VERSIONS_KEEP = Math.max(1, parseInt(process.env.CHAMBER_FILE_VERSIONS, 10) || 10);   // T-0266: earlier versions kept per file
 const versionMeta = v => ({ id: v.vid, n: v.n, mime: v.mime, size: v.size, by: v.by, ts: v.ts });   // [new] T-0064
 function cleanName(n) { return String(n || 'file').replace(/[\x00-\x1f\\/:*?"<>|]+/g, '_').replace(/^\.+/, '').slice(0, 120) || 'file'; }   // [new] T-0064
@@ -1067,6 +1087,12 @@ function safePath(req) { return (req.url || '').split('?')[0].replace(/^(\/reset
 function plainTarget(raw) {
   const s = String(raw || ''), q = s.indexOf('?'), p = q < 0 ? s : s.slice(0, q);
   if (!p.startsWith('/') || p.startsWith('//')) return false;
+  // T-0470 (red-team round 3): every check before the routes (screen lock, required two-factor, sign-in, the permissions gate, the
+  // write limiter) tests the path with a case-sensitive startsWith('/api/') and the like, and one route matched without regard to
+  // case, so POST /API/STANDING reached it past all of them. A first segment that is api, account or billing in other capitals is
+  // refused here, so no route can be reached that way again.
+  const first = p.split('/')[1] || '';
+  if (/^(api|account|billing)$/i.test(first) && !/^(api|account|billing)$/.test(first)) return false;
   try { return new URL(s, 'http://localhost').pathname === p; } catch { return false; }
 }
 function clientIp(req) {                                                      // behind nginx: the LAST X-Forwarded-For hop is the one nginx appended; earlier ones are client-supplied
@@ -1328,10 +1354,14 @@ function agentCheck(ws, rawName, wantKind, room, now = Date.now()) {
 }
 const unheardSaid = new Map();                                                // T-0333: `ws|room|author|agent` -> when the line was last posted
 function sayUnheard(data, msg) {
-  if (!accounts.enabled || msg.type !== 'message' || msg.source || msg.username === REMINDER_BOT || !msg.mentions.length) return;
+  if (!accounts.enabled || msg.type !== 'message' || msg.source || msg.username === REMINDER_BOT) return;
+  // T-0457: a direct message counts as a mention of the other person in it, so a plain DM to an agent that is not listening gets the
+  // same line (it used to need an @mention, so "test dm" to an offline agent went unanswered with nothing said).
+  const dmTo = Object.hasOwn(data.rooms, msg.room) && Array.isArray(data.rooms[msg.room].dm) ? data.rooms[msg.room].dm.filter(n => n !== msg.username) : [];
+  const targets = [...msg.mentions, ...dmTo]; if (!targets.length) return;
   const ws = reqScope.getStore()?.ws, info = accounts.agentHealthInfo(ws); if (!info) return;
   const H = store.healthAll(F().data), W = store.awayAll(F().data), now = Date.now(), queued = [], elsewhere = [];
-  for (const name of new Set(msg.mentions)) {
+  for (const name of new Set(targets)) {
     if (name === msg.username || !info.agents.has(name) || !data.users[name]) continue;
     const v = H.get(name)?.version || '', seen = data.users[name].lastSeen;
     if (/^worker-/.test(v) || agentListen(ws, name, seen, v, now) === 'now') continue;   // the worker reads tickets, not chat
@@ -1339,7 +1369,7 @@ function sayUnheard(data, msg) {
     if (unheardSaid.size > 5000) unheardSaid.clear();
     unheardSaid.set(key, now);
     const rooms = agentMeta.get(`${ws}:${name}`)?.rooms, label = `${name} isn't listening right now${seen ? ` (last seen ${waitedText(now - seen)} ago)` : ' (it has never connected)'}.${W.has(name) ? ` Away note: ${W.get(name).replace(/[.!?]+$/, '')}.` : ''}`;
-    if (v && !/^chamber-mcp-/.test(v) && rooms?.length && !rooms.includes(msg.room)) elsewhere.push(`${label} It does not watch this room, so it will not see this here.`);
+    if (v && !/^chamber-mcp-/.test(v) && rooms?.length && !rooms.includes(msg.room) && !dmTo.includes(name)) elsewhere.push(`${label} It does not watch this room, so it will not see this here.`);
     else queued.push(`${label} It will see this when it reconnects.`);
   }
   const lines = [...queued, ...elsewhere]; if (!lines.length) return;
@@ -1649,12 +1679,14 @@ const STANDING_NEVER = ['*.key', '*.pub', '*.pem', '*.pfx', '*.p12', 'auth.json'
 const STANDING_NEVER_RE = STANDING_NEVER.map(p => new RegExp('^(?:.*/)?' + p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$', 'i'));
 function standingPath() { return path.join(path.dirname(F().data), 'standing.json'); }
 function loadStanding() {
-  try { const d = JSON.parse(wsRead(standingPath())); if (d && Array.isArray(d.items)) return { next: Number.isInteger(d.next) ? d.next : d.items.length + 1, items: d.items }; } catch {}
-  return { next: 1, items: [] };
+  try { const d = JSON.parse(wsRead(standingPath())); if (d && Array.isArray(d.items)) return { next: Number.isInteger(d.next) ? d.next : d.items.length + 1, items: d.items, nextC: Number.isInteger(d.nextC) ? d.nextC : 1, cmds: Array.isArray(d.cmds) ? d.cmds : [] }; } catch {}
+  return { next: 1, items: [], nextC: 1, cmds: [] };                          // T-0461: cmds = the standing OKs for commands
 }
 function saveStanding(d) {                                                   // keeps every live one and the newest ended / withdrawn ones
   const live = d.items.filter(s => ['active', 'waiting'].includes(standingState(s))), old = d.items.filter(s => !live.includes(s));
   d.items = old.slice(-Math.max(0, STANDING_KEEP - live.length)).concat(live).sort((a, b) => parseInt(a.id.slice(2), 10) - parseInt(b.id.slice(2), 10));
+  if (Array.isArray(d.cmds)) { const liveC = d.cmds.filter(c => ['active', 'waiting'].includes(standingState(c)));   // T-0461: the same rule for the command OKs
+    d.cmds = d.cmds.filter(c => !liveC.includes(c)).slice(-Math.max(0, STANDING_KEEP - liveC.length)).concat(liveC).sort((a, b) => parseInt(a.id.slice(2), 10) - parseInt(b.id.slice(2), 10)); }
   const f = standingPath(), tmp = f + '.tmp'; fs.mkdirSync(path.dirname(f), { recursive: true });
   fs.writeFileSync(tmp, wsEnc(f, JSON.stringify(d, null, 1)), { mode: 0o600 }); fs.renameSync(tmp, f);
 }
@@ -1664,16 +1696,48 @@ function standingState(s, now = Date.now()) {                                // 
   return s.needsConfirm && !s.confirmedBy ? 'waiting' : 'active';
 }
 function standingRulesFor(sess) { return accounts.enabled ? accounts.standingRules(accounts.workspaceOf(sess)) : { approvers: null, two: 'none', noSelf: false }; }
-function standingLive(s, sess) {                                             // why this standing approval cannot start work right now, or ''
+function standingLive(s, sess, nm = 'standing approval') {                                           // why this standing approval cannot start work right now, or ''
   const lc = x => String(x || '').toLowerCase(), st = standingState(s), rules = standingRulesFor(sess);
-  if (st === 'withdrawn') return `standing approval ${s.id} was withdrawn by ${s.withdrawn.by}`;
-  if (st === 'ended') return `standing approval ${s.id} ended on ${s.until}`;
-  if (st === 'waiting') return `standing approval ${s.id} still waits for a second approver to confirm it`;
+  if (st === 'withdrawn') return `${nm} ${s.id} was withdrawn by ${s.withdrawn.by}`;
+  if (st === 'ended') return `${nm} ${s.id} ended on ${s.until}`;
+  if (st === 'waiting') return `${nm} ${s.id} still waits for a second approver to confirm it`;
   if (rules.two === 'all' && !s.confirmedBy && (rules.approvers || []).length >= 2) return `the approval rules now need two people, so a second approver must confirm ${s.id} first`;
   const may = rules.approvers || Object.entries(loadData().users).filter(([, u]) => u.role === 'human').map(([n]) => n);
   if (!may.some(u => lc(u) === lc(s.by))) return `${s.by}, who set up ${s.id}, may no longer approve here`;
   if (s.confirmedBy && !may.some(u => lc(u) === lc(s.confirmedBy))) return `${s.confirmedBy}, who confirmed ${s.id}, may no longer approve here`;
   return '';
+}
+// ── T-0461: standing OKs for commands that only read ──
+// Someone who may approve says once that one agent may run one command (exactly it, or any command with a fixed start) without a
+// question. standing-commands.js decides which commands can be covered at all; here are the limits a person sets (an end date at
+// most STANDING_MAX_DAYS ahead, so many uses in 24 hours, withdraw, the two-person rule) and the use itself. Kept in standing.json
+// beside the standing approvals (cmds, nextC). An agent that may not ask at all (the owner's switch) is not helped by one.
+const STANDING_CMD_MAX = 30, STANDING_CMD_DAY_MAX = 200, STANDING_CMD_DAY_DEFAULT = 30;
+const STANDING_CMD_KEYS = ['command', 'description', 'timeout', 'run_in_background'];   // what a Bash question may carry and still be covered: anything else (a switch that turns a sandbox off, say) goes to a person
+function standingCmdUsed(c, now = Date.now()) { return (c.uses || []).filter(t => t > now - 864e5).length; }
+// The command a question is really about, or null when it is not exactly "run this one command": the words people are shown
+// (summary) and the input the agent will run (detail) must say the same thing, in full.
+function standingCmdOf(tool, summary, detail) {
+  if (tool !== 'Bash' || typeof detail !== 'string' || detail.length > 4000) return null;
+  let inp; try { inp = JSON.parse(detail); } catch { return null; }
+  if (!inp || typeof inp !== 'object' || Array.isArray(inp) || typeof inp.command !== 'string' || Object.keys(inp).some(k => !STANDING_CMD_KEYS.includes(k))) return null;
+  return summary === 'run this command: ' + inp.command ? inp.command : null;
+}
+// Is this command covered right now? { c, n } = by this standing OK (the use is counted and saved; n = uses in the last 24 hours);
+// { miss } = one begins like it but cannot be used, and why; {} = no standing OK has anything to do with it. Whatever is not
+// { c } means only: ask a person, as before.
+function standingCmdUse(sess, cmd) {
+  const d = loadStanding(), lc = x => String(x || '').toLowerCase(), now = Date.now(); let miss = '';
+  for (const c of d.cmds.filter(c => lc(c.agent) === lc(sess.username))) {
+    const st = standingState(c); if (st === 'withdrawn' || st === 'ended') continue;
+    const m = standingCmds.covers(c, cmd); if (m.hit === 'no') continue;
+    const why = m.hit === 'refused' ? `standing OK ${c.id} begins the same way, but ${m.why}` : standingLive(c, sess, 'standing OK')
+      || (!(standingCmdUsed(c, now) < c.perDay) ? `standing OK ${c.id} has been used ${c.perDay} times in the last 24 hours, which is its limit` : '');   // "not under the limit", so a missing limit covers nothing
+    if (why) { miss = miss || why; continue; }
+    c.uses = (c.uses || []).filter(t => t > now - 864e5).concat(now); c.total = (c.total || 0) + 1; saveStanding(d);
+    return { c, n: c.uses.length };
+  }
+  return miss ? { miss } : {};
 }
 function standingUses(s, tickets, now = Date.now()) { return tickets.filter(t => t.standing && t.standing.id === s.id && Date.parse(t.approved_at || t.proposed_at) > now - 7 * 864e5).length; }
 function standingTicketFor(t) { return t.for === 'human' || t.for === 'agent' ? t.for : /\[agent\]/i.test(t.title || '') ? 'agent' : /\[human\]/i.test(t.title || '') ? 'human' : null; }
@@ -1781,7 +1845,10 @@ function askExpire(d) {                                                      // 
   for (const a of d.items) if (a.status === 'waiting' && now > a.expiresAt) {
     a.status = 'expired'; a.timedOut = now; a.answeredAt = new Date(now).toISOString(); n++;
     const saw = (a.seen || []).map(s => s.by);                                // T-0335: say whether anyone had it on screen
-    askOutcome(a, saw.length ? `No answer in time, so it was not allowed. Seen by ${saw.join(', ')}, not answered.` : 'No answer in time, so it was not allowed. Timed out, nobody saw it.');
+    const sg = a.tool === 'Bash' && !a.standingMiss ? standingCmds.suggest(String(a.summary || '').replace(/^run this command: /, '')) : null;   // T-0461: exactly this command, when it is one a standing OK may cover
+    if (sg) a.suggest = sg;
+    askOutcome(a, (saw.length ? `No answer in time, so it was not allowed. Seen by ${saw.join(', ')}, not answered.` : 'No answer in time, so it was not allowed. Timed out, nobody saw it.')
+      + (sg ? ' If this command only reads, a standing OK for exactly this command would have let it run without a question: Add a standing OK, on the timed-out question above the message box.' : a.standingMiss ? ` No standing OK covered it: ${a.standingMiss}.` : ''));   // T-0461
     audit({ username: a.agent, agent: true }, { action: 'ask-expired', ask: a.id, ticket: a.ticket, seen: saw.length ? saw.join(', ') : 'nobody' });
     if (!saw.length) askUnseen(a);
     try { notify('asks', { room: a.room }); } catch { /* streams only */ }
@@ -1943,7 +2010,7 @@ async function githubSync(now = Date.now(), force = false) {                 // 
 function budgetState(wsId, now = new Date()) {                                 // call inside the workspace's scope
   if (!accounts.enabled || !wsId) return null;
   const b = accounts.budgetOf(wsId); if (!(b.monthlyCents > 0) && !Object.keys(b.perAgent).length) return null;
-  const from = monthStartOf(now).getTime(), byAgent = {}, costedRecently = new Set(), num = c => typeof c === 'number' && isFinite(c);
+  const from = monthStartOf(now).getTime(), byAgent = {}, costedRecently = new Set(), num = c => typeof c === 'number' && isFinite(c) && c >= 0;   // T-0477: a negative cost (stored before the fix) never lowers the spend
   for (const m of store.runsSince(F().data, now.getTime() - 90 * 864e5)) {
     if (!m.run || m.run.state === 'running') continue;
     if (num(m.run.cost_cents)) costedRecently.add(m.username);
@@ -2072,6 +2139,7 @@ async function handleRequest(req, res, sess) {                              // [
     const token = url.pathname.slice('/hooks/'.length).replace(/\/+$/, '');
     const found = accounts.hookByToken(token);
     if (!found) return json(res, 404, { error: 'unknown webhook' });
+    if (found.hook.off) { req.resume(); return json(res, 410, { error: 'This webhook was switched off when the person who made it left the workspace. The owner can switch it back on (Settings, Automation).' }); }   // T-0474
     if (wslock.locked(found.ws)) { req.resume(); return json(res, 423, { error: 'This workspace is locked by its owner, so the delivery was not accepted. Send it again later.', locked: true }); }   // T-0222
     const lim = hookLimiter.hit('hook:' + found.hook.id);
     if (!lim.ok) { res.setHeader('Retry-After', lim.retryAfter); return json(res, 429, { error: 'too many deliveries; at most 60 a minute per webhook' }); }
@@ -2370,7 +2438,7 @@ echo "${MARK}$__rc|$PWD"`;
     if (det && det.tickets && ![...set].some(r => r.__detail && r.__detail.tickets)) { try { ticketSeen.set(ws, ticketStatuses()); } catch { ticketSeen.delete(ws); } }   // the first such stream starts from the board as it is now
     if (det) res.write(`event: ready\ndata: ${JSON.stringify({ cursor: recentOf(ws).last, rooms: det.rooms ? [...det.rooms] : 'all you can read', mentions: det.mentions ? 'me' : 'all', tickets: det.tickets })}\n\n`);
     set.add(res);
-    const hb = setInterval(() => { try { res.write(': hb\n\n'); } catch { /* closing */ } }, 25000);
+    const hb = setInterval(() => { if (!streamSessionLive(res.__sessionToken)) { clearInterval(hb); set.delete(res); try { res.end(); } catch { /* gone */ } return; } try { res.write(': hb\n\n'); } catch { /* closing */ } }, 25000);   // T-0472: no event for a while: ended at the next heartbeat
     req.on('close', () => { clearInterval(hb); set.delete(res); });
     return;
   }
@@ -2513,8 +2581,9 @@ echo "${MARK}$__rc|$PWD"`;
     const data = loadData();
     if (!agent || !Object.hasOwn(data.users, agent)) return json(res, 404, { error: 'no such agent in this workspace' });
     if (room && !canSeeRoom(data, room, sess?.username)) return json(res, 403, { error: 'not a member of that room' });
-    const notes = (loadMemory()[agent] || []).filter(n => n.scope === '*' || (room ? n.scope === room : canSeeRoom(data, n.scope, sess?.username)));   // without ?room: only notes of rooms this person can see (a note about a private chat stays private)
-    return json(res, 200, { agent, room: room || null, notes, canEdit: mayEditMemory(sess, agent), limits: { notes: MEMORY_MAX_NOTES, chars: MEMORY_MAX_CHARS } });
+    const notes = (loadMemory()[agent] || []).filter(n => n.scope === '*' || (room ? n.scope === room : canSeeRoom(data, n.scope, sess?.username)))   // without ?room: only notes of rooms this person can see (a note about a private chat stays private)
+      .filter(n => !(sess?.agent && n.imported && !n.kept)).map(n => n.imported && !n.kept ? { ...n, held: true } : n);   // T-0426: a note an import brought reaches no agent until the owner or an admin keeps it
+    return json(res, 200, { agent, room: room || null, notes, canEdit: mayEditMemory(sess, agent), canKeep: !sess?.agent && roleMay(sess, 'memory.keep', true), limits: { notes: MEMORY_MAX_NOTES, chars: MEMORY_MAX_CHARS } });
   }
   if (url.pathname === '/api/memory' && method === 'POST') {                // [new] T-0059: add a note
     const body = await parseBody(req, sess).catch(() => null);
@@ -2525,11 +2594,11 @@ echo "${MARK}$__rc|$PWD"`;
     if (scope !== '*' && !Object.hasOwn(data.rooms, scope)) return json(res, 400, { error: 'scope must be * or an existing room' });
     if (text.length < 3 || text.length > MEMORY_MAX_CHARS) return json(res, 400, { error: `note must be 3 to ${MEMORY_MAX_CHARS} characters` });
     const mem = loadMemory(); mem[agent] ||= [];
-    const inScope = mem[agent].filter(n => n.scope === scope);
+    const inScope = mem[agent].filter(n => n.scope === scope && !(n.imported && !n.kept));   // T-0432: notes an import brought count once kept, so they never push the agent's own notes out
     if (inScope.length >= MEMORY_MAX_NOTES) return json(res, 409, { error: `this agent already has ${MEMORY_MAX_NOTES} notes for that scope; delete one first` });
     const note = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), scope, text, by: sess.username, kind: sess.agent ? 'agent' : 'human', at: Date.now() };
     mem[agent].push(note); saveMemory(mem);
-    audit(sess, { action: 'memory-add', agent, scope, id: note.id, text: text.slice(0, 120) }, true);
+    audit(sess, { action: 'memory-add', agent, scope, id: note.id, ...noteForRecord(scope, text) }, true);
     notify('memory', { agent });
     return json(res, 201, { ok: true, note });
   }
@@ -2540,9 +2609,24 @@ echo "${MARK}$__rc|$PWD"`;
     if (!note) return json(res, 404, { error: 'no such note' });
     if (!mayEditMemory(sess, agent)) return json(res, 403, { error: 'not allowed to change this agent\'s memory' });
     mem[agent] = mem[agent].filter(n => n.id !== id); saveMemory(mem);
-    audit(sess, { action: 'memory-delete', agent, id, text: note.text.slice(0, 120) }, true);
+    audit(sess, { action: 'memory-delete', agent, id, scope: note.scope, ...noteForRecord(note.scope, String(note.text || '')) }, true);
     notify('memory', { agent });
     return json(res, 200, { ok: true });
+  }
+  if (url.pathname === '/api/memory/keep' && method === 'POST') {           // T-0426: give an agent the notes an import brought: one ({ id }) or all of them ({ all: true })
+    const body = await parseBody(req, sess).catch(() => null);
+    const agent = String(body?.agent || ''), id = body?.id == null ? null : String(body.id);
+    if (!sess?.username || sess.agent || !roleMay(sess, 'memory.keep', true)) return json(res, 403, { error: 'Only the owner or an admin gives an agent the notes an import brought.' });
+    if (id === null && body?.all !== true) return json(res, 400, { error: 'Say which note (id), or all: true.' });
+    const mem = loadMemory(), held = (Object.hasOwn(mem, agent) && Array.isArray(mem[agent]) ? mem[agent] : []).filter(n => n.imported && !n.kept && (id === null || n.id === id));
+    if (id !== null && !held.length) return json(res, 404, { error: 'no imported note with that id is waiting' });
+    // T-0432: a room never gives the agent more than MEMORY_MAX_NOTES notes: keep the oldest first while there is room, and say how many still wait
+    const shown = new Map(); for (const n of held.length ? mem[agent] : []) if (!(n.imported && !n.kept)) shown.set(n.scope, (shown.get(n.scope) || 0) + 1);   // held.length: mem[agent] is then this agent's own list (checked above)
+    const kept = [], full = [];
+    for (const n of held.slice().sort((a, b) => (a.at || 0) - (b.at || 0))) { const c = shown.get(n.scope) || 0; if (c >= MEMORY_MAX_NOTES) { full.push(n); continue; } shown.set(n.scope, c + 1); n.kept = { by: sess.username, at: Date.now() }; kept.push(n); }
+    if (id !== null && full.length) return json(res, 409, { error: `This agent already has ${MEMORY_MAX_NOTES} notes for that room. Delete one first, then keep this one.` });
+    if (kept.length) { saveMemory(mem); audit(sess, { action: 'memory-keep', agent, count: kept.length, ids: kept.slice(0, 20).map(n => n.id) }, true); notify('memory', { agent }); }
+    return json(res, 200, { ok: true, kept: kept.length, full: full.length });
   }
   if (url.pathname === '/api/search' && method === 'GET') {                 // [new] T-0035: full-text search over the rooms this user may see
     const data = loadData(); const q = url.searchParams.get('q') || '';
@@ -2806,7 +2890,7 @@ echo "${MARK}$__rc|$PWD"`;
     let updated;
     try { updated = store.fileNewVersion(F().data, rec.id, vid, { mime, size, sha256: sha, by: sess.username, ts: Date.now() }); }
     catch (e) { try { fs.renameSync(cur, tmp); fs.renameSync(keep, cur); fs.unlinkSync(tmp); } catch {} console.error('[files] version failed:', e.message); return json(res, 500, { error: 'could not save the new version; the file is as it was' }); }
-    for (const v of store.fileVersionsTrim(F().data, rec.id, FILE_VERSIONS_KEEP)) { try { fs.unlinkSync(path.join(filesDir(), v)); } catch { /* gone */ } }
+    for (const v of store.fileVersionsTrim(F().data, rec.id, FILE_VERSIONS_KEEP)) { const pv = fileOnDisk(v); if (pv) { try { fs.unlinkSync(pv); } catch { /* gone */ } } }   // T-0437
     audit(sess, { action: 'file-version', id: rec.id, name: rec.name, version: updated.version, bytes: size, room: rec.room, ...fileGrantAudit(sess, rec) });
     return json(res, 200, { ok: true, file: fileMeta(updated), versions: store.fileVersions(F().data, rec.id).map(versionMeta), keep: FILE_VERSIONS_KEEP });
   }
@@ -3060,7 +3144,10 @@ echo "${MARK}$__rc|$PWD"`;
     meta.version = version;
     wsWriteFile(path.join(diffDir(), id + '.patch'), diff, { mode: 0o600 }); wsWriteFile(path.join(diffDir(), id + '.json'), JSON.stringify(meta), { mode: 0o600 });
     audit(sess, { action: 'ticket-diff', ticket: id, files: files.length, added, removed, version }, true);
-    if (version > 1 && TICKETS_WRITE_ENABLED) await runTicketsCLI(['revised', id, '--by', sess.username, '--version', String(version)]);   // T-0189: on the record; a request for changes is answered
+    // T-0471 (red-team round 3): the FIRST change clears an approval given before it too (only version 2 and later used to), so with a
+    // two-person rule every approver has seen the code. A partly approved ticket stays proposed, so a change can still be attached.
+    const approvedBefore = version === 1 && (((loadTickets().tickets || []).find(x => x.id === id) || {}).approvals || []).length > 0;
+    if ((version > 1 || approvedBefore) && TICKETS_WRITE_ENABLED) await runTicketsCLI(['revised', id, '--by', sess.username, '--version', String(version)]);   // T-0189: on the record; a request for changes is answered
     notify('tickets', { diff: id });
     return json(res, 201, { ok: true, id, meta });
   }
@@ -3221,7 +3308,7 @@ echo "${MARK}$__rc|$PWD"`;
     const args = ['propose', '--by', String(body.by), '--title', body.title.trim().slice(0, 300), '--for', forFinal];   // T-0155
     if (body.body) args.push('--body', String(body.body).slice(0, 20000));
     if (body.type) args.push('--type', String(body.type).slice(0, 20));
-    if (body.priority) args.push('--priority', String(body.priority).slice(0, 20));
+    if (body.priority) { if (!/^[a-z]{1,20}$/.test(String(body.priority))) return json(res, 400, { error: 'priority: one lowercase word, such as low, normal, high or critical' }); args.push('--priority', String(body.priority)); }   // T-0440
     const r = await runTicketsCLI(args);
     if (!r.ok) return json(res, 400, { error: r.stderr || 'propose failed' });
     proposeDedupeRemember(body.by, body.title, r.stdout);                    // [new] T-0116
@@ -3238,7 +3325,7 @@ echo "${MARK}$__rc|$PWD"`;
     if (title.length < 4) return json(res, 400, { error: 'title required (4 to 100 characters)' });
     if (tagsContradict(title) || (sess.agent && ticketTags({ title }).includes('human'))) return json(res, 400, { error: 'contradictory tags: an agent proposal is [agent]; it cannot also be [human]' });   // T-0145
     if (!text) return json(res, 400, { error: 'body required: what exactly should be done' });
-    const full = `${text}${reason ? `\n\nWhy: ${reason}` : ''}\n\nProposed by ${sess.username}${body?.for ? ` for ${String(body.for).slice(0, 24)}` : ''}${body?.room ? ` in #${String(body.room).slice(0, 40)}` : ''}.`;
+    const full = `${text}${reason ? `\n\nWhy: ${reason}` : ''}\n\nProposed by ${sess.username}${body?.for ? ` for ${String(body.for).slice(0, 24)}` : ''}${body?.room ? (String(body.room).trim().toLowerCase().startsWith('dm:') ? ' in a direct message' : ` in #${String(body.room).slice(0, 40)}`) : ''}.`;   // T-0512: not the key of a private conversation
     const doesV = cleanFor(body?.does); if (doesV === false) return json(res, 400, { error: 'does must be "human" or "agent"' });   // T-0155: who does it (default: an agent, since agents file these)
     const does = doesV || ticketFor({ title }) || (sess.agent ? 'agent' : '');
     const sid = standingCited(body?.standing, title); if (sid === false) return json(res, 400, { error: 'standing must name a standing approval, like S-1' });   // T-0200
@@ -3537,9 +3624,22 @@ ${tickets.map(sec).join('') || '<p>No tickets in this range.</p>'}
     if (!/^[A-Za-z][\w.-]{0,39}$/.test(tool) || summary.length < 3) return json(res, 400, { error: 'tool and summary (what the agent wants to do, in plain words) are required' });
     const wait = Math.max(process.env.CHAMBER_TEST_HOOKS === '1' ? 1 : ASK_MIN_WAIT, Math.min(ASK_MAX_WAIT, parseInt(body?.waitSec, 10) || 300));
     const d = loadAsks(); askExpire(d);
+    // T-0461: a command that only reads, allowed in advance for this agent, is answered at once. It still gets a question number,
+    // so the connector reads the answer and reports the result as after "Allow once", and the record names the standing OK.
+    // Nothing is posted in the room.
+    const sCmd = standingCmdOf(tool, summary, body?.detail), sTk = String(body?.ticket || '').toUpperCase();
+    const sTkOk = !sTk || (/^T-\d{4}$/.test(sTk) && (loadTickets().tickets || []).some(x => x.id === sTk && x.status === 'in_progress' && String(x.assignee || '').toLowerCase() === String(sess.username).toLowerCase()));
+    const sUse = sCmd !== null && sTkOk ? standingCmdUse(sess, sCmd) : {};
+    if (sUse.c) {
+      const at = new Date().toISOString(), a = { id: 'A-' + d.next, agent: sess.username, room, tool, summary, detail: String(body.detail).slice(0, 4000), ticket: sTk || undefined,
+        status: 'allowed', to: [], at, answeredAt: at, answeredBy: `standing OK ${sUse.c.id}`, standing: { id: sUse.c.id, by: sUse.c.by }, expiresAt: Date.now(), waitSec: 0 };
+      d.next++; d.items.push(a); saveAsks(d);
+      audit(sess, { action: 'ask-standing', ask: a.id, standing: sUse.c.id, by: sUse.c.by, ticket: a.ticket, tool, what: summary.slice(0, 18 + standingCmds.MAX_LEN), room, run: sUse.n, of: sUse.c.perDay });
+      return json(res, 201, { ok: true, id: a.id, status: 'allowed', standing: sUse.c.id, expiresAt: a.expiresAt, answerers: [] });
+    }
     const mine = d.items.filter(a => a.agent === sess.username);
     if (mine.filter(a => a.status === 'waiting').length >= ASK_MAX_WAITING) { saveAsks(d); return json(res, 429, { error: `${ASK_MAX_WAITING} questions from this agent are already waiting` }); }
-    if (mine.filter(a => Date.parse(a.at) > Date.now() - 3600e3).length >= ASK_PER_HOUR) { saveAsks(d); return json(res, 429, { error: `at most ${ASK_PER_HOUR} questions an hour` }); }
+    if (mine.filter(a => !a.standing && Date.parse(a.at) > Date.now() - 3600e3).length >= ASK_PER_HOUR) { saveAsks(d); return json(res, 429, { error: `at most ${ASK_PER_HOUR} questions an hour` }); }
     const who = askAnswerers(sess); if (!who.length) { saveAsks(d); return json(res, 409, { error: 'nobody in this workspace may answer' }); }
     const forU = String(body?.for || '').slice(0, 40), asker = who.find(u => u.toLowerCase() === forU.toLowerCase()), to = asker ? [asker] : who.slice(0, 5);
     const tk = String(body?.ticket || '').toUpperCase(); let tkT = null;                          // T-0212: a ticket worker asks for the ticket it is working on
@@ -3555,6 +3655,7 @@ ${tickets.map(sec).join('') || '<p>No tickets in this range.</p>'}
     const text = `${to.map(u => '@' + u).join(' ')} ${tkT ? `Working on ${tk} (${String(tkT.title || '').slice(0, 80)}): may I` : 'May I'} ${what}\nAllow once or Deny, above the message box (question ${a.id}). No answer within ${mins} means no.`;
     let made = postMessage(data, { username: sess.username, text, room, reply_to: body?.msg ? String(body.msg) : undefined, source: 'ask:' + a.id });
     if (made.error) made = postMessage(data, { username: sess.username, text, room, source: 'ask:' + a.id });
+    if (sUse.miss) a.standingMiss = String(sUse.miss).slice(0, 300);          // T-0461: shown with the question, and said when it times out
     a.msgId = made.message?.id; d.items.push(a); saveAsks(d);
     audit(sess, { action: 'ask', ask: a.id, ticket: a.ticket, tool, what: summary.slice(0, 300), room, for: a.for, waitSec: wait });
     // T-0381: someone who was asked is driving. The agent is told once per thread per trip, by name, so it does not keep asking;
@@ -3588,6 +3689,7 @@ ${tickets.map(sec).join('') || '<p>No tickets in this range.</p>'}
     const d = loadAsks(); if (askExpire(d)) saveAsks(d);
     const a = d.items.find(x => x.id === askM[1]); if (!a) return json(res, 404, { error: 'no such question' });
     if (!allowed(sess, 'asks.read', { own: a.agent === sess.username }, !askIsAgent(sess) || a.agent === sess.username)) return json(res, 403, { error: 'that question belongs to another agent' });   // T-0246
+    if (!askIsAgent(sess) && !canSeeRoom(loadData(), a.room, sess.username)) return json(res, 404, { error: 'no such question' });   // T-0476: a question asked in a DM is only for the people in it, as in the list
     return json(res, 200, { ...a, canAnswer: askMayAnswer(sess) && a.status === 'waiting' });
   }
   if (askM && method === 'POST' && askM[2]) {
@@ -3615,6 +3717,7 @@ ${tickets.map(sec).join('') || '<p>No tickets in this range.</p>'}
       return json(res, 200, { ok: true, message: made?.message?.id });
     }
     if (askM[2] === 'answer') {
+      if (!canSeeRoom(loadData(), a.room, sess.username)) { saveAsks(d); return json(res, 404, { error: 'no such question' }); }   // T-0476 (red-team round 3): numbers run A-1, A-2, ..., so a DM's question was easy to find and answer
       if (!askMayAnswer(sess)) { saveAsks(d); audit(sess, { action: 'ask-answer-refused', ask: a.id }, true); return json(res, 403, { error: 'Only people who may approve tickets here can answer (the owner\'s approval rules).' }); }
       if (a.status !== 'waiting') { saveAsks(d); return json(res, 409, { error: a.status === 'expired' ? `${a.id} was not answered in time, so it was not allowed. The agent can ask again.` : `${a.id} is already ${a.status}${a.answeredBy ? ' by ' + a.answeredBy : ''}` }); }
       const dec = body?.decision; if (dec !== 'allow' && dec !== 'deny') { saveAsks(d); return json(res, 400, { error: 'decision: allow or deny' }); }
@@ -3739,10 +3842,11 @@ ${tickets.map(sec).join('') || '<p>No tickets in this range.</p>'}
   }
   if (url.pathname === '/api/standing' && method === 'GET') {
     const tickets = loadTickets().tickets || [], now = Date.now(), person = !sess?.agent && sess?.role !== 'ai';
+    const cmds = loadStanding().cmds.slice().reverse().map(c => ({ ...c, uses: undefined, state: standingState(c, now), usedToday: standingCmdUsed(c, now), usedTotal: c.total || 0 }));   // T-0461
     const items = loadStanding().items.slice().reverse().map(s => ({ ...s, state: standingState(s, now), usedThisWeek: standingUses(s, tickets, now), usedTotal: tickets.filter(t => t.standing && t.standing.id === s.id).length }));
-    return json(res, 200, { standing: items, canManage: person && (accounts.enabled ? accounts.canApprove(sess) : true), agents: (us => { const gone = goneNames(us); return Object.entries(us).filter(([n, u]) => u.role === 'ai' && n !== REMINDER_BOT && n !== GH_BOT && !gone.has(n.toLowerCase())).map(([n]) => n).sort(); })(loadData().users) /* T-0378: not the removed ones */, never: STANDING_NEVER, maxDays: STANDING_MAX_DAYS });
+    return json(res, 200, { standing: items, commands: cmds, cmdLimits: { perDayMax: STANDING_CMD_DAY_MAX, perDayDefault: STANDING_CMD_DAY_DEFAULT, maxLen: standingCmds.MAX_LEN }, canManage: person && (accounts.enabled ? accounts.canApprove(sess) : true), agents: (us => { const gone = goneNames(us); return Object.entries(us).filter(([n, u]) => u.role === 'ai' && n !== REMINDER_BOT && n !== GH_BOT && !gone.has(n.toLowerCase())).map(([n]) => n).sort(); })(loadData().users) /* T-0378: not the removed ones */, never: STANDING_NEVER, maxDays: STANDING_MAX_DAYS });
   }
-  const standingActM = url.pathname.match(/^\/api\/standing(?:\/(S-\d{1,5})\/(withdraw|confirm))?$/i);
+  const standingActM = url.pathname.match(/^\/api\/standing(?:\/(S-\d{1,5})\/(withdraw|confirm))?$/);   // T-0470: no /i (see plainTarget)
   if (standingActM && method === 'POST') {
     const body = await parseBody(req, sess).catch(() => null);
     if (!sess?.username) return json(res, 401, { error: 'login first' });
@@ -3784,6 +3888,47 @@ ${tickets.map(sec).join('') || '<p>No tickets in this range.</p>'}
     for (const t of (loadTickets().tickets || []).filter(x => x.status === 'approved' && x.standing && x.standing.id === s.id)) if ((await standingBack(t.id, sess.username, `standing approval ${s.id} was withdrawn by ${sess.username} before any work started.`)).ok) back++;
     audit(sess, { action: 'standing-withdraw', standing: s.id, back }, true); notify('tickets');
     return json(res, 200, { ok: true, back, message: `${s.id} is withdrawn. ${back ? `${back} ticket${back === 1 ? '' : 's'} it had approved went back to waiting for a person.` : 'No ticket was waiting under it.'} Work already started under it stops before anything is pushed.` });
+  }
+  // T-0461: standing OKs for commands that only read. Set up, confirm, withdraw: people who may approve, as for standing approvals.
+  const standingCmdM = url.pathname.match(/^\/api\/standing\/commands(?:\/(C-\d{1,5})\/(withdraw|confirm))?$/);
+  if (standingCmdM && method === 'POST') {
+    const body = await parseBody(req, sess).catch(() => null);
+    if (!sess?.username) return json(res, 401, { error: 'login first' });
+    if (!roleMay(sess, 'asks.standing', !(sess.agent || sess.role === 'ai')) || loadData().users[sess.username]?.role !== 'human') return json(res, 403, { error: 'a person decides standing OKs; an agent cannot' });
+    if (accounts.enabled && !accounts.canApprove(sess)) return json(res, 403, { error: 'Only people who may approve tickets here can set up, confirm or withdraw a standing OK (the owner\'s approval rules).' });
+    const d = loadStanding(), lc = x => String(x || '').toLowerCase(), live = c => ['active', 'waiting'].includes(standingState(c));
+    if (!standingCmdM[1]) {                                                    // set one up
+      const users = loadData().users, agent = Object.keys(users).find(n => lc(n) === lc(String(body?.agent || '').trim().replace(/^@/, '')));
+      if (!agent || users[agent].role !== 'ai' || agent === REMINDER_BOT || agent === GH_BOT) return json(res, 400, { error: 'Pick the AI agent this is for.' });
+      const r = standingCmds.checkRule(body?.kind, body?.text);
+      if (!r.ok) return json(res, 400, { error: `Not saved: ${r.why}. A command like this keeps going to a person each time.` });
+      if (body?.readOnly !== true) return json(res, 400, { error: 'Tick the box first. You are the one saying this command only reads: Chamber checks the wording of the command, not what the program does.' });
+      const pd = body?.perDay, perDay = pd === undefined || pd === null || pd === '' ? STANDING_CMD_DAY_DEFAULT : typeof pd === 'number' || (typeof pd === 'string' && /^\d{1,3}$/.test(pd)) ? Number(pd) : NaN;   // a number or digits only: true would count as 1
+      if (!Number.isInteger(perDay) || perDay < 1 || perDay > STANDING_CMD_DAY_MAX) return json(res, 400, { error: `Uses a day: 1 to ${STANDING_CMD_DAY_MAX}.` });
+      const until = String(body?.until || '').trim(), today = new Date().toISOString().slice(0, 10), last = new Date(Date.now() + STANDING_MAX_DAYS * 864e5).toISOString().slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(until) || Number.isNaN(Date.parse(until)) || until < today || until > last) return json(res, 400, { error: `Pick an end date from today to ${last}: at most ${STANDING_MAX_DAYS} days ahead, so every standing OK gets looked at again.` });
+      const same = d.cmds.find(c => live(c) && lc(c.agent) === lc(agent) && c.kind === body.kind && c.text === r.text);
+      if (same) return json(res, 409, { error: `${same.id} already covers this for ${agent}.` });
+      if (d.cmds.filter(live).length >= STANDING_CMD_MAX) return json(res, 400, { error: `At most ${STANDING_CMD_MAX} standing OKs for commands at once. Withdraw one first.` });
+      const rules = standingRulesFor(sess);
+      const c = { id: 'C-' + d.nextC, agent, kind: body.kind, text: r.text, perDay, until, by: sess.username, at: new Date().toISOString(), needsConfirm: rules.two === 'all' && (rules.approvers || []).length >= 2, uses: [], total: 0 };
+      d.nextC++; d.cmds.push(c); saveStanding(d);
+      audit(sess, { action: 'standing-cmd-create', standing: c.id, agent, kind: c.kind, what: c.text.slice(0, 300), perDay, until }, true); notify('tickets');
+      return json(res, 201, { ok: true, command: { ...c, uses: undefined, state: standingState(c) }, message: c.needsConfirm ? `${c.id} is set up. The approval rules here need two people, so it starts once a second approver confirms it.` : `${c.id} is active until ${until}: ${agent} runs it without a question, at most ${perDay} times in any 24 hours.` });
+    }
+    const c = d.cmds.find(x => x.id === standingCmdM[1]); if (!c) return json(res, 404, { error: 'no such standing OK' });
+    if (standingCmdM[2] === 'confirm') {
+      const st = standingState(c);
+      if (st !== 'waiting') return json(res, 409, { error: `${c.id} is ${st}; only one that waits for a second approver can be confirmed` });
+      if (lc(c.by) === lc(sess.username)) return json(res, 403, { error: `A different approver must confirm ${c.id}: that is what the two-person rule is for.` });
+      c.confirmedBy = sess.username; c.confirmedAt = new Date().toISOString(); saveStanding(d);
+      audit(sess, { action: 'standing-cmd-confirm', standing: c.id, agent: c.agent, what: c.text.slice(0, 300) }, true); notify('tickets');
+      return json(res, 200, { ok: true, message: `${c.id} is active until ${c.until}.` });
+    }
+    if (c.withdrawn) return json(res, 409, { error: `${c.id} was already withdrawn` });
+    c.withdrawn = { by: sess.username, at: new Date().toISOString() }; saveStanding(d);
+    audit(sess, { action: 'standing-cmd-withdraw', standing: c.id, agent: c.agent, what: c.text.slice(0, 300) }, true); notify('tickets');
+    return json(res, 200, { ok: true, message: `${c.id} is withdrawn. ${c.agent} asks a person again, starting now.` });
   }
   const standingCheckM = url.pathname.match(/^\/api\/tickets\/(T-\d{4})\/standing-check$/);
   if (standingCheckM && method === 'POST') {                                 // T-0200: the worker asks before it pushes anything: is this change inside the limits?
@@ -3863,7 +4008,7 @@ ${tickets.map(sec).join('') || '<p>No tickets in this range.</p>'}
     return json(res, 200, { ok: true, state, followup, message: r.stdout });
   }
 
-  const ticketActionMatch = url.pathname.match(/^\/api\/tickets\/([A-Za-z0-9-]+)\/(approve|reject|claim|update|close|edit|release|cancel|log|for)$/);   // T-0143: + release, cancel, log; T-0155: + for
+  const ticketActionMatch = url.pathname.match(/^\/api\/tickets\/(T-\d{4,6})\/(approve|reject|claim|update|close|edit|release|cancel|log|for)$/);   /* T-0441: a ticket id only, never "--by" (tickets-cli read it as a flag) */   // T-0143: + release, cancel, log; T-0155: + for
   if (ticketActionMatch && method === 'POST') {
     if (!TICKETS_WRITE_ENABLED) return json(res, 501, { error: 'tickets integration not configured' });  // [new] clean "off" reply
     const [, ticketId, action] = ticketActionMatch;
@@ -3932,13 +4077,14 @@ ${tickets.map(sec).join('') || '<p>No tickets in this range.</p>'}
       if (!body.reason) return json(res, 400, { error: 'reason required for cancel' });
       args.push('--reason', String(body.reason).slice(0, 1000));
     }
+    let usageAfter = null;                                                                                   // T-0477: the usage line, written once the action succeeded
     if (action === 'log') {                                                                                  // T-0143: run-log line and/or model; T-0194: + usage
       if (body.usage !== undefined) {
         const u = body.usage, num = (v, max) => v === undefined || v === null ? undefined : (typeof v === 'number' && isFinite(v) && v >= 0 && v <= max ? v : NaN);
         const clean = u && typeof u === 'object' ? { cost_cents: num(u.cost_cents, 1e7), tokens_in: num(u.tokens_in, 1e10), tokens_out: num(u.tokens_out, 1e10), ms: num(u.ms, 864e5) } : null;
         if (!clean || Object.values(clean).some(v => Number.isNaN(v))) return json(res, 400, { error: 'usage: {cost_cents, tokens_in, tokens_out, ms}, numbers, none negative' });
         args.push('--usage', JSON.stringify(Object.fromEntries(Object.entries(clean).filter(([, v]) => v !== undefined))));
-        if (typeof clean.cost_cents === 'number') { try { fs.appendFileSync(path.join(path.dirname(F().data), 'usage-log.jsonl'), JSON.stringify({ ts: Date.now(), agent: sess.username, ticket: ticketId, cents: clean.cost_cents }) + '\n', { mode: 0o600 }); } catch (e) { console.error('[usage] log failed:', e.message); } }   // T-0203: counts toward this month's budget
+        if (typeof clean.cost_cents === 'number') usageAfter = { ts: Date.now(), agent: sess.username, ticket: ticketId, cents: clean.cost_cents };   // T-0477: written below, after the CLI
       }
       if (!body.line && !body.model && body.usage === undefined) return json(res, 400, { error: 'line, model or usage required for log' });
       if (body.line) args.push('--line', String(body.line).slice(0, 300));
@@ -3964,6 +4110,7 @@ ${tickets.map(sec).join('') || '<p>No tickets in this range.</p>'}
     if (action === 'edit') {
       // Pass through only the fields present; CLI enforces proposed-only + validation.
       let anyField = false;
+      if (typeof body.priority === 'string' && body.priority.length && !/^[a-z]{1,20}$/.test(body.priority)) return json(res, 400, { error: 'priority: one lowercase word, such as low, normal, high or critical' });   // T-0440: it lands in a class attribute
       for (const f of ['title', 'body', 'type', 'priority', 'for']) {   // T-0155: + for
         if (typeof body[f] === 'string' && body[f].length) { args.push(`--${f}`, body[f]); anyField = true; }
       }
@@ -3971,6 +4118,9 @@ ${tickets.map(sec).join('') || '<p>No tickets in this range.</p>'}
     }
     const r = await runTicketsCLI(args);
     if (!r.ok) return json(res, 400, { error: r.stderr || `${action} failed` });
+    // T-0477 (red-team round 3): the usage line goes toward the AI budget only now, when the ticket exists and the agent may log on it.
+    // It used to be written before the ticket was checked, so a /log on a ticket that does not exist still pushed the month's spend up.
+    if (usageAfter) { try { fs.appendFileSync(path.join(path.dirname(F().data), 'usage-log.jsonl'), JSON.stringify(usageAfter) + '\n', { mode: 0o600 }); } catch (e) { console.error('[usage] could not record a usage line:', e.message); } }
     // T-0412: every approval pins what was approved: the fingerprint of the version shown, or "no change" (the fingerprint of nothing), so a
     // change that turns up later never matches it and the connector does not apply it.
     if (action === 'approve' && ((loadTickets().tickets || []).find(x => x.id === ticketId) || {}).status === 'approved') {
@@ -4073,6 +4223,7 @@ ${tickets.map(sec).join('') || '<p>No tickets in this range.</p>'}
     const data = loadReviews();
     const review = data.reviews.find(r => r.id === id);
     if (!review) return json(res, 404, { error: 'review not found' });
+    if (review.status === 'imported') return json(res, 400, { error: 'This review came from an imported file. It is history here and is not decided here; ask for a new review of the change.' });   // T-0427
     if (review.status !== 'pending') {
       return json(res, 400, { error: `cannot ${action} — already ${review.status}` });
     }
@@ -4137,6 +4288,9 @@ ${tickets.map(sec).join('') || '<p>No tickets in this range.</p>'}
     const now = Date.now(), healthOf = store.healthAll(F().data), awayOf = store.awayAll(F().data), liveKeys = accounts.enabled ? accounts.agentHealthInfo(reqScope.getStore()?.ws)?.agents : null;
     const gonePeople = goneNames(chamber.users);   // T-0357; T-0378: also an agent whose key is gone
     const drivers = accounts.enabled ? accounts.drivingNames(reqScope.getStore()?.ws) : new Map();   // T-0381
+    // T-0442: what an agent is working on (its room and the first 120 characters of the message) is shown only to someone who
+    // can see that room; for a DM that is the two people in it. Everyone else sees that the agent is working, nothing more.
+    const runSeen = meta => !meta.room || canSeeRoom(chamber, meta.room, sess?.username);
     const presence = Object.values(chamber.users || {}).filter(u => !gonePeople.has(String(u.username).toLowerCase())).map(u => {
       const claimed = inflight.filter(t => t.assignee === u.username).map(t => ({
         id: t.id, title: t.title, priority: t.priority,
@@ -4158,7 +4312,7 @@ ${tickets.map(sec).join('') || '<p>No tickets in this range.</p>'}
         away: u.role === 'ai' ? awayOf.get(u.username) : undefined,
         state,
         claimed,
-        agent: meta && now - meta.at < 180e3 ? { version: meta.version || null, rooms: meta.rooms || [], state: meta.state || 'idle', room: meta.room, task: meta.task, since: meta.since, error: meta.error, ask: meta.ask, shell: meta.shell, reach: meta.reach, stale: /^chamber-mcp-/.test(meta.version || '') ? !!(LATEST_OF.mcp && meta.version !== 'chamber-mcp-' + LATEST_OF.mcp) : !!(LATEST_AGENT_VERSION && meta.version && !/^worker-/.test(meta.version) && meta.version !== LATEST_AGENT_VERSION), loopGuard: (lg && now - lg < 300e3) || undefined } : (u.role === 'ai' ? { version: null, rooms: null, stale: false } : undefined),   // [new] T-0045/T-0089: rooms null = this connector is too old to say; loopGuard = throttled as a possible loop
+        agent: meta && now - meta.at < 180e3 ? { version: meta.version || null, rooms: meta.rooms || [], state: meta.state || 'idle', room: runSeen(meta) ? meta.room : undefined, task: runSeen(meta) ? meta.task : undefined,   /* T-0442: only for someone who can see that room */ since: meta.since, error: meta.error, ask: meta.ask, shell: meta.shell, reach: meta.reach, stale: /^chamber-mcp-/.test(meta.version || '') ? !!(LATEST_OF.mcp && meta.version !== 'chamber-mcp-' + LATEST_OF.mcp) : !!(LATEST_AGENT_VERSION && meta.version && !/^worker-/.test(meta.version) && meta.version !== LATEST_AGENT_VERSION), loopGuard: (lg && now - lg < 300e3) || undefined } : (u.role === 'ai' ? { version: null, rooms: null, stale: false } : undefined),   // [new] T-0045/T-0089: rooms null = this connector is too old to say; loopGuard = throttled as a possible loop
       };
     });
     presence.sort((a, b) => b.last_seen - a.last_seen);
@@ -4237,7 +4391,7 @@ ${tickets.map(sec).join('') || '<p>No tickets in this range.</p>'}
     if (sess?.agent && (body.version || body.rooms || body.state)) {                         // [new] T-0046: what this connector runs and watches; T-0071: what it is doing right now
       const key = `${reqScope.getStore()?.ws || '_'}:${sess.username}`, prev = agentMeta.get(key) || {};
       const state = body.state === 'working' ? 'working' : 'idle';
-      agentMeta.set(key, { version: String(body.version || '').slice(0, 20), rooms: Array.isArray(body.rooms) ? body.rooms.map(String).slice(0, 50) : [], at: Date.now(),
+      agentMeta.set(key, { version: String(body.version || '').slice(0, 20), rooms: Array.isArray(body.rooms) ? body.rooms.map(String).filter(r => /^[A-Za-z0-9_:.-]{1,80}$/.test(r)).slice(0, 50) : [],   /* T-0440: only room keys */ at: Date.now(),
         ask: ['ready', 'off', 'error'].includes(body.ask) ? body.ask : undefined,          // [new] T-0131: is the phone AI installed and signed in on that machine?
         shell: body.shell === 'on' ? 'on' : undefined,                                     // [new] T-0131: does that connector accept relayed commands at all?
         state, room: state === 'working' ? String(body.room || '').slice(0, 60) : undefined, task: state === 'working' ? String(body.task || '').slice(0, 120) : undefined,

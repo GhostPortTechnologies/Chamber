@@ -79,11 +79,12 @@ const PATTERNS = {
   '/^\\/api\\/tickets\\/(T-\\d{4})\\/evidence$/': ['GET /api/tickets/T-0001/evidence'],
   '/^\\/api\\/asks\\/(A-\\d{1,6})(?:\\/(answer|result|cancel|use|end|seen|again|dismiss))?$/': ['GET /api/asks/A-1', 'POST /api/asks/A-1/answer', 'POST /api/asks/A-1/result', 'POST /api/asks/A-1/cancel', 'POST /api/asks/A-1/use', 'POST /api/asks/A-1/end', 'POST /api/asks/A-1/seen', 'POST /api/asks/A-1/again', 'POST /api/asks/A-1/dismiss'],
   '/^\\/api\\/tasks\\/([a-f0-9]{8})(?:\\/(done|undo|remove|confirm))?$/': ['POST /api/tasks/abcd1234', 'POST /api/tasks/abcd1234/done', 'POST /api/tasks/abcd1234/undo', 'POST /api/tasks/abcd1234/remove', 'POST /api/tasks/abcd1234/confirm'],
-  '/^\\/api\\/standing(?:\\/(S-\\d{1,5})\\/(withdraw|confirm))?$/i': ['POST /api/standing', 'POST /api/standing/S-1/withdraw', 'POST /api/standing/S-1/confirm'],
+  '/^\\/api\\/standing(?:\\/(S-\\d{1,5})\\/(withdraw|confirm))?$/': ['POST /api/standing', 'POST /api/standing/S-1/withdraw', 'POST /api/standing/S-1/confirm'],
+  '/^\\/api\\/standing\\/commands(?:\\/(C-\\d{1,5})\\/(withdraw|confirm))?$/': ['POST /api/standing/commands', 'POST /api/standing/commands/C-1/withdraw', 'POST /api/standing/commands/C-1/confirm'],   // T-0461
   '/^\\/api\\/tickets\\/(T-\\d{4})\\/standing-check$/': ['POST /api/tickets/T-0001/standing-check'],
   '/^\\/api\\/tickets\\/(T-\\d{4,6})\\/check$/': ['POST /api/tickets/T-0001/check'],
   '/^\\/api\\/tickets\\/(T-\\d{4,6})\\/redact$/': ['POST /api/tickets/T-0001/redact'],   // T-0385
-  '/^\\/api\\/tickets\\/([A-Za-z0-9-]+)\\/(approve|reject|claim|update|close|edit|release|cancel|log|for)$/': ['approve', 'reject', 'claim', 'update', 'close', 'edit', 'release', 'cancel', 'log', 'for'].map(a => `POST /api/tickets/T-0001/${a}`),
+  '/^\\/api\\/tickets\\/(T-\\d{4,6})\\/(approve|reject|claim|update|close|edit|release|cancel|log|for)$/': ['approve', 'reject', 'claim', 'update', 'close', 'edit', 'release', 'cancel', 'log', 'for'].map(a => `POST /api/tickets/T-0001/${a}`),
   '/^\\/api\\/reviews\\/(R-\\d+)$/': ['GET /api/reviews/R-0001'],
   '/^\\/api\\/files\\/([a-f0-9]{24})\\/(version|versions)(?:\\/([a-f0-9]{24}))?$/': ['POST /api/files/0123456789abcdef01234567/version', 'GET /api/files/0123456789abcdef01234567/versions', 'GET /api/files/0123456789abcdef01234567/versions/0123456789abcdef01234568'],   // T-0266
   '/^\\/api\\/reviews\\/(R-\\d+)\\/(approve|reject)$/': ['POST /api/reviews/R-0001/approve', 'POST /api/reviews/R-0001/reject'],
@@ -106,15 +107,46 @@ const PREFIXES = {
   'accounts.js /account/': { count: 1, samples: [] }, 'accounts.js /billing/': { count: 2, samples: [] },
   'accounts.js /account/workspace': { count: 1, samples: [] }, 'accounts.js /account/workspace/lock/': { count: 1, samples: ['POST /account/workspace/lock/unlock', 'POST /account/workspace/lock/close'] },
 };
+// T-0484: every check that runs before the routes (screen lock, required two-factor, sign-in, the permissions gate, the write
+// limiter) tests the path case-sensitively. A route pattern with the i flag matches /API/... too, past all of them: that was
+// T-0470, found on one route. plainPath() refuses the three first segments in other capitals; this keeps the i flag off every
+// pattern that is anchored at a path or used on the request path, so the same hole cannot come back under another address.
+function caseBlindRoutes(src) {
+  const out = [];
+  src.split('\n').forEach((line, n) => {
+    if (/^\s*\/\//.test(line)) return;
+    // A piece of a pattern is an escaped character, a whole [...] class, or any other character but / and [. Without the class,
+    // the scan left /^\/api\/rooms\/([^/]+)$/i at the bare / inside [^/], read no flags and reported nothing (pi-claude's review).
+    const hit = (flags, text) => { if (flags.includes('i') && !out.some(x => x.startsWith(`line ${n + 1}: `))) out.push(`line ${n + 1}: ${text.slice(0, 90)}`); };   // one finding per line
+    for (const mm of line.matchAll(/\/\^\\\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^\/\\\n\[])*\/([a-z]*)/g)) hit(mm[1], mm[0]);                                         // a pattern anchored at a path: /^\/.../flags
+    for (const mm of line.matchAll(/(?:url\.pathname|\bp)\.(?:match|matchAll|search|replace|split)\(\s*\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^\/\\\n\[])+\/([a-z]*)/g)) hit(mm[1], mm[0]);   // any pattern used on the path
+    for (const mm of line.matchAll(/\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^\/\\\n\[])+\/([a-z]*)\.(?:test|exec)\(\s*(?:url\.pathname|p)\s*[,)]/g)) hit(mm[1], mm[0]);
+    for (const mm of line.matchAll(/new RegExp\([^)]*,\s*['"]([a-z]*)['"]\s*\)\.(?:test|exec)\(\s*(?:url\.pathname|p)\s*[,)]/g)) hit(mm[1], mm[0]);
+  });
+  return [...new Set(out)];
+}
+// The routes written as p.match(/^\/.../): the whole pattern, also when it has a / inside a [...] class. T-0506: the scan used to
+// stop at that /, so such a route was not seen at all and needed no entry in PATTERNS.
+const patternRoutes = line => [...line.matchAll(/(?:url\.pathname|\bp)\.match\((\/\^(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^\/\\\n\[])*\/[a-z]*)\)/g)].map(mm => mm[1])
+  .concat([...line.matchAll(/(\/\^(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^\/\\\n\[])*\/[a-z]*)\.(?:test|exec)\((?:url\.pathname|p)\)/g)].map(mm => mm[1]));   // also /.../.test(p)
+// Path patterns that are NOT routes behind the permissions table, each with its reason. Every pattern that begins with a slash
+// (/^\/...) must be in PATTERNS or here, whatever follows: before, one that did not go on with api, account or billing was not
+// looked at. A pattern without a leading slash is not taken for a path (p is also used for other things).
+const NOT_ROWS = {
+  '/^\\/report-mail\\/([A-Za-z0-9_-]{16,64})$/': 'T-0217: a public page behind the secret link of a mail; no sign-in, no role',
+  '/^\\/report\\/([A-Za-z0-9_-]{16,64})$/': 'T-0202: the weekly report page behind its secret link; no sign-in, no role',
+  '/^\\/account\\/(invite|verify)\\//': 'the screen lock asks whether a page stays open; a question about the path, not a route',
+  '/^\\/(join|reset)\\/[A-Za-z0-9_-]{8,}$/': 'the public join and reset pages; they serve the front page, and the token in the link is checked by an /account/ route of its own',
+};
 function routeChecks() {
   console.log('every route in the code belongs to a row');
-  const unknown = [], unmapped = [], counts = {};
+  const unknown = [], unmapped = [], counts = {}, seenLits = new Set();
   const want = (m, p) => { if (PUBLIC.includes(p) || p.startsWith('/api/_test/')) return; const ms = m ? [m] : ['GET', 'POST']; if (!ms.some(x => perm.ruleFor(x, p))) unmapped.push(`${m || 'GET|POST'} ${p}`); };
   for (const file of ['server.js', 'accounts.js']) {
     for (const line of fs.readFileSync(path.join(APP, file), 'utf8').split('\n')) {
       if (/^\s*\/\//.test(line)) continue;
       for (const mm of line.matchAll(/(?:url\.pathname|\bp) === '(\/(?:api|account|billing)\/[^']*)'/g)) want((line.slice(mm.index).match(/(?:method|\bm) === '([A-Z]+)'/) || [])[1], mm[1]);
-      for (const mm of line.matchAll(/(?:url\.pathname|\bp)\.match\((\/\^(?:\\\/|[^\/\n])*\/[a-z]*)\)/g)) if (/^\/\^\\\/(api|account|billing)/.test(mm[1]) && !Object.hasOwn(PATTERNS, mm[1])) unknown.push(`${file}: ${mm[1]}`);
+      for (const lit of patternRoutes(line)) { if (!/^\/\^\\\//.test(lit)) continue; seenLits.add(lit); if (!Object.hasOwn(PATTERNS, lit) && !Object.hasOwn(NOT_ROWS, lit)) unknown.push(`${file}: ${lit}`); }   // a path begins with a slash: /^\/...
       for (const mm of line.matchAll(/(?:url\.pathname|\bp)\.startsWith\('(\/(?:api|account|billing)[^']*)'\)/g)) { const k = `${file} ${mm[1]}`; counts[k] = (counts[k] || 0) + 1; }
     }
   }
@@ -123,6 +155,20 @@ function routeChecks() {
   for (const samples of [...Object.values(PATTERNS), ...Object.values(PREFIXES).map(x => x.samples)]) for (const s of samples) { const [m, p] = s.split(' '); want(m, p); }
   check('every route written as a pattern or a prefix is known to this test (add new ones to PATTERNS or PREFIXES with a sample request)', !unknown.length, unknown.join(' | '));
   check('every route belongs to a row in permissions.js (or is public)', !unmapped.length, unmapped.join(' | '));
+  const seen506 = patternRoutes(String.raw`if (p.match(/^\/api\/rooms\/([^/]+)\/x$/)) a(); const m = url.pathname.match(/^\/api\/files\/([a-f0-9]+)$/);`);
+  check('the list of routes written as a pattern also sees one with a / inside a [...] class (T-0506): both planted routes are read whole, so such a route needs an entry like any other', seen506.length === 2 && seen506[0] === String.raw`/^\/api\/rooms\/([^/]+)\/x$/` && seen506[1] === String.raw`/^\/api\/files\/([a-f0-9]+)$/`, JSON.stringify(seen506));
+  const gone = Object.keys(NOT_ROWS).filter(k => !seenLits.has(k)), odd = patternRoutes(String.raw`if (p.match(/^\/(api|account)\/x$/)) a(); if (/^\/(api|billing)\/y$/.test(p)) b();`).filter(l => !Object.hasOwn(PATTERNS, l) && !Object.hasOwn(NOT_ROWS, l));
+  check('a path pattern (one that begins with a slash) is looked at whatever follows the slash, and whether it is written as p.match(/.../) or /.../.test(p): two planted routes that begin with a choice, (api|account), are both found and both unknown; and every pattern named as not being a route (NOT_ROWS) is still in the code', odd.length === 2 && !gone.length, JSON.stringify([odd, gone]));
+  const planted = caseBlindRoutes(String.raw`if (p.match(/^\/api\/standing\/(S-\d+)$/i)) a();
+if (/^\/account\/x$/i.test(p)) b();
+const z = url.pathname.match(/standing/i);
+if (p.match(/^\/api\/rooms\/([^/]+)$/i)) g();
+if (new RegExp('^/api/y$', 'i').test(p)) c();
+// if (p.match(/^\/api\/commented$/i)) d();
+if (p.match(/^\/api\/fine$/)) e(); if (/^(api|account)$/i.test(first)) f();`);
+  check('the scan for routes matched without regard to case finds the five planted ones (one of them with a / inside a [...] class), and not the commented one, the plain one or the first-segment guard (so the next check can fail)', planted.length === 5, JSON.stringify(planted));
+  const blind = ['server.js', 'accounts.js'].flatMap(file => caseBlindRoutes(fs.readFileSync(path.join(APP, file), 'utf8')).map(x => `${file} ${x}`));
+  check('no route in server.js or accounts.js is matched without regard to case (T-0484: the checks before the routes are case-sensitive, so /API/... would get past them)', !blind.length, blind.join(' | '));
 }
 
 // ── 3. the real thing ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -248,6 +294,7 @@ function routeChecks() {
       'memory.read': { run: role => call('GET', '/api/memory?agent=bot-a', { token: T[role] }) },
       'memory.edit': { own: role => call('POST', '/api/memory', { token: T[role], body: { agent: 'bot-a', scope: '*', text: 'a note by ' + role } }),
                        run: role => call('POST', '/api/memory', { token: T[role], body: { agent: 'bot-b', scope: '*', text: 'a note by ' + role } }) },
+      'memory.keep': { run: role => call('POST', '/api/memory/keep', { token: T[role], body: { agent: 'bot-a', all: true } }) },   // T-0426: 200 (nothing waiting) for those allowed
       'rules.sops': { run: role => call('POST', '/api/sops/save', { token: T[role], body: { title: 'Rule by ' + role, text: 'An SOP saved by ' + role + ' for the table check.' } }) },   // T-0342
       'agents.away': { own: role => call('POST', '/api/agents/away', { token: T[role], body: { agent: 'bot-a', note: 'set by ' + role } }),   // T-0333
                        run: role => call('POST', '/api/agents/away', { token: T[role], body: { agent: 'bot-b', note: 'set by ' + role } }) },
@@ -258,6 +305,7 @@ function routeChecks() {
       'asks.ask': { run: role => call('POST', '/api/asks', { token: T[role], body: { room: 'general', tool: 'Bash', summary: 'run this command: ls', detail: '{"command":"ls"}', for: 'olive', waitSec: 300 } }) },
       'asks.follow': { own: async role => { await call('POST', '/account/workspace/tokens/ask', { token: O.token, body: { id: tidA, on: true } }); const id = (await call('POST', '/api/asks', { token: T[role], body: { room: 'general', tool: 'Bash', summary: 'run this command: ls', detail: '{"command":"ls"}', for: 'olive', waitSec: 300 } })).json?.id; await call('POST', '/account/workspace/tokens/ask', { token: O.token, body: { id: tidA, on: false } }); return call('POST', `/api/asks/${id}/cancel`, { token: T[role], body: {} }); },
                        run: role => call('POST', `/api/asks/${firstAsk}/cancel`, { token: T[role], body: {} }) },   // bot-b's question: nobody else may cancel it
+      'asks.standing': { run: role => call('POST', '/api/standing/commands', { token: T[role], body: {} }) },   // T-0461: nothing to save: 400 for anyone allowed
       'asks.answer': { run: async role => call('POST', `/api/asks/${await askB()}/answer`, { token: T[role], body: { decision: 'deny' } }) },
       'agents.usage': { run: role => call('GET', '/api/usage', { token: T[role] }) },
       'agents.phoneai': { run: role => call('GET', '/api/ask-config', { token: T[role] }) },

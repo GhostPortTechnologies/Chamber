@@ -304,9 +304,9 @@ switch (verb) {                                                               //
     const t = findTicket(pos[1] || fail('revised requires a ticket id'));
     if (!flags.by) fail('revised requires --by');
     if (t.status !== 'proposed') fail(`a new version can only be attached while ${t.id} waits for approval (it is ${t.status})`);   // review 2026-11-13: it used to say "the approval was cleared" on an approved ticket and leave it approved
-    const v = Math.max(2, parseInt(flags.version, 10) || 2), was = t.changes, had = Array.isArray(t.approvals) ? t.approvals.length : 0;
+    const v = Math.max(1, parseInt(flags.version, 10) || 2), was = t.changes,   /* T-0471: 1 = the first change, attached after an approval */ had = Array.isArray(t.approvals) ? t.approvals.length : 0;
     t.updates = Array.isArray(t.updates) ? t.updates : [];
-    t.updates.push({ at: nowISO(), by: flags.by, note: `NEW VERSION ${v} of the change attached${was ? ` after the changes ${was.by} asked for` : ''}${had ? '; the earlier approval was cleared' : ''}` });
+    t.updates.push({ at: nowISO(), by: flags.by, note: v === 1 ? `CHANGE ATTACHED (version 1)${had ? '; the approval given before it was cleared, so every approver sees the code' : ''}` : `NEW VERSION ${v} of the change attached${was ? ` after the changes ${was.by} asked for` : ''}${had ? '; the earlier approval was cleared' : ''}` });
     delete t.changes; t.approvals = [];
     save(data); console.log(`Version ${v} recorded on ${t.id}`); break;
   }

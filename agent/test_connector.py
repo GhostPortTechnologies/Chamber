@@ -379,7 +379,74 @@ reacts = [x[2]["emoji"] for x in seen[n1:] if x[0] == "/api/messages/react"]
 check("closing takes the eyes off and marks the outcome", reacts == ["👀", "✅"], str(reacts))
 n2 = len(seen); rf = m.Run("general", msg); rf.open(); rf.close("(I hit an error)", "failed")
 check("a failed run gets a cross", [x[2]["emoji"] for x in seen[n2:] if x[0] == "/api/messages/react"][-1] == "❌")
-check("the connector reports its version", m.AGENT_VERSION == "3.43.0")
+check("the connector reports its version", m.AGENT_VERSION == "3.44.1")
+# 3.44.0 (T-0430): a message refused only by the hourly limit waits and is answered when the hour frees up
+_now430 = m.time.time(); _cap430 = m.peer_max(); _st430 = {"peer_runs": [_now430 - 60] * _cap430}
+_msg430 = lambda i: {"id": f"q{i}", "username": "pi-claude", "text": f"@{m.ME} please review part {i}", "ts": i, "seq": 100 + i, "type": "message"}
+for _i in range(3): m.peer_later_add(_st430, "general", _msg430(_i), _now430)
+m.peer_later_add(_st430, "general", _msg430(1), _now430)                                          # the same message seen again
+_due0 = m.peer_later_due(_st430, _now430); _left0 = len(_st430["peer_later"])
+_due1 = m.peer_later_due(_st430, _now430 + 3700)
+check("3.44.0 (T-0430): a message refused by the hourly limit waits (once, even when seen again), nothing is released while the hour is full, and all are released oldest first once it frees up",
+      _due0 == {} and _left0 == 3 and [x["id"] for x in _due1.get("general", [])] == ["q0", "q1", "q2"][:min(3, _cap430)] and _st430["peer_later"] == [], str([_due0, _left0, _due1]))
+_st430b = {"peer_runs": []}
+for _i in range(25): m.peer_later_add(_st430b, "general", _msg430(_i), _now430)
+_st430c = {"peer_later": [{"room": "dm:a:b", "id": "old", "at": _now430 - 90000, "m": {"id": "old", "username": "pi-claude", "text": "x", "type": "message"}}]}
+m.peer_later_add(_st430c, "general", _msg430(1), _now430)
+check("3.44.0 (T-0430): at most 20 wait (the oldest stay), and one older than a day is dropped", len(_st430b["peer_later"]) == 20 and _st430b["peer_later"][0]["id"] == "q0" and [x["id"] for x in _st430c["peer_later"]] == ["q1"],
+      str([len(_st430b["peer_later"]), _st430b["peer_later"][0]["id"], [x["id"] for x in _st430c["peer_later"]]]))
+# 3.44.1 (T-0503): the step the main loop runs when it will not answer another agent's message, fed with peer_ok's own words
+import inspect as _inspect503
+_st503 = {"peer_runs": [_now430 - 60] * _cap430}; _saved503 = []
+_keep503 = (m.save_state, m.TRUSTED_AGENTS); m.save_state = lambda s: _saved503.append(len(s.get("peer_later", []))); m.TRUSTED_AGENTS = set(m.TRUSTED_AGENTS) | {"pi-claude"}
+_ok503, _why503 = m.peer_ok(_msg430(7), _st503, _now430)                                          # the hour is full: refused, in peer_ok's own words
+_kept503 = m.peer_refused(_st503, "general", _msg430(7), f"no thread of mine; {_why503}")           # the main loop joins the two reasons this way
+_not503 = (m.peer_refused(_st503, "general", _msg430(8), "no thread of mine; hop cap 4 reached"), m.peer_refused(_st503, "general", _msg430(9), "no thread of mine; not a trusted agent"), m.peer_refused(_st503, "general", _msg430(9), None))
+m.save_state, m.TRUSTED_AGENTS = _keep503
+check("3.44.1 (T-0503): a trusted agent's message that peer_ok refuses because the hour is full goes through the main loop's refusal step and is kept, and the state is saved; a refusal for any other reason keeps nothing",
+      _ok503 is False and _kept503 is True and [x["id"] for x in _st503.get("peer_later", [])] == ["q7"] and _saved503 == [1] and _not503 == (False, False, False), str([_ok503, _why503, _kept503, _st503.get("peer_later"), _saved503, _not503]))
+_src503 = (HERE / "chamber-agent.py").read_text(encoding="utf-8"); _main503 = _inspect503.getsource(m.main)
+# T-0503, second pass (pi-claude's review of 424f7e1d184bce26): the check now reads main() as CODE. Before, it only looked for the
+# three calls as text somewhere in main(), so a call left in a comment, or one in the wrong order, would still have passed.
+import ast as _ast503, textwrap as _tw503
+_tree503 = _ast503.parse(_tw503.dedent(_main503))
+_calls503 = lambda node, name: [n for n in _ast503.walk(node) if isinstance(n, _ast503.Call) and isinstance(n.func, _ast503.Name) and n.func.id == name]
+_rooms503 = [n for n in _ast503.walk(_tree503) if isinstance(n, _ast503.For) and isinstance(n.iter, _ast503.BinOp) and isinstance(n.iter.left, _ast503.Name) and n.iter.left.id == "ROOMS"]   # "for room in ROOMS + dm_rooms": where the rooms are read
+_due503 = _calls503(_tree503, "peer_later_due")
+def _kept_first503(ifn):                                                          # in "if not ok:", peer_refused is a statement of its own and comes before the branch moves on
+    stmts = ifn.body; kept = [i for i, s in enumerate(stmts) if isinstance(s, _ast503.Expr) and isinstance(s.value, _ast503.Call) and getattr(s.value.func, "id", "") == "peer_refused" and [getattr(a, "id", "") for a in s.value.args] == ["state", "room", "m", "why"]]
+    cont = [i for i, s in enumerate(stmts) if isinstance(s, _ast503.Continue)]
+    return bool(kept) and bool(cont) and kept[0] < cont[0]
+_notok503 = [n for n in (_ast503.walk(_rooms503[0]) if len(_rooms503) == 1 else []) if isinstance(n, _ast503.If) and isinstance(n.test, _ast503.UnaryOp) and isinstance(n.test.op, _ast503.Not) and getattr(n.test.operand, "id", "") == "ok"]
+# T-0503, third pass: every "if not ok:" branch in the loop over the rooms keeps the message, and the release is a statement
+# of the block that holds that loop, before it: alone, or under "if state.get('peer_later'):" only.
+def _body_of503(tree, node):   # the statements that hold this node directly
+    for p in _ast503.walk(tree):
+        for f in ("body", "orelse", "finalbody"):
+            b = getattr(p, f, None)
+            if isinstance(b, list) and any(x is node for x in b): return b
+    return []
+def _holds503(stmt, call): return any(n is call for n in _ast503.walk(stmt))
+def _direct503(stmt, call):   # the statement itself makes the call: not the body of a loop, a "with" or a branch
+    if isinstance(stmt, _ast503.For): return any(n is call for n in _ast503.walk(stmt.iter))
+    return isinstance(stmt, (_ast503.Expr, _ast503.Assign, _ast503.AugAssign, _ast503.AnnAssign)) and _holds503(stmt, call)
+def _released_before503():
+    if len(_rooms503) != 1 or len(_due503) != 1: return False
+    body = _body_of503(_tree503, _rooms503[0]); at = next((i for i, s in enumerate(body) if s is _rooms503[0]), 0)
+    for s in body[:at]:
+        if not _holds503(s, _due503[0]): continue
+        if isinstance(s, _ast503.If): return _ast503.unparse(s.test) == "state.get('peer_later')" and any(_direct503(x, _due503[0]) for x in s.body)
+        return _direct503(s, _due503[0])
+    return False
+_order503 = [len(_rooms503) == 1, _released_before503(), bool(_notok503) and all(_kept_first503(n) for n in _notok503), len(_rooms503) == 1 and len(_calls503(_rooms503[0], "peer_hour_full")) >= 1]
+check("3.44.1 (T-0503): the words for the hourly limit are written once (PEER_HOUR_WHY) and peer_ok uses them; and in main(), read as code and not as text: the kept messages are released (peer_later_due) by a statement of the block that holds the loop over the rooms, before that loop and under no condition but 'are any kept', and inside that loop every branch for an agent message that is not answered calls peer_refused(state, room, m, why) before it moves on, and asks peer_hour_full for the once-an-hour note",
+      _src503.count("answers to agents an hour") == 1 and m.PEER_HOUR_WHY in _why503 and "{PEER_HOUR_WHY}" in _inspect503.getsource(m.peer_ok) and "PEER_HOUR_WHY" not in _main503 and all(_order503), str([_src503.count("answers to agents an hour"), _order503]))
+# T-0457 (3.44.0): where a direct-message room seen for the first time is read from
+_msgs457 = [{"seq": 7, "ts": 1_000_000}, {"seq": 8, "ts": 2_000_500}, {"seq": 9, "ts": 2_001_000}]
+_get457 = lambda room, since_ms: _msgs457
+check("3.44.0 (T-0457): a new DM is read from the first message written after the connector last ran (so a DM's first message is answered)", m.dm_start("dm:alice:bot", 2000.0, _get457) == 7)
+check("3.44.0 (T-0457): a DM with nothing newer, any other room, and a connector with no time at all still start at the end (T-0086: no old backlog)",
+      m.dm_start("dm:alice:bot", 3000.0, _get457) is None and m.dm_start("general", 2000.0, _get457) is None and m.dm_start("dm:alice:bot", 0, _get457) is None)
 # ── 3.17.0: T-0165 files from the Files tab, T-0166 dated history, T-0167 digest from the activity record
 import time
 _api0 = m.api

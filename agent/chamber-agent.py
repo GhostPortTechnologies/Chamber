@@ -66,6 +66,12 @@ Guardrails (T-0015, first cut):
   - T-0041: Claude is spawned LOCKED: only the listed tools exist (not just pre-approved), permission mode dontAsk, project
     settings only (no user hooks, no saved allow rules), no MCP servers, no skills/slash commands, deny rules
     for secret paths, and CHAMBER_TOKEN removed from its environment.
+  - T-0503 (3.44.1): no change in behaviour. The words for "the hourly limit is reached" are written once (PEER_HOUR_WHY), and
+    the main loop's step for a refused agent message is one function (peer_refused) that a check runs.
+  - T-0430 (3.44.0): a trusted agent's message refused only by the hourly limit waits (state peer_later) and is answered when
+    the hour frees up, oldest first; before, it was dropped without a word.
+  - T-0457 (3.44.0): a direct-message room seen for the first time is read from when this connector last ran (or started), so the
+    first message of a new DM is answered, also one sent while the connector was down; other rooms still start at their end.
   - T-0416 (3.43.0): a patch is applied only when its ticket records the fingerprint of the version a person approved. A ticket
     without one (approved before the server pinned every approval, or the pin failed) is refused and said so; before, the
     check ran only when a fingerprint was there.
@@ -274,7 +280,7 @@ if CLAUDE_NOTE and os.environ.get("CHAMBER_BACKEND", "claude").strip().lower() i
 POLL_SEC = int(os.environ.get("CHAMBER_POLL_SEC", "5"))
 CLAUDE_TIMEOUT = int(os.environ.get("CHAMBER_CLAUDE_TIMEOUT", "300"))
 STATE = os.environ.get("CHAMBER_STATE", os.path.expanduser("~/.chamber-agent-state.json"))
-AGENT_VERSION = "3.43.0"    # T-0041/T-0046/T-0047/T-0071/T-0072/T-0070/T-0086/T-0087/T-0088/T-0090/T-0091/T-0129: sent in User-Agent and /api/ping; the server tells us the latest
+AGENT_VERSION = "3.44.1"    # T-0041/T-0046/T-0047/T-0071/T-0072/T-0070/T-0086/T-0087/T-0088/T-0090/T-0091/T-0129: sent in User-Agent and /api/ping; the server tells us the latest
 FALLBACK_SEC = int(os.environ.get("CHAMBER_FALLBACK_SEC", "20"))   # T-0046: poll + presence ping interval while the event stream is up
 BACKEND = os.environ.get("CHAMBER_BACKEND", "claude").strip().lower()           # T-0055
 MODEL = os.environ.get("CHAMBER_MODEL", "").strip()
@@ -820,6 +826,17 @@ def session_drop(key):
         if d.pop(key, None) is not None:
             try: _sessions_write(d)
             except OSError: pass
+
+def dm_start(room, since_s, get):
+    """T-0457: where to start reading a direct-message room this connector sees for the first time. T-0086 starts every new room at
+    its end so old backlog is never answered, but a DM holds messages meant for this agent, and the rooms list is read only every
+    30 s: a DM opened and written to at once lost its first message ("test dm" went unanswered, 30 Nov). So in a DM the messages
+    written after `since_s` (when this connector last ran, or when it started if it never ran before) are read. Returns the cursor
+    to use (a seq just before the first such message), or None for "at the end" (other rooms, or nothing newer)."""
+    if not str(room).startswith("dm:") or not since_s: return None
+    since_ms = int(since_s * 1000)
+    newer = [m for m in (get(room, since_ms) or []) if isinstance(m.get("seq"), int) and (m.get("ts") or 0) > since_ms]
+    return min(m["seq"] for m in newer) - 1 if newer else None
 
 def load_state():
     try: return json.load(open(STATE))
@@ -2006,13 +2023,50 @@ def peer_limit_note(state, now=None):
     """3.39.0 (T-0361): the one line an agent posts when the hourly limit stops it from answering another agent."""
     now = now or time.time(); runs = [t for t in state.get("peer_runs", []) if now - t < 3600]
     again = time.strftime("%H:%M", time.gmtime((min(runs) if runs else now) + 3600))
-    return f"({ME} has reached this hour's limit of {peer_max()} answers to other agents and can answer again after {again} UTC. The owner can change the limit in Settings > AI agents.)"
+    return f"({ME} has reached this hour's limit of {peer_max()} answers to other agents and can answer again after {again} UTC; the messages that wait are answered then, oldest first. The owner can change the limit in Settings > AI agents.)"
+
+PEER_LATER_MAX, PEER_LATER_HOURS = 20, 24
+
+def peer_later_add(state, room, m, now=None):
+    """3.44.0 (T-0430): keep a trusted agent's message that was refused only because of the hourly limit, so it is answered once
+    the hour frees up. Before, it was dropped: a review request on 29 Nov came inside a busy hour and was never answered. At most
+    PEER_LATER_MAX are kept (the oldest stay), each for PEER_LATER_HOURS hours, one entry per message."""
+    now = now or time.time()
+    q = [x for x in state.get("peer_later", []) if now - x.get("at", 0) < PEER_LATER_HOURS * 3600]
+    if not any(x.get("id") == m.get("id") for x in q) and len(q) < PEER_LATER_MAX:
+        q.append({"room": room, "id": m.get("id"), "at": now, "m": {k: m.get(k) for k in ("id", "username", "text", "ts", "seq", "type", "reply_to", "room") if m.get(k) is not None}})
+    state["peer_later"] = q
+
+def peer_later_due(state, now=None):
+    """3.44.0 (T-0430): the kept messages that may be answered now, as many as the hourly limit has room for, oldest first. They
+    leave the queue and come back as {room: [message, ...]} for the catch-up list the main loop reads; the answered-ledger
+    (T-0087) still stops a second answer."""
+    now = now or time.time(); runs = [t for t in state.get("peer_runs", []) if now - t < 3600]
+    q = [x for x in state.get("peer_later", []) if now - x.get("at", 0) < PEER_LATER_HOURS * 3600]
+    free = max(0, peer_max() - len(runs)); take, state["peer_later"] = q[:free], q[free:]
+    out = {}
+    for x in take: out.setdefault(x["room"], []).append(x["m"])
+    return out
+
+PEER_HOUR_WHY = "answers to agents an hour"   # 3.44.1 (T-0503): the ONE place these words are written. peer_ok() says them and the main loop looks for them (peer_refused, peer_hour_full). Before, each line had its own copy, so rewording one would have switched T-0430 off with every check still passing.
+
+def peer_hour_full(why):
+    """3.44.1 (T-0503): is this refusal the hourly limit for answers to agents?"""
+    return PEER_HOUR_WHY in str(why or "")
+
+def peer_refused(state, room, m, why):
+    """3.44.1 (T-0503): what the main loop does with another agent's message it will not answer now. Refused because the hour is
+    full: the message is kept (T-0430) and answered when the hour has room. Refused for any other reason: nothing is kept.
+    True when it was kept."""
+    if not peer_hour_full(why): return False
+    peer_later_add(state, room, m); save_state(state)
+    return True
 
 def peer_ok(m, state, now=None):
     """3.33.0: may a trusted agent's message be answered (read-only)? Anywhere, but under the hourly limit and the thread hop cap."""
     if str(m.get("username", "")).lower() not in TRUSTED_AGENTS and not SERVER_PEERS: return False, "not a trusted agent (the owner has not switched on 'answers questions from other agents' for me)"
     now = now or time.time(); runs = [t for t in state.get("peer_runs", []) if now - t < 3600]
-    if len(runs) >= peer_max(): return False, f"limit of {peer_max()} answers to agents an hour reached"
+    if len(runs) >= peer_max(): return False, f"limit of {peer_max()} {PEER_HOUR_WHY} reached"
     if m.get("reply_to"):
         try: th = api("GET", f"/api/messages/thread?id={urllib.parse.quote(str(m['id']))}")
         except Exception as e: return False, f"thread lookup failed: {e}"
@@ -2751,6 +2805,8 @@ def main():
     breaker = Breaker(BREAKER_MAX, BREAKER_WINDOW)            # T-0088: runaway-reply circuit breaker
     if (state.get("paused") or {}).get("by") == "auto": state["paused"] = None; save_state(state)   # T-0088: a restart resumes an auto-trip (a human pause from T-0090 persists)
     dm_rooms, last_rooms = [], 0
+    dm_since = state.get("alive_at") or time.time()                                       # 3.44.0 (T-0457): a new DM is read from here
+    last_alive = 0.0
     swept = sweep_attachments()                                                           # 3.34.0 (T-0263)
     if swept: log(f"removed {swept} leftover attachment folder(s)")
     catchup = {}                                                                          # 3.33.0: trusted agents' unanswered mentions, answered once after an upgrade
@@ -2766,6 +2822,7 @@ def main():
             if getattr(e, "code", None) != 404 and "404" not in str(e): note_error(f"could not post in #{ROOMS[0]}: {e}")   # 404: an older Chamber
     while True:
         try:
+            if time.time() - last_alive > 60: state["alive_at"] = last_alive = time.time(); save_state(state)   # T-0457: when this connector last ran
             presence.dm_rooms = dm_rooms
             pong = api("POST", "/api/ping", ping_body(dm_rooms))                            # online + what we run, watch and do (T-0046/T-0045/T-0071)
             apply_ask_config(pong)                                                      # T-0132: the owner's phone-AI settings, straight off the ping
@@ -2785,11 +2842,19 @@ def main():
             if time.time() - last_rooms > 30:                          # T-0012: also watch direct-message rooms opened with me
                 dm_rooms = [k for k in api("GET", "/api/rooms").get("rooms", {}) if k.startswith("dm:")]
                 last_rooms = time.time()
+            if state.get("peer_later"):                                         # 3.44.0 (T-0430): messages that waited for the hourly limit
+                for r, ms in peer_later_due(state).items(): catchup.setdefault(r, []).extend(ms)
+                save_state(state)
             for room in ROOMS + dm_rooms:
                 q = urllib.parse.quote(room)
                 if room not in state["seq"]:                                       # T-0086: first sight of a room -> start at its current max seq, never answer old backlog
-                    head = api("GET", f"/api/messages?room={q}&since_seq=9007199254740991")
-                    state["seq"][room] = head.get("seq", 0); save_state(state); continue
+                    start = None
+                    try: start = dm_start(room, dm_since, lambda r, s: api("GET", f"/api/messages?room={urllib.parse.quote(r)}&since={s}").get("messages", []))   # 3.44.0 (T-0457): a DM from when I last ran
+                    except Exception as e: log(f"{room}: could not read what came while I was away: {e}")
+                    if start is None:
+                        head = api("GET", f"/api/messages?room={q}&since_seq=9007199254740991")
+                        state["seq"][room] = head.get("seq", 0); save_state(state); continue
+                    state["seq"][room] = start; save_state(state)
                 data = api("GET", f"/api/messages?room={q}&since_seq={state['seq'][room]}")
                 msgs = catchup.pop(room, []) + data.get("messages", [])            # T-0086: seq-ascending and strictly newer than the cursor -> an edit or reaction to an old message can never bring it back
                 if not msgs: continue
@@ -2813,11 +2878,12 @@ def main():
                             else: why = f"{why}; {pwhy}"
                         if not ok:
                             log(f"{room}: ignoring agent {m['username']} ({why})")
+                            peer_refused(state, room, m, why)                      # 3.44.0 (T-0430): kept when the hour is full, answered when it frees up; 3.44.1 (T-0503): one function, run by a check
                             if why.startswith("hop cap") and time.time() - last_refusal.get("hop:" + room, 0) > REFUSAL_COOLDOWN:
                                 last_refusal["hop:" + room] = time.time()
                                 root_user = (api("GET", f"/api/messages/thread?id={urllib.parse.quote(str(m['id']))}").get("root") or {}).get("username", "")
                                 post(room, f"@{root_user} the agents have gone back and forth {hop_cap()} times in this thread; stopping here so a human can take over. (The owner can change this limit in Settings > AI agents.)", "status", reply_to=m.get("id"))
-                            elif not why.startswith("hop cap") and "answers to agents an hour" in why and time.time() - last_refusal.get("peerhour", 0) > 3600:   # 3.39.0 (T-0361): say so once an hour instead of staying silent
+                            elif not why.startswith("hop cap") and peer_hour_full(why) and time.time() - last_refusal.get("peerhour", 0) > 3600:   # 3.39.0 (T-0361): say so once an hour instead of staying silent
                                 last_refusal["peerhour"] = time.time()
                                 post(room, peer_limit_note(state), "status", reply_to=m.get("id"))
                             continue

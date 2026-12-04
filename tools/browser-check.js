@@ -30,6 +30,7 @@ const PUBLIC = [   // [path, text that must be on screen, selectors that must be
   ['/signup', /Create account/i, ['#su-email', '#su-user', '#su-pass', 'button[type=submit]:visible']],
   ['/forgot', /./, ['input:visible']],
   ['/demo', /./, ['#play']],
+  ['/tutorial', /Practice with sample data/, ['#rail', '#box', '#showme']],   // T-0452
   ['/help', /./, []], ['/help/api', /./, []], ['/compare', /Chamber compared/i, []], ['/download', /Run Chamber on your own computer/i, ['h1', 'pre.cmd']], ['/terms', /There is no free trial/, []], ['/privacy', /./, []], ['/refunds', /Free plan/, []],   // T-0394: no trial any more
 ];
 
@@ -96,6 +97,77 @@ async function run(size) {
         good.rows >= 8 && good.bad === 0 && /All \d+ entries match/.test(good.v) && edited.bad >= 1 && /Check failed at entry #\d+: its content/.test(edited.v) && /Check failed at entry #\d+: it no longer matches the entry before/.test(hidden)
         && /only a person can approve a ticket; an agent cannot/.test(chat) && /close note needs CHECK:/.test(chat) && fit, JSON.stringify({ good, edited, hidden: hidden.slice(0, 120), fit }));
       await shot('demo-end');
+    });
+    if (p === '/tutorial') await step('tutorial: every lesson can be done', async () => {   // T-0452: by hand where a person types or decides, with Show me for the rest
+      await page.goto(BASE + '/tutorial?speed=50', { waitUntil: 'networkidle' });
+      const next = async () => { await page.locator('#next').waitFor(); await page.click('#next'); };
+      const hadTheme = await page.evaluate(() => { try { return localStorage.getItem('chamber-theme'); } catch { return null; } });   // lesson 9 stores the theme: put back as found, also when the step fails
+      try { await shot('tutorial-start');
+      await page.fill('#box', 'Hello **team**'); await page.press('#box', 'Enter'); await page.locator('#next').waitFor();                                   // 1: write
+      const bold = await page.evaluate(() => !!document.querySelector('#chat .m .body strong, #chat .m .body b')); await page.click('#next');
+      await page.type('#box', '@ser'); await page.locator('#menu button', { hasText: '@server-agent' }).waitFor(); await page.press('#box', 'Enter');          // 2: the @ menu picks, Enter then sends
+      const picked = await page.inputValue('#box'); await page.type('#box', 'when does our certificate run out?'); await page.press('#box', 'Enter'); await next();
+      for (let n = 3; n <= 5; n++) { await page.click('#showme'); await next(); }                                                                           // 3 thread and reaction, 4 search, 5 file
+      const mid = await page.evaluate(() => ({ replies: document.querySelector('#chat .replies')?.textContent || '', rx: document.querySelectorAll('#chat .rx span').length, files: document.querySelectorAll('#fl-list .card').length }));
+      await page.locator('#choice button', { hasText: 'Paste a made-up key' }).click(); const key = (await page.inputValue('#box')).split(' ').pop();          // 6: a key is caught before it is sent
+      await page.click('#send'); await page.locator('#guard:not([hidden])').waitFor(); await shot('tutorial-key'); const found = await page.locator('#guard-list').innerText();
+      await page.locator('#guard button', { hasText: 'Redact and send' }).click(); await page.locator('#next').waitFor(); const chat6 = await page.locator('#chat').innerText(); await page.click('#next');
+      await page.fill('#box', '/ticket Fix the year in the footer'); await page.press('#box', 'Enter'); await page.click('#tk-approve'); await page.locator('#ask-allow').waitFor(); await shot('tutorial-ask'); await page.click('#ask-allow');   // 7: propose, approve, allow once, looks good
+      await page.locator('#tabs button[data-v="reviews"] .dot').waitFor(); await page.click('#tabs button[data-v="reviews"]'); const note = await page.locator('#rv-list .closenote').innerText(); await shot('tutorial-review'); await page.click('#rv-good'); await next();
+      await page.click('#tabs button[data-v="tasks"]'); await page.click('#task-1'); await next();                                                          // 8: a task
+      const before = await page.evaluate(() => document.documentElement.dataset.theme), other = before === 'light' ? 'Dark' : 'Light';                       // 9: the theme, then put back as it was
+      await page.click('#gear'); await page.locator('#themes button', { hasText: other }).click(); await page.locator('#next').waitFor(); const changed = await page.evaluate(() => document.documentElement.dataset.theme);
+      await page.locator(`#themes button[data-t="${before}"]`).click(); await page.click('#theme-close'); await page.click('#next');
+      const end = await page.evaluate(() => ({ st: window.ChamberTutorial.state(), n: document.getElementById('st-n').textContent, t: document.getElementById('st-t').textContent, fit: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1 }));
+      check(`${size}: tutorial: all nine lessons can be done: a message is written and its bold is drawn by the app's renderer; the agent is picked from the @ menu and answers; a thread reply and a reaction; a search with from:; a file; a made-up key is caught, named and redacted before it is sent, and the key itself never reaches the room; a ticket goes from /ticket through Approve, Allow once and Looks good, with the agent's note; a task is ticked; the theme changes and is put back; fits the screen (T-0452)`,
+        bold && picked === '@server-agent ' && /1 reply/.test(mid.replies) && mid.rx >= 1 && mid.files === 1 && /Stripe key/.test(found) && /\[redacted Stripe key/.test(chat6) && key.length > 20 && !chat6.includes(key) && /CHECK:[\s\S]*RESULT:[\s\S]*FAIL-IF:/.test(note)
+        && changed !== before && end.st.theme === before && end.st.done.length === 9 && end.st.ticket === 'checked' && end.st.task === true && /9 of 9 lessons done/.test(end.n) && /daily core of Chamber/.test(end.t) && end.fit,
+        JSON.stringify({ end, before, changed, note: note.slice(0, 60), bold, picked, mid, found, chat6: chat6.slice(-120) }));
+      await shot('tutorial-end');
+      } finally { await page.evaluate(h => { try { if (h === null) localStorage.removeItem('chamber-theme'); else localStorage.setItem('chamber-theme', h); } catch {} }, hadTheme).catch(() => {}); }
+    });
+    if (p === '/tutorial') await step('tutorial: a ticket keeps to its own steps, and Show me always has a next one', async () => {   // T-0452: the faults the reviews found
+      const st = () => page.evaluate(() => window.ChamberTutorial.state()), txt = id => page.evaluate(i => document.getElementById(i).textContent, id), go = n => page.evaluate(i => window.ChamberTutorial.go(i), n);
+      const hadTheme = await page.evaluate(() => { try { return localStorage.getItem('chamber-theme'); } catch { return null; } });
+      try { await page.goto(BASE + '/tutorial?speed=50&lesson=7', { waitUntil: 'networkidle' });
+      // 1. a second /ticket in the same instant as Approve
+      await page.fill('#box', '/ticket First job'); await page.press('#box', 'Enter'); await page.locator('#tk-approve').waitFor();
+      await page.evaluate(() => { document.getElementById('tk-approve').click(); document.getElementById('box').value = '/ticket Second job'; document.getElementById('send').click(); });
+      await page.locator('#ask-allow').waitFor(); const one = { st: await st(), card: await txt('tk-list'), bar: await txt('askbar'), chat: await txt('chat') };
+      // 1b. Start over in the same instant as Approve
+      await page.click('#restart'); await go(7);
+      await page.fill('#box', '/ticket Gone in a moment'); await page.press('#box', 'Enter'); await page.locator('#tk-approve').waitFor();
+      await page.evaluate(() => { document.getElementById('tk-approve').click(); document.getElementById('restart').click(); }); await sleep(400);
+      const fresh = { st: await st(), bar: await page.evaluate(() => document.getElementById('askbar').hidden), agent: await page.locator('#chat .u.ai').count() };
+      // 2. Reject, then Show me
+      await go(7); await page.fill('#box', '/ticket Not this one'); await page.press('#box', 'Enter'); await page.locator('#tk-list button', { hasText: 'Reject' }).click();
+      const said = await txt('st-t'); await shot('tutorial-rejected'); await page.click('#showme'); await page.waitForFunction(() => { const s = window.ChamberTutorial.state(); return s.ticketId === 'T-0102' && s.ticket === 'proposed'; });
+      // 2b. another lesson while the agent works
+      await page.click('#showme'); await go(8); await page.locator('#ask-allow').waitFor(); await go(7); const back = await txt('st-t');
+      await page.click('#showme'); await page.locator('#tabs button[data-v="reviews"] .dot').waitFor(); await page.click('#showme'); await page.locator('#next').waitFor(); const seven = await st();
+      // 3. a box ticked before its lesson
+      await page.click('#tabs button[data-v="tasks"]'); await page.click('#task-1'); const early = (await st()).task; await page.click('#next'); const empty = !(await page.isChecked('#task-1'));
+      await page.click('#showme'); await page.locator('#next').waitFor(); const eight = await st(); await go(7); await go(8); const kept = await page.isChecked('#task-1');   // a done lesson keeps its tick
+      // lesson 9: Show me keeps the theme
+      await page.click('#next'); const themeBefore = await page.evaluate(() => document.documentElement.dataset.theme); await page.click('#showme'); await page.locator('#next').waitFor();
+      const themeAfter = await page.evaluate(() => document.documentElement.dataset.theme), nine = await st(); await page.click('#theme-close');
+      // dates
+      const find = async q => { await page.fill('#search', q); await page.press('#search', 'Enter'); return txt('results'); };
+      const found = [await find('after:2000-01-01'), await find('before:2000-01-01'), await find('after:soon'), await find('before:2026-13-45'), await find('after:2026-02-30')];
+      // Show me in the lessons not pressed yet (3-5 in the step before, 7-9 above)
+      for (const n of [1, 2, 6]) { await go(n); await page.click('#showme'); await page.locator('#next').waitFor(); } const rest = (await st()).done;
+      await go(3); await page.locator('#chat .acts button[data-a="reply"]').last().click(); await page.locator('#thread:not([hidden])').waitFor();   // phone: the lesson box stays readable over an open thread
+      const onTop = await page.evaluate(() => { const s = document.querySelector('.step'), p = document.getElementById('thread').closest('.pane'); window.scrollTo(0, window.scrollY + p.getBoundingClientRect().top - s.getBoundingClientRect().height / 4);
+        const r = s.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return getComputedStyle(s).position !== 'sticky' || !!(e && e.closest('.step')); });
+      await shot('tutorial-thread'); await page.evaluate(() => { document.getElementById('th-close').click(); window.scrollTo(0, 0); });   // Close may lie under the lesson box
+      check(`${size}: tutorial: a second /ticket sent in the same instant as Approve is refused and the agent's question is about the approved ticket; after Start over none of a ticket's steps lands in the fresh room; after Reject the step says so and Show me starts a fresh ticket; the agent's steps still come when the visitor looks at another lesson, and the lesson says where the ticket stands on return; a box ticked early is empty when its lesson starts, Show me ticks it, and the tick stays when the visitor comes back to the finished lesson; Show me in the last lesson leaves the theme as it is; before: and after: filter and a date that is no day of the calendar finds nothing; Show me does every lesson; and on a narrow screen the lesson box stays readable over an open thread (T-0452)`,
+        one.st.ticketId === 'T-0101' && one.st.ticket === 'progress' && /First job/.test(one.card) && !/Second job/.test(one.card) && /T-0101/.test(one.bar) && /One ticket at a time/.test(one.chat) && !/T-0102/.test(one.chat)
+        && fresh.st.ticket === null && fresh.st.msgs === 1 && fresh.bar === true && fresh.agent === 0
+        && /rejected T-0101/.test(said) && /asks first/.test(back) && seven.done.includes(7) && seven.ticket === 'checked' && seven.ticketId === 'T-0102'
+        && early === true && empty && eight.done.includes(8) && eight.task === true && kept && themeAfter === themeBefore && nine.done.includes(9)
+        && /#general · \d+ message/.test(found[0]) && /Nothing found/.test(found[1]) && /Nothing found/.test(found[2]) && /Nothing found/.test(found[3]) && /Nothing found/.test(found[4]) && [1, 2, 6, 7, 8, 9].every(n => rest.includes(n)) && onTop,
+        JSON.stringify({ one: { st: one.st, card: one.card.slice(0, 60), bar: one.bar.slice(0, 50), chat: one.chat.slice(-90) }, fresh, said: said.slice(0, 50), back: back.slice(0, 50), seven, early, empty, kept, eight, themeBefore, themeAfter, found: found.map(f => f.slice(0, 30)), rest, onTop }));
+      } finally { await page.evaluate(h => { try { if (h === null) localStorage.removeItem('chamber-theme'); else localStorage.setItem('chamber-theme', h); } catch {} }, hadTheme).catch(() => {}); }
     });
     clean(p);
   }
@@ -228,6 +300,52 @@ async function run(size) {
         check(`${size}: folders: the owner gets rename and delete on a folder of shared files; a member does not (T-0244)`, setup.moved === 200 && ownerSees && !memberSees && !errs2.length, JSON.stringify({ moved: setup.moved, ownerSees, memberSees, errs2 }));
       } finally { await ctx2.close(); }
       await page.evaluate(() => openFolder('')); await page.click('.tab[data-view="chat"]'); await sleep(200);
+    });
+    await step('settings: an admin sees the agent keys that were switched off when their maker left, and keeps one', async () => {   // T-0487
+      const invite = await page.evaluate(async () => (await (await fetch('/account/workspace')).json()).inviteUrl);
+      const sfx = `${size.slice(0, 1)}${Date.now().toString(36)}`, mk = 'mk' + sfx, ad = 'ad' + sfx;
+      const join = async (pX, u) => {                                   // through the invite link and the form, then the confirm link from the server log
+        await pX.goto(invite, { waitUntil: 'networkidle' });
+        await pX.fill('#su-email', `${u}@test.invalid`); await pX.fill('#su-user', u); await pX.fill('#su-pass', 'browser-check-password'); await pX.click('button[type=submit]:visible');
+        await pX.waitForFunction(() => !document.querySelector('#su-email')?.offsetParent, null, { timeout: 12000 });
+        let link = null; for (let i = 0; i < 40 && !link; i++) { link = (fs.readFileSync(LOG, 'utf8').match(new RegExp(`verify link for ${u}: (\\S+)`)) || [])[1]; if (!link) await sleep(150); }
+        if (!link) throw new Error('no confirm link in the server log for ' + u);
+        await pX.goto(link, { waitUntil: 'networkidle' });
+      };
+      const post = (pg, url, body) => pg.evaluate(async ([url, body]) => { const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); let j = {}; try { j = await r.json(); } catch {} return { status: r.status, json: j }; }, [url, body]);
+      const keyWorks = async t => (await fetch(BASE + '/api/me', { headers: { Authorization: 'Bearer ' + t } })).status;      // asked from outside the browser: no cookie rides along
+      const ctxM = await browser.newContext(SIZES[size]), pM = await ctxM.newPage(); pM.setDefaultTimeout(12000);
+      const ctxA = await browser.newContext(SIZES[size]), pA = await ctxA.newPage(); pA.setDefaultTimeout(12000); const errsA = []; pA.on('pageerror', e => errsA.push(e.message));
+      let keyId = null, pairId = null;                                // the keys this step makes: revoked at the end, so the workspace keeps the number of agents it had (the next steps make their own)
+      try {
+        await join(pM, mk); await join(pA, ad);
+        const roles = [await post(page, '/account/workspace/role', { username: mk, role: 'admin' }), await post(page, '/account/workspace/role', { username: ad, role: 'admin' })];
+        const key = await post(pM, '/account/workspace/tokens', { name: 'Maker bot', username: 'bot' + sfx }); keyId = key.json.id || null;
+        const code = await post(pM, '/account/pair/start', {});                                                        // a second key, paired with a code: nobody ever saw it, so it must carry no warning
+        const pair = await post(pM, '/account/workspace/pair', { code: code.json.code, name: 'Paired key', username: 'pair' + sfx }); pairId = pair.json.id || null;
+        const pairTok = await pM.evaluate(async t => { try { return (await (await fetch('/account/pair/status?pollToken=' + encodeURIComponent(t))).json()).token || ''; } catch { return ''; } }, code.json.pollToken || '');   // the device's side: it collects its key once
+        const pairBefore = await keyWorks(pairTok);
+        const before = await keyWorks(key.json.token);
+        const removed = await post(page, '/account/workspace/remove', { username: mk });
+        const dead = await keyWorks(key.json.token), pairDead = await keyWorks(pairTok);                               // the paired key is asked itself, not only read off the page
+        await page.goto(BASE + '/settings', { waitUntil: 'networkidle' }); await page.evaluate(() => { location.hash = 'ai'; });      // the owner's own list (T-0500)
+        const ownRow = page.locator('#tok-list .row-item', { hasText: 'bot' + sfx }); await ownRow.locator('[data-tok-keep]').waitFor({ timeout: 10000 });
+        const ownText = await ownRow.innerText(), ownPaired = await page.locator('#tok-list .row-item', { hasText: 'pair' + sfx }).innerText();
+        await page.goto(BASE + '/app', { waitUntil: 'networkidle' });
+        await pA.goto(BASE + '/settings', { waitUntil: 'networkidle' }); await pA.evaluate(() => { location.hash = 'rules'; });
+        const hand = pA.locator('#auto-offkeys .row-item', { hasText: 'Maker bot' }), btn = hand.locator('[data-offkey-keep]'); await btn.waitFor({ timeout: 10000 }); await btn.scrollIntoViewIfNeeded();
+        const row = await hand.innerText(), paired = await pA.locator('#auto-offkeys .row-item', { hasText: 'Paired key' }).innerText();
+        const fit = await pA.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
+        try { await pA.screenshot({ path: path.join(OUT, `${size}-admin-switched-off-keys.png`) }); } catch {}
+        await btn.click(); await pA.locator('#auto-offkeys-msg', { hasText: /Kept/ }).waitFor({ timeout: 10000 });
+        await hand.waitFor({ state: 'detached', timeout: 8000 });                                                      // the kept key's line goes; the paired key's line stays
+        const pairedStill = await pA.locator('#auto-offkeys .row-item', { hasText: 'Paired key' }).count();
+        const alive = await keyWorks(key.json.token), pairStillDead = await keyWorks(pairTok);                          // keeping the hand-made key does not bring the paired one back
+        const tidy = await post(page, '/account/workspace/remove', { username: ad });       // the workspace ends this step with the people it had
+        check(`${size}: an admin finds an agent key that was switched off when its maker was removed under Settings, Automation, with the maker's name; Keep it makes the key work again and the line goes away (T-0487); for a key made by hand both lists first say the person who left may still have a copy, and for a paired key, which nobody ever saw, neither list says it; the paired key itself works before its maker is removed, not after, and not after the other key is kept (T-0500)`,
+          roles.every(r => r.status === 200) && key.status === 200 && before === 200 && removed.status === 200 && dead === 401 && row.includes('Maker bot') && row.includes(mk) && /may still have a copy of it/.test(row) && /Only the owner can remove an agent/.test(row) && /may still have a copy of it/.test(ownText) && /Keep it/.test(ownText) && pair.status === 200 && /Switched off when/.test(paired) && /Keep it/.test(paired) && !/may still have a copy/.test(paired) && !/may still have a copy/.test(ownPaired) && /Keep it/.test(ownPaired) && pairedStill === 1 && pairBefore === 200 && pairDead === 401 && pairStillDead === 401 && alive === 200 && fit.sw <= fit.cw + 1 && !errsA.length && tidy.status === 200,
+          JSON.stringify({ pairKey: [pairBefore, pairDead, pairStillDead], pair: [pair.status, pair.json.error], paired: paired.slice(0, 200), ownPaired: ownPaired.slice(0, 200), pairedStill, ownText: ownText.slice(0, 260), roles: roles.map(r => [r.status, r.json.error]), key: [key.status, key.json.error], before, removed: [removed.status, removed.json.error], dead, row: row.slice(0, 160), alive, fit, errsA, tidy: tidy.status }));
+      } finally { for (const id of [keyId, pairId]) { try { if (id) await post(page, '/account/workspace/tokens/revoke', { id }); } catch {} } await ctxM.close(); await ctxA.close(); }
     });
     for (const v of ['tickets', 'reviews', 'tasks', 'files', 'activity', 'code', 'chat']) await step(`${v} tab`, async () => {
       await page.click(`.tab[data-view="${v}"]`); await page.waitForSelector(`#${v}-view.active`, { state: 'visible' });
@@ -715,7 +833,7 @@ async function run(size) {
         await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
         await p3.goto(LB + '/login', { waitUntil: 'networkidle' }); await p3.fill('#li-email', email); await p3.fill('#li-pass', pw); await p3.click('button[type=submit]:visible');
         await p3.waitForURL(u => !/\/login/.test(String(u)), { timeout: 15000 }); await p3.goto(LB + '/billing', { waitUntil: 'networkidle' }); await p3.evaluate(() => { location.hash = 'you'; });
-        await p3.locator('#pk-box').waitFor(); await p3.locator('#pk-box').scrollIntoViewIfNeeded(); await p3.fill('#pk-name', 'Check key'); await p3.click('#pk-add');
+        await p3.locator('#pk-box').waitFor(); await p3.locator('#pk-box').scrollIntoViewIfNeeded(); await p3.fill('#pk-name', 'Check key'); await p3.fill('#pk-add-pw', pw); await p3.click('#pk-add');   /* T-0473 */
         await p3.locator('#pk-msg', { hasText: /Passkey added/ }).waitFor(); const listed = await p3.locator('#pk-list').innerText();
         try { await p3.screenshot({ path: path.join(OUT, `${size}-passkeys.png`) }); } catch {}
         await p3.goto(LB + '/app', { waitUntil: 'networkidle' }); await p3.evaluate(() => window.ChamberScreenLock.lockNow());
@@ -1027,21 +1145,50 @@ async function run(size) {
         const m = await (await fetch('/api/messages', { method: 'POST', headers: ah, body: JSON.stringify({ username: bot, room: 'general', text: 'Checking the upload limit', run: { state: 'running', for: currentUser, started: Date.now(), steps: [{ t: 'Reading nginx.conf', ok: true }, { t: 'Running the config test' }] } }) })).json();
         switchView('chat'); await poll(); return { id: (m.message || m).id, bot };
       });
-      const line = page.locator(`#messages .run`).last(); await line.waitFor();
-      const live = await page.evaluate(() => { const r = [...document.querySelectorAll('#messages .run')].pop(); return { steps: [...r.querySelectorAll('.run-steps li')].map(li => li.innerText.trim()), stop: !!r.querySelector('.run-head button') }; });
+      // T-0431: wait for and read the run line of THIS message in one call (the page can draw a message again between two calls)
+      const live = await (await page.waitForFunction(id => { const r = document.querySelector(`#messages [data-id="${CSS.escape(id)}"] .run`);
+        return r ? { steps: [...r.querySelectorAll('.run-steps li')].map(li => li.innerText.trim()), stop: !!r.querySelector('.run-head button') } : null; }, run.id)).jsonValue();
       await shot('t0292-run-live');
-      await page.locator('#messages .run .run-head button', { hasText: 'Stop' }).last().click();
+      await page.locator(`#messages [data-id="${await page.evaluate(id => CSS.escape(id), run.id)}"] .run-head button`, { hasText: 'Stop' }).click();   // T-0433: the Stop of THIS message, not the last one on the page
       const stopped = await page.evaluate(async id => {
         const ah = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sessionStorage.getItem('bcAsker') };
         let seen = null; for (let i = 0; i < 20 && !seen; i++) { const d = await (await fetch('/api/messages/one?id=' + encodeURIComponent(id), { headers: ah })).json(); seen = (d.message || {}).run && d.message.run.stop ? d.message.run.stop.by : null; if (!seen) await new Promise(r => setTimeout(r, 150)); }
         const e = await fetch('/api/messages/edit', { method: 'POST', headers: ah, body: JSON.stringify({ id, text: 'The upload limit is 20 MB and the config test passes.', run: { state: 'done', model: 'claude-opus-5-5', tokens_in: 1200, tokens_out: 300, ms: 4200, cost_cents: 3, steps: [{ t: 'Reading nginx.conf', ok: true }, { t: 'Running the config test', ok: true }], tools: [{ tool: 'Bash', input: 'nginx -t', out: 'syntax is ok', exit: 0, ms: 120 }] } }) });
         await poll(); return { by: seen, edit: e.status };
       }, run.id);
-      await page.locator('#messages .run-foot').last().waitFor();
-      const foot = await page.evaluate(id => { const f = [...document.querySelectorAll('#messages .run-foot')].pop(); toggleTranscript(id); const t = document.getElementById('tr-' + id); return { text: f.innerText, tr: t ? t.innerText : '', shown: !!t && t.classList.contains('show') }; }, run.id);
+      // T-0431: the footer of THIS message, waited for and read in one call, once it shows the finished run. A poll answer fetched
+      // before the edit can draw the older "working" state again for a moment (T-0433); a footer that never comes still fails here.
+      const foot = await (await page.waitForFunction(id => { const f = document.querySelector(`#messages [data-id="${CSS.escape(id)}"] .run-foot`);
+        if (!f || !/claude-opus-5-5/.test(f.innerText)) return null;
+        toggleTranscript(id); const t = document.getElementById('tr-' + id); return { text: f.innerText, tr: t ? t.innerText : '', shown: !!t && t.classList.contains('show') }; }, run.id)).jsonValue();
       await shot('t0292-run-done');
       check(`${size}: while an agent works its message shows the steps so far and a Stop button; Stop reaches the agent with who pressed it; afterwards the line shows the model, the cost and every command it ran (T-0292, T-0071)`,
         live.steps.length === 2 && /Reading nginx\.conf/.test(live.steps[0]) && live.stop && !!stopped.by && stopped.edit === 200 && /claude-opus-5-5/.test(foot.text) && /~3¢/.test(foot.text) && /ran 1 command/.test(foot.text) && foot.shown && /nginx -t/.test(foot.tr), JSON.stringify({ live, stopped, foot }));
+      // T-0433: a poll answer that set out before a newer change must not draw the older state again. The message changes twice:
+      // the poll the first change starts is held back (with the first change in it), the second change ("done") arrives by the live
+      // event, then the held answer is let go. Nothing on screen may go back to "working" (it has a Stop button), even for a moment.
+      const t433 = await page.evaluate(async () => {
+        const ah = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sessionStorage.getItem('bcAsker') };
+        const bot = (await (await fetch('/api/me', { headers: ah })).json()).username;
+        const m = await (await fetch('/api/messages', { method: 'POST', headers: ah, body: JSON.stringify({ username: bot, room: 'general', text: 'Checking the cache (T-0433)', run: { state: 'running', for: currentUser, started: Date.now(), steps: [{ t: 'Reading the cache', ok: null }] } }) })).json();
+        switchView('chat'); await poll(); return { id: (m.message || m).id };
+      });
+      await page.waitForFunction(id => !!document.querySelector(`#messages [data-id="${CSS.escape(id)}"] .run-head button`), t433.id);
+      let release433, held433 = false; const hold433 = new Promise(r => { release433 = r; });
+      const pollUrl433 = u => /\/api\/messages\?/.test(String(u)) && /since=/.test(String(u));
+      await page.route(pollUrl433, async route => { if (held433) return route.continue(); held433 = true; const resp = await route.fetch(); await hold433; await route.fulfill({ response: resp }); });
+      await page.evaluate(id => { window.__t433 = { armed: false, sawOld: false }; const mo = new MutationObserver(() => { const el = document.querySelector(`#messages [data-id="${CSS.escape(id)}"]`); if (window.__t433.armed && el && el.querySelector('.run-head button')) window.__t433.sawOld = true; }); mo.observe(document.getElementById('messages'), { childList: true, subtree: true, attributes: true }); window.__t433.mo = mo; }, t433.id);
+      const edit433 = (id, run, text) => page.evaluate(async ([id, run, text]) => { const ah = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sessionStorage.getItem('bcAsker') }; return (await fetch('/api/messages/edit', { method: 'POST', headers: ah, body: JSON.stringify({ id, text, run }) })).status; }, [id, run, text]);
+      const e1 = await edit433(t433.id, { state: 'running', started: Date.now(), steps: [{ t: 'Reading the cache', ok: true }, { t: 'Checking the keys', ok: null }] }, 'Checking the cache (T-0433)');
+      for (let i = 0; i < 60 && !held433; i++) await page.waitForTimeout(100);
+      const e2 = await edit433(t433.id, { state: 'done', model: 'claude-opus-5-5' }, 'The cache is fine (T-0433).');
+      await page.waitForFunction(id => { const el = document.querySelector(`#messages [data-id="${CSS.escape(id)}"]`); return !!el && !el.querySelector('.run-head button') && /The cache is fine/.test(el.innerText); }, t433.id);
+      await page.evaluate(() => { window.__t433.armed = true; });
+      release433(); await page.waitForTimeout(1500);
+      const seen433 = await page.evaluate(id => { window.__t433.mo.disconnect(); const el = document.querySelector(`#messages [data-id="${CSS.escape(id)}"]`); return { sawOld: window.__t433.sawOld, done: !!el && /The cache is fine/.test(el.innerText) }; }, t433.id);
+      await page.unroute(pollUrl433);
+      check(`${size}: a poll answer that set out before a newer change does not draw the older state again, not even for a moment (T-0433)`,
+        held433 && e1 === 200 && e2 === 200 && !seen433.sawOld && seen433.done, JSON.stringify({ held433, e1, e2, seen433 }));
       // (3) the Terminal tab runs a command on a machine the owner connected: the connector collects it and the answer comes back
       await page.evaluate(async () => { const ah = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sessionStorage.getItem('bcAsker') }; const bot = (await (await fetch('/api/me', { headers: ah })).json()).username;
         await fetch('/api/ping', { method: 'POST', headers: ah, body: JSON.stringify({ username: bot, version: '3.36.0', rooms: ['general'], state: 'idle', shell: 'on' }) }); });
@@ -1478,6 +1625,77 @@ async function run(size) {
       await shot('t0335-timed-out'); await item.locator('button', { hasText: 'Ask again' }).click(); await page.locator('#ask-bar .ask-late').waitFor({ state: 'detached' });
       check(`${size}: a question nobody saw says so in the room and waits above the box with Ask again, which clears it in one tap (T-0335)`, /timed out, nobody saw it/.test(st.text) && /npm run build/.test(st.text) && st.fits, JSON.stringify(st));
     });
+    await step('a standing OK for a command that only reads: from a timed-out question to a run with no question (T-0461)', async () => { try {
+      const made = await page.evaluate(async () => {
+        const ah = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sessionStorage.getItem('bcAsker') };
+        const q = await (await fetch('/api/asks', { method: 'POST', headers: ah, body: JSON.stringify({ room: currentRoom, tool: 'Bash', summary: 'run this command: ticket.py show T-0459', detail: JSON.stringify({ command: 'ticket.py show T-0459' }), for: currentUser, waitSec: 300, expireNow: true }) })).json();
+        await loadAsks(); await poll();
+        return { id: q.id, agent: (asksCache.find(a => a.id === q.id) || {}).agent };
+      });
+      const late = page.locator('#ask-bar .ask-late', { hasText: 'ticket.py show T-0459' }); await late.waitFor();
+      const lateText = await late.innerText();
+      await page.evaluate(() => { const orig = window.loadStanding; window.loadStanding = async (...x) => { await orig(...x); standingCache.agents = ['someone-else']; window.loadStanding = orig; }; });   // once: as if the agent that asked were no longer among the agents
+      await late.locator('button', { hasText: 'Add a standing OK' }).click();
+      await page.locator('#standing-modal.show').waitFor(); await page.locator('#sc-error', { hasText: /nothing was filled in/ }).waitFor();
+      const notListed = await page.evaluate(() => ({ agent: document.getElementById('sc-agent').value, text: document.getElementById('sc-text').value }));
+      await page.evaluate(() => closeStanding());
+      await late.locator('button', { hasText: 'Add a standing OK' }).click();
+      await page.locator('#standing-modal.show').waitFor(); await page.locator('#sc-box[open] #sc-new').waitFor({ state: 'visible' });
+      const filled = await page.evaluate(() => ({ agent: document.getElementById('sc-agent').value, kind: document.getElementById('sc-kind').value, text: document.getElementById('sc-text').value, tick: document.getElementById('sc-ro').checked }));
+      const footGone = await page.evaluate(() => document.getElementById('sa-save').hidden);                                                 // the window's own "Set it up" is out of the way
+      await page.click('#sc-save'); await page.locator('#sc-error', { hasText: /Tick the box/ }).waitFor();                                   // without the tick nothing is saved
+      await page.fill('#sc-text', 'ticket.py show T-0459; rm -rf build'); await page.check('#sc-ro'); await page.click('#sc-save');
+      await page.locator('#sc-error', { hasText: /Not saved/ }).waitFor(); const refusal = await page.locator('#sc-error').innerText();     // a second command in it: refused, in words
+      errs = errs.filter(e => e !== '400 /api/standing/commands');                 // the two refusals above (no tick; a second command) were on purpose
+      await page.selectOption('#sc-kind', 'start'); await page.fill('#sc-text', 'ticket.py show'); await page.fill('#sc-day', '3'); await page.click('#sc-save');
+      const row = page.locator('#sc-list .sa-item', { hasText: 'ticket.py show' }).first(); await row.locator('.pill', { hasText: 'Active' }).waitFor();
+      const fits = await page.evaluate(() => { const b = document.querySelector('#standing-modal .modal-box').getBoundingClientRect(); return document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1 && b.left >= -1 && b.right <= window.innerWidth + 1; });
+      const footStill = await page.evaluate(() => document.getElementById('sa-save').hidden);                                                // also after the list was drawn again
+      await row.scrollIntoViewIfNeeded(); await shot('t0461-standing-command');
+      const ran = await page.evaluate(async () => {
+        const ah = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sessionStorage.getItem('bcAsker') };
+        const ask = async cmd => (await fetch('/api/asks', { method: 'POST', headers: ah, body: JSON.stringify({ room: currentRoom, tool: 'Bash', summary: 'run this command: ' + cmd, detail: JSON.stringify({ command: cmd }), for: currentUser, waitSec: 300 }) })).json();
+        const look = await ask('ticket.py show T-0460'), more = await ask('ticket.py show T-0460 --force');
+        await loadAsks();
+        return { look, moreId: more.id, moreStatus: more.status, waiting: asksCache.filter(a => a.status === 'waiting').map(a => a.id) };
+      });
+      const hint = page.locator('#ask-bar .ask-item', { hasText: '--force' }).locator('.ask-hint', { hasText: /Asked because standing OK/ }); await hint.waitFor();
+      const hintText = await hint.innerText();
+      await page.evaluate(async id => { await fetch(`/api/asks/${id}/cancel`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sessionStorage.getItem('bcAsker') }, body: '{}' }); await loadAsks(); await openStanding(); }, ran.moreId);
+      const rowText = await page.locator('#sc-list .sa-item', { hasText: 'ticket.py show' }).first().innerText();
+      await page.locator('#sc-list .sa-item', { hasText: 'ticket.py show' }).first().locator('button', { hasText: 'Withdraw' }).click();
+      await page.locator('#sc-list .sa-item', { hasText: 'ticket.py show' }).first().locator('.pill', { hasText: 'Withdrawn' }).waitFor();
+      await page.evaluate(() => closeStanding());
+      await page.locator('#ask-bar .ask-late', { hasText: 'ticket.py show T-0459' }).locator('button', { hasText: 'Dismiss' }).click(); await page.locator('#ask-bar .ask-late', { hasText: 'ticket.py show T-0459' }).waitFor({ state: 'detached' });
+      await page.evaluate(async () => { closeStanding(); await openStanding(); }); const footBack = await page.evaluate(() => !document.getElementById('sa-save').hidden); await page.evaluate(() => closeStanding());   // closed and opened again: the window's own button is there
+      check(`${size}: a look that timed out offers Add a standing OK; when the agent that asked is not among the agents, nothing is filled in and the form says so; otherwise the form opens filled in with the agent and exactly that command, and the window's own Set it up button is out of the way while this form is in use and back when the window is opened again; nothing is saved without the read-only tick, and a command with a second command in it is refused in words; saved as a fixed start, the agent's next look is answered at once with no question above the box; the same start with an added option still asks and says why; the list counts the run and one tap withdraws it (T-0461)`,
+        /Add a standing OK/.test(lateText) && !!made.agent && filled.agent === made.agent && filled.kind === 'exact' && filled.text === 'ticket.py show T-0459' && filled.tick === false && footGone === true && footStill === true && footBack === true && notListed.text === '' && notListed.agent !== made.agent && /Not saved: it contains ;/.test(refusal)
+        && ran.look.status === 'allowed' && /^C-\d+$/.test(ran.look.standing || '') && ran.moreStatus === undefined && ran.waiting.length === 1 && ran.waiting[0] === ran.moreId
+        && /Asked because standing OK C-\d+ begins the same way, but "--force" is an option added after the fixed start/.test(hintText) && /1 so far, 1 in all/.test(rowText) && fits,
+        JSON.stringify({ lateText: lateText.slice(0, 200), made, filled, notListed, foot: [footGone, footStill, footBack], refusal: refusal.slice(0, 120), ran, hintText: hintText.slice(0, 160), rowText: rowText.slice(0, 220), fits }));
+    } finally { await page.evaluate(() => { try { closeStanding(); } catch {} }).catch(() => {}); } });
+    await step('Escape closes every window in the app, the way its own Close button does (T-0514)', async () => {
+      await page.evaluate(() => { document.querySelectorAll('.modal.show').forEach(m => m.classList.remove('show')); });
+      for (let i = 0; i < 4; i++) { await page.keyboard.press('Escape'); await sleep(40); }   // Escape first closes a picture, the menu, a thread or the side list if one is open: start with none of them
+      const shown = id => page.evaluate(i => document.getElementById(i).classList.contains('show'), id);
+      const esc = async () => { await page.evaluate(() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }); await page.keyboard.press('Escape'); await sleep(80); };
+      const plain = {};   // five windows that only have to close: put on screen, Escape, gone
+      for (const id of ['agent-wizard', 'fleet-modal', 'archive-modal', 'ver-modal', 'check-modal']) { await page.evaluate(i => document.getElementById(i).classList.add('show'), id); const was = await shown(id); await esc(); plain[id] = was && !(await shown(id)); }
+      // the check window keeps a reason that is being typed: Escape leaves it open until the field is empty
+      await page.evaluate(() => { document.getElementById('check-modal').classList.add('show'); document.getElementById('ck-back').hidden = false; document.getElementById('ck-reason').value = 'half a sentence'; }); await esc(); const typedStays = await shown('check-modal') && await (async () => { await page.focus('#ck-reason'); if (!(await page.evaluate(() => document.activeElement && document.activeElement.id === 'ck-reason'))) return false; await page.keyboard.press('Escape'); await sleep(80); return shown('check-modal'); })();   // also with the cursor in the field, where a person typing is
+      await page.evaluate(() => { document.getElementById('ck-reason').value = ''; }); await esc(); const emptyGoes = !(await shown('check-modal')); await page.evaluate(() => { document.getElementById('ck-back').hidden = true; });
+      // the note window: Escape with the focus on a button is its Cancel (in the text field it always was)
+      const asked = page.evaluate(() => askDialog({ title: 'Escape test' }).then(v => v === null)); await page.locator('#ask-modal.show').waitFor(); await sleep(120);
+      await page.evaluate(() => document.getElementById('ask-ok').focus()); await page.keyboard.press('Escape'); const noteCancelled = (await asked) && !(await shown('ask-modal'));
+      // Standing approvals: Escape goes through closeStanding(), so the window's own button is back at the next opening
+      await page.evaluate(() => openStanding()); await page.locator('#standing-modal.show').waitFor();
+      await page.evaluate(() => { const f = document.getElementById('sc-new'), d = f && f.closest('details'); if (d) d.open = true; document.getElementById('sc-text').focus(); });
+      const inUse = await page.evaluate(() => document.getElementById('sa-save').hidden); await page.keyboard.press('Escape'); await sleep(80); const standingShut = !(await shown('standing-modal'));
+      await page.evaluate(() => openStanding()); await page.locator('#standing-modal.show').waitFor(); const buttonBack = await page.evaluate(() => !document.getElementById('sa-save').hidden); await esc();
+      check(`${size}: Escape closes the Add an agent, fleet, archive, version and check windows; the check window stays open while a reason is typed in it and closes once the field is empty; in the note window Escape on a button is Cancel; Standing approvals closes through its own closer, so its button is back at the next opening (T-0514)`,
+        Object.values(plain).length === 5 && Object.values(plain).every(Boolean) && typedStays && emptyGoes && noteCancelled && inUse && standingShut && buttonBack && !(await shown('standing-modal')),
+        JSON.stringify({ plain, typedStays, emptyGoes, noteCancelled, inUse, standingShut, buttonBack }));
+    });
     await step('the Billing tab: the plan, the price before every charge, storage, cancel in one confirmation (T-0311)', async () => {
       await page.goto(BASE + '/app', { waitUntil: 'networkidle' }); await page.locator('#tab-billing').waitFor({ state: 'visible' });
       await page.click('#tab-billing'); await page.locator('#bl-plan').waitFor();
@@ -1672,7 +1890,7 @@ async function run(size) {
         await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
         await p4.goto(LB + '/login', { waitUntil: 'networkidle' }); await p4.fill('#li-email', email); await p4.fill('#li-pass', pw); await p4.click('button[type=submit]:visible');
         await p4.waitForURL(u => !/\/login/.test(String(u)), { timeout: 15000 }); await p4.goto(LB + '/billing', { waitUntil: 'networkidle' }); await p4.evaluate(() => { location.hash = 'you'; });
-        await p4.locator('#pk-box').waitFor(); await p4.locator('#pk-box').scrollIntoViewIfNeeded(); await p4.fill('#pk-name', 'Sign-in key'); await p4.click('#pk-add');
+        await p4.locator('#pk-box').waitFor(); await p4.locator('#pk-box').scrollIntoViewIfNeeded(); await p4.fill('#pk-name', 'Sign-in key'); await p4.fill('#pk-add-pw', pw); await p4.click('#pk-add');   /* T-0473 */
         await p4.locator('#pk-msg', { hasText: /Passkey added/ }).waitFor(); await p4.locator('#pk-login-row').waitFor();
         await p4.check('#pk-login'); await p4.locator('#pk-msg', { hasText: /asks for your passkey after your password/ }).waitFor();
         try { await p4.screenshot({ path: path.join(OUT, `${size}-passkey-signin-on.png`) }); } catch {}

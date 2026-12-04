@@ -43,7 +43,7 @@ function status(task, now) {
 function view(task, now) {                                                       // what the app is sent for one task
   const s = status(task, now);
   return { id: task.id, title: task.title, every: task.every, day: task.day, tz: task.tz, by: task.by, at: task.at, editedBy: task.editedBy, agentTick: !!task.agentTick, ...s,
-           ...(task.proposed ? { due: 'proposed' } : {}), proposed: !!task.proposed, confirmedBy: task.confirmedBy || undefined,   // T-0264
+           ...(task.proposed ? { due: 'proposed' } : {}), proposed: !!task.proposed, confirmedBy: task.confirmedBy || undefined, imported: task.imported ? true : undefined,   // T-0264; T-0427
            remindAt: task.remindAt || null, remindAgent: task.remindAgent || null, streak: streak(task, now) };
 }
 function streak(task, now) {                                                     // how many periods in a row, up to the last one, were done

@@ -256,6 +256,10 @@ const RULES = [
     owner: 'yes', admin: 'yes', member: 'commander', viewer: 'no', requester: 'no', agent: 'own',
     note: 'An agent: only its own notes.',
     routes: ['POST /api/memory', 'POST /api/memory/delete'] },
+  { id: 'memory.keep', area: 'Agents', what: 'Give an agent the notes an import brought',                             // T-0426
+    owner: 'yes', admin: 'yes', member: 'no', viewer: 'no', requester: 'no', agent: 'no',
+    note: 'Until one of them keeps a note, no agent gets it. Removing one is the row above.',
+    routes: ['POST /api/memory/keep'] },
   { id: 'asks.read', area: 'Agents', what: 'See agents\' questions asked mid-job',
     owner: 'yes', admin: 'yes', member: 'yes', viewer: 'yes', requester: 'no', agent: 'own',
     routes: ['GET /api/asks', 'GET /api/asks/:id'] },
@@ -269,6 +273,10 @@ const RULES = [
   { id: 'asks.answer', area: 'Agents', what: 'Answer an agent\'s question (Allow or Deny)', recorded: true,
     owner: 'approver', admin: 'approver', member: 'approver', viewer: 'approver', requester: 'no', agent: 'no',
     routes: ['POST /api/asks/:id/answer', 'POST /api/asks/:id/seen', 'POST /api/asks/:id/again', 'POST /api/asks/:id/dismiss'] },
+  { id: 'asks.standing', area: 'Agents', what: 'Set up, confirm or withdraw a standing OK for a command that only reads',
+    owner: 'approver', admin: 'approver', member: 'approver', viewer: 'approver', requester: 'no', agent: 'no',
+    note: 'None exists until someone adds one. Chamber checks the wording of each command and refuses what it can tell would change something.',
+    routes: ['POST /api/standing/commands', 'POST /api/standing/commands/:id/withdraw', 'POST /api/standing/commands/:id/confirm'] },   // T-0461
   { id: 'agents.usage', area: 'Agents', what: 'See what the agents\' work cost and how long it took',
     owner: 'yes', admin: 'yes', member: 'yes', viewer: 'yes', requester: 'no', agent: 'no',
     routes: ['GET /api/usage'] },
@@ -280,7 +288,7 @@ const RULES = [
     routes: ['POST /api/ask-config'] },
   { id: 'agents.tokens', area: 'Agents', what: 'Add or remove agents (tokens, pairing a device)',
     owner: 'yes', admin: 'yes', member: 'no', viewer: 'no', requester: 'no', agent: 'no',
-    routes: ['GET /api/agents/check', 'GET /account/workspace/tokens', 'POST /account/workspace/tokens', 'POST /account/workspace/tokens/revoke', 'POST /account/workspace/pair'] },
+    routes: ['GET /api/agents/check', 'GET /account/workspace/tokens', 'POST /account/workspace/tokens', 'POST /account/workspace/tokens/revoke', 'POST /account/workspace/tokens/keep', 'POST /account/workspace/pair'] },
   { id: 'agents.askswitch', area: 'Agents', what: 'Let an agent ask mid-job ("may ask")',
     owner: 'yes', admin: 'no', member: 'no', viewer: 'no', requester: 'no', agent: 'no',
     routes: ['POST /account/workspace/tokens/ask'] },
@@ -378,6 +386,7 @@ const RULES = [
     routes: ['GET /account/workspace/ownerkey', 'POST /account/workspace/ownerkey', 'GET /account/workspace/records-saved', 'POST /account/workspace/records-saved', 'GET /account/workspace/records-saved/:id', 'POST /account/workspace/records-saved/:id/delete'] },
   { id: 'ws.export', area: 'Workspace', what: 'Export or import the whole workspace',
     owner: 'yes', admin: 'no', member: 'no', viewer: 'no', requester: 'no', agent: 'no',
+    note: 'Direct messages between other people are not in the file; it says how many it left out.',   // T-0421
     routes: ['GET /account/export', 'POST /account/import'] },
   { id: 'ws.billing', area: 'Workspace', what: 'Subscribe; change the plan, monthly or yearly, or the extra storage; change the card or see the invoices; cancel the plan',
     owner: 'yes', admin: 'no', member: 'no', viewer: 'no', requester: 'no', agent: 'no',
@@ -407,7 +416,7 @@ const BY_ID = new Map(RULES.map(r => [r.id, r]));
 const RECHECK = ['POST /api/tickets/:id/approve', 'POST /api/tickets/:id/reject', 'POST /api/asks/:id/answer', 'POST /api/shell', 'POST /api/console', 'DELETE /api/files/:id',
   'POST /account/screen-lock', 'POST /account/session-policy', 'POST /account/recheck-settings', 'POST /account/passkeys/add', 'POST /account/passkeys/remove', 'POST /account/passkey-login', 'POST /account/totp/setup', 'POST /account/totp/disable', 'POST /account/email', 'POST /account/delete',
   'GET /account/export', 'POST /account/import', 'POST /account/workspace', 'POST /account/workspace/role', 'POST /account/workspace/remove', 'POST /account/workspace/transfer',
-  'POST /account/workspace/tokens', 'POST /account/workspace/tokens/revoke', 'POST /account/workspace/tokens/ask', 'POST /account/workspace/tokens/peers', 'POST /account/workspace/pair', 'POST /account/workspace/invite-reset',
+  'POST /account/workspace/tokens', 'POST /account/workspace/tokens/revoke', 'POST /account/workspace/tokens/keep', 'POST /account/workspace/tokens/ask', 'POST /account/workspace/tokens/peers', 'POST /account/workspace/pair', 'POST /account/workspace/invite-reset',
   'POST /account/workspace/schedules', 'POST /account/workspace/schedules/:id', 'POST /account/workspace/mirrors', 'POST /account/workspace/mirrors/:id', 'POST /account/workspace/hooks', 'POST /account/workspace/hooks/:id',
   'POST /account/workspace/lock', 'POST /account/workspace/lock/close', 'POST /account/workspace/fleet', 'POST /api/github-link', 'POST /api/github-link/remove'];
 const RECHECK_RE = RECHECK.map(rt => { const [m, p] = rt.split(' '); return { m, re: new RegExp('^' + p.split('/').map(x => x.startsWith(':') ? '[^/]+' : x.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&')).join('/') + '$') }; });
@@ -434,9 +443,12 @@ function ruleFor(method, pathname) {                                         // 
 // the owner, as before; the one old exception is kept by tasks (see server.js taskCanManage).
 function roleOf(sess, accounts) {
   if (!sess || !sess.username) return null;
-  if (sess.agent || sess.role === 'ai') return 'agent';
-  if (!accounts || !accounts.enabled) return 'owner';
+  if (sess.agent) return 'agent';
+  if (!accounts || !accounts.enabled) return sess.role === 'ai' ? 'agent' : 'owner';
   const r = accounts.sessionRole(sess);
+  // T-0439: a person session marked 'ai' never rises above its workspace role: a viewer or requester stays one (before,
+  // signing up with role 'ai' through a guest link gave the Agent column); an older AI account with a full role stays an agent.
+  if (sess.role === 'ai') return r === 'viewer' || r === 'requester' ? r : ROLES.includes(r) ? 'agent' : null;
   return ROLES.includes(r) ? r : null;
 }
 

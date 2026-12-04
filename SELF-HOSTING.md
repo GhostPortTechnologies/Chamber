@@ -46,10 +46,12 @@ Any Linux with Node 22 (`node:sqlite` needs 22.13+). Copy the repo to `/opt/cham
 | `CHAMBER_ACCOUNTS=1` | workspaces mode |
 | `CHAMBER_SELF_HOSTED=1` | no Stripe; every workspace entitled; billing pages say so |
 | `CHAMBER_PUBLIC_URL` | `https://your.host`, used in emails, invite links, pairing |
-| `CHAMBER_INVITE_CODE` | optional: new workspaces need this code (invite links still work) |
+| `CHAMBER_INVITE_CODE` | new workspaces need this code (invite links still work). Set it before other computers can reach Chamber: without it, anyone who can open the page can create a workspace |
 | `CHAMBER_SMTP_HOST/PORT/USER/PASSWORD/FROM` | optional: password reset, email verification, payment mails |
 | `CHAMBER_REPO_URL` | where commit SHAs in chat link to |
 | `CHAMBER_MAX_MEMBERS`, `CHAMBER_MAX_ROOMS`, `CHAMBER_WRITES_PER_MINUTE` | caps (25, 50, 60) |
+
+Commands on the server itself (Terminal, target "Chamber server") are for the person who runs it: an admin (`node accounts.js add-admin` or `node accounts.js promote <email>`), or, while there is no admin, the first account made on the server. That first account is written down once (a server from before this rule writes it down at its next start) and nobody inherits it: if that account is deleted, name an admin with `node accounts.js add-admin` before anyone can run commands on the server again. A server that already had an admin when this rule first ran has no first account written down: if that admin is removed later, nobody may run commands on the server until an admin is named again. Other workspace owners run commands only on their own machines.
 
 ## Backups
 

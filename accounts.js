@@ -177,8 +177,11 @@ function createAgentToken(store, ctx, ws, by, name, username) {
   name = String(name || '').trim().slice(0, 48); username = String(username || '').trim();
   if (name.length < 2) return { error: 'Give the token a name (2 to 48 characters), e.g. "Pi Claude".' };
   if (!USER_RE.test(username)) return { error: 'Agent username: 2 to 24 letters, numbers, - or _.' };
+  if (username.startsWith('-')) return { error: 'An agent username cannot start with "-".' };   // T-0441
   if (RESERVED_NAMES.has(username.toLowerCase())) return { error: 'That username is taken.', code: 409 };
   if (store.usernames[username.toLowerCase()]) return { error: 'That username is taken.', code: 409 };
+  { const prev = ctx.withWorkspace(ws.id, () => { const d = ctx.loadData(), k = Object.keys(d.users || {}).find(u => u.toLowerCase() === username.toLowerCase()); return k ? (d.users[k].role || 'human') : ''; });
+    if (prev === undefined || (prev && prev !== 'ai')) return { error: 'That name belonged to a person in this workspace. Pick another name for the agent.', code: 409 }; }   // T-0475: an earlier agent's name may come back (T-0357); a person's may not
   { const st = billingState(store.accounts[ws.owner]), lim = st === 'free' ? freeTokenLimit(store, ws) : TRIAL_TOKENS;        // T-0159; T-0225 the free plan too; T-0288: 2 for each person on it
     if (['trial', 'free'].includes(st) && Object.keys(ws.tokens || {}).length >= lim) return { error: `The free ${st === 'free' ? 'plan' : 'trial'} includes ${lim} agents${st === 'free' && FREE_PEOPLE > 1 ? ` (${FREE_TOKENS} for each person, ${freePeopleText()})` : ''}. Subscribe on the Account page to add more.`, code: 403 }; }
   if (Object.keys(ws.tokens || {}).length >= 20) return { error: 'Limit of 20 agent tokens per workspace.' };
@@ -215,12 +218,21 @@ function noteLogin(req, acct) {                                   // T-0032: rem
   const ip = clientIp(req), ua = String(req.headers['user-agent'] || '').slice(0, 120), at = Date.now();
   const seen = (acct.logins || []).some(l => l.ip === ip);
   acct.logins = [...(acct.logins || []), { ip, ua, at }].slice(-10);
-  if (!seen && acct.logins.length > 1 && mail.enabled) {
-    mail.send({ to: acct.email, subject: 'Chamber: new sign-in to your account',
-      text: `Hi ${acct.username},\n\nYour Chamber account was just signed in from a new address.\n\n  When:   ${new Date(at).toUTCString()}\n  From:   ${ip}\n  Device: ${ua || 'unknown'}\n\nIf this was you, nothing to do. If not: open ${PUBLIC_URL}/billing, change your password and use "Sign out everywhere else".\n` })
+  if (!seen && acct.logins.length > 1) {
+    // T-0429: the device is named the way the signed-in devices list names it (sessionDevice): "Chamber app on Google Pixel 9" from
+    // the app's header, else "Chrome on Windows" from the User-Agent. The raw User-Agent read like an unknown script ("okhttp/4.12.0"
+    // for the owner's own phone, 29 Nov). Only appClient's cleaned name comes from the header; the logins list keeps the raw value.
+    const text = `Hi ${acct.username},\n\nYour Chamber account was just signed in from a new address.\n\n  When:    ${new Date(at).toUTCString()}\n  From:    ${ip}\n  Device:  ${sessionDevice({ app: appClient(req), ua })} (as reported)\n\nIf this was you, nothing to do. If not: open ${PUBLIC_URL}/billing, change your password and use "Sign out everywhere else".\n`;
+    if (TEST_HOOKS) console.log(`[accounts] new-login email for ${acct.username}: ${JSON.stringify(text)}`);   // test mode only: the tests have no mail server
+    if (mail.enabled) mail.send({ to: acct.email, subject: 'Chamber: new sign-in to your account', text })
       .catch(e => console.error('[accounts] new-login email failed:', e.message));
   }
   return !seen;
+}
+function passkeyAddedMail(acct, name) {                         // T-0473: the person hears when a passkey is added to their account
+  const text = `Hi ${acct.username},\n\nA passkey named "${name}" was added to your Chamber account (${new Date().toUTCString()}). It can unlock Chamber and confirm it is you.\n\nIf this was not you, sign in, remove it under Account, Passkeys, and change your password.\n`;
+  if (TEST_HOOKS) console.log(`[accounts] passkey-added email for ${acct.username}: ${JSON.stringify(text)}`);   // test mode only: the tests have no mail server
+  if (mail.enabled) mail.send({ to: acct.email, subject: 'Chamber: a passkey was added to your account', text }).catch(e => console.error('[accounts] passkey-added email failed:', e.message));
 }
 const PRICE_LABEL = 'Team $50 / month or $500 / year';   // T-0310: the words in the trial emails
 
@@ -235,8 +247,19 @@ function load() {
   for (const a of Object.values(store.accounts)) {
     if (!a.workspace || !store.workspaces[a.workspace]) { createWorkspace(store, a); changed = true; }
   }
+  // T-0479: who runs a self-hosted server is recorded once (see selfHostedOperator). The first read with an account in the
+  // store and no record makes it: a server from before this change at its next start, a new server right after its first
+  // sign-up. After that it is never worked out again.
+  if (SELF_HOSTED && store.operator === undefined && Object.keys(store.accounts).length) { recordOperator(store); changed = true; }
   if (changed) save(store);
   return store;
+}
+function recordOperator(store) {                                 // T-0479: nobody if the server has an admin, else its oldest account (the one T-0443 picked on every request)
+  const all = Object.values(store.accounts);
+  const first = all.some(x => x.role === 'admin') ? null : all.reduce((best, x) => !best || (x.createdAt || 0) < (best.createdAt || 0) || ((x.createdAt || 0) === (best.createdAt || 0) && x.email < best.email) ? x : best, null);
+  store.operator = { email: first ? first.email : null, createdAt: first ? (first.createdAt || 0) : null, at: Date.now() };
+  console.log(first ? `[accounts] T-0479: ${first.username} is recorded as the person who runs this server (its first account). Only that account, or an admin named with "node accounts.js add-admin", may run commands on the server.`
+    : '[accounts] T-0479: this server has an admin, so no first account is recorded as running it. Only admins may run commands on the server.');
 }
 function save(store) {                                           // atomic write, same pattern as chamber.json
   fs.mkdirSync(path.dirname(FILE), { recursive: true });
@@ -433,6 +456,20 @@ function peopleOf(store, ws, users, me, ctx, now = Date.now()) {
 }
 // The marks live with the workspace's settings (not in the chat database, whose people table has fixed columns). A name with
 // a live account or key is never treated as removed, so an invite or a new key brings it back by itself.
+// T-0474 (red-team round 3, option A as recommended in the ticket): when a person leaves a workspace (removed by the owner or an
+// admin, or deleting their own account), what they made there stops working: agent keys they created (createdBy), webhooks,
+// schedules and mirrors (by). Before, all of it kept running, so someone let go with a key they had made still had an agent's
+// access. Nothing is deleted: keys and webhooks get an `off` mark, schedules and mirrors are paused, each with who made it; the
+// owner or an admin keeps any of them with one tap (tokens/keep, hooks/:id {on: true}, resume). A key is matched by its maker's email
+// (createdBy) or username (byName, which never changes; the email can). Keys made before T-0372 have neither and are left as they are.
+function switchOffMadeBy(ws, acct, by, at = Date.now()) {
+  const who = String(acct.username).toLowerCase(), off = { at, by, maker: acct.username }, n = { keys: 0, hooks: 0, schedules: 0, mirrors: 0 };
+  for (const t of Object.values(ws.tokens || {})) if ((t.createdBy === acct.email || String(t.byName || '').toLowerCase() === who) && !t.off) { t.off = off; n.keys++; }   // byName too: an email change does not rewrite createdBy; usernames never change
+  for (const h of ws.hooks || []) if (String(h.by || '').toLowerCase() === who && !h.off) { h.off = off; n.hooks++; }
+  for (const s of ws.schedules || []) if (String(s.by || '').toLowerCase() === who && s.enabled) { s.enabled = false; s.off = off; n.schedules++; }
+  for (const x of ws.mirrors || []) if (String(x.by || '').toLowerCase() === who && x.enabled) { x.enabled = false; x.off = off; n.mirrors++; }
+  return n;
+}
 function markRemoved(ws, username, by, at) { ws.removedPeople = { ...(ws.removedPeople || {}), [String(username).toLowerCase()]: { username, at, by } }; }
 const NOBODY = new Set();
 // T-0381: who in a workspace is driving right now (lower-case name -> the name as written), and the once-per-thread-per-trip mark.
@@ -685,6 +722,10 @@ function commandersFor(wsId) {                                   // T-0015: user
 // and acts in the workspace as a chat user with role "ai". Only a sha256 of the secret is stored; the token is shown once.
 // Token sessions carry no account (no email), so agents can never reach /account/* or /billing/*.
 const TOKEN_RE = /^chk_([a-f0-9]{8})_([A-Za-z0-9_-]{32,})$/;
+// T-0438: an agent key by the id a request names: only ids Chamber makes (8 hex) and only the workspace's own keys. A plain
+// lookup with "__proto__" returned Object.prototype, and the switch routes then wrote mayAsk / noFiles / answersAgents on it
+// for the whole process, so every key in every workspace inherited the value until a restart.
+function tokenById(ws, id) { const k = String(id ?? ''); return /^[a-f0-9]{8}$/.test(k) && ws && ws.tokens && Object.hasOwn(ws.tokens, k) ? ws.tokens[k] : null; }
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 function tokenSession(token) {
   const m = TOKEN_RE.exec(token || '');
@@ -694,6 +735,7 @@ function tokenSession(token) {
     const t = ws.tokens?.[m[1]];
     if (!t) continue;
     if (!same(t.hash, sha(m[2]))) return null;
+    if (t.off) return null;                                          // T-0474: switched off when the person who made it left
     if (Date.now() - (t.lastUsed || 0) > 300000) { t.lastUsed = Date.now(); save(store); }   // at most one write per 5 min
     return { token, username: t.username, role: 'ai', agent: true, ws: ws.id, expires: Infinity, mayAsk: !!t.mayAsk, answersAgents: !!t.answersAgents, noFiles: !!t.noFiles, agentTalk: agentTalkOf(ws) };   // T-0188; T-0317
   }
@@ -957,6 +999,7 @@ function sessionEntitled(sess) {
 // 2026-11-13: an import keeps the ids, names and room keys of the file it is given, and the app writes those into the page.
 // A file made by Export only ever holds plain ones; a hand-made file could carry text that the page would run. Refuse those.
 const SAFE_REF = /^[^\u0000-\u001f'"<>&\\`]{1,200}$/;
+const FILE_ID_RE = /^[a-f0-9]{24}$/;   // T-0437: the file ids Chamber makes (server.js randomBytes(12) hex); an import may bring no other, so no "../" id reaches a disk path
 // T-0420 (red-team round 2, T-0414): an export file is not signed, so what it says about who approved what is a claim, not a fact.
 // Tickets that were waiting, approved or in progress arrive as proposed, without approvals, pin or holder, with a note of what the
 // file says they were; finished, rejected and cancelled tickets stay as history. The file's record entries are kept apart as
@@ -992,6 +1035,50 @@ function importHistory(prev, exp, by, at) {                          // -> what 
   return { imports: [...plain(prev && prev.imports), { at, by, from: typeof ws.name === 'string' ? ws.name.slice(0, 80) : null,
     exported_at: typeof exp.exported_at === 'string' ? exp.exported_at.slice(0, 40) : null, entries }] };
 }
+// T-0426, T-0427 (29 Nov 2026): the rest of what an import believed. Agent memory notes from the file arrive held: no agent gets one
+// until the owner or an admin keeps it here (an agent's Memory). Tasks arrive proposed and unconfirmed: none is due and no reminder
+// goes out until the owner or an admin confirms it, and the reminder then posts under that person's name. Reviews items are
+// history: shown apart, never decided here, never closing or reopening a ticket and never standing in for the review of a change
+// made here; what the file says about them is kept as the file's words, and their +/- counts are counted again from the diff.
+function importMemory(mem, at) {                                     // -> { val: what memory.json becomes, held: how many notes wait }
+  if (!mem || typeof mem !== 'object' || Array.isArray(mem)) return { val: undefined, held: 0 };
+  const now = Date.parse(at), val = {}; let held = 0;
+  for (const [agent, notes] of Object.entries(mem)) {
+    const list = (Array.isArray(notes) ? notes : []).filter(n => n && typeof n === 'object' && typeof n.text === 'string' && n.text.trim()).map(n => ({
+      id: n.id == null ? crypto.randomBytes(4).toString('hex') : String(n.id), scope: n.scope == null ? '*' : String(n.scope), text: n.text.trim().replace(/\s+/g, ' ').slice(0, 500),
+      by: typeof n.by === 'string' ? n.by.slice(0, 60) : '', kind: n.kind === 'agent' ? 'agent' : 'human', at: Number(n.at) > 0 ? Math.min(Number(n.at), now) : now, imported: now }));
+    const per = new Map(), capped = list.slice().sort((a, b) => a.at - b.at).reverse().filter(n => { const c = (per.get(n.scope) || 0) + 1; per.set(n.scope, c); return c <= 50; }).reverse();   // T-0432: at most 50 per room (server.js MEMORY_MAX_NOTES), the file's last ones
+    if (capped.length) { val[agent] = capped; held += capped.length; }
+  }
+  return { val, held };
+}
+function importTasks(t, at) {                                        // -> { val: what tasks.json becomes, held: how many wait to be confirmed }
+  if (!t) return { val: undefined, held: 0 };
+  const s = tasksMod.sanitize(t), now = Date.parse(at);
+  for (const x of s.items) { x.proposed = true; delete x.confirmedBy; x.imported = now; x.agentTick = false; }   // T-0432: whether an agent may tick it off is chosen here, not by the file
+  return { val: s, held: s.items.length };
+}
+const diffCounts = d => { let added = 0, removed = 0; for (const l of d.split('\n')) { if (l.startsWith('+++') || l.startsWith('---')) continue; if (l[0] === '+') added++; else if (l[0] === '-') removed++; } return { added, removed }; };   // as server.js counts a review's lines
+function importReviews(r, at) {                                      // -> { val: what reviews.json becomes, count }
+  const list = r && Array.isArray(r.reviews) ? r.reviews : Array.isArray(r) ? r : null;
+  if (!list) return { val: undefined, count: 0 };
+  // T-0435: only R-1 to R-999999 are read as a review's own number; a longer id (R-1000000 and up) gets a new number here, and again
+  // on a second import of the same file. Harmless (the review itself comes in), and no Chamber makes ids that long.
+  const now = Date.parse(at), s = (v, n) => typeof v === 'string' && v ? v.slice(0, n) : null, num = id => (/^R-(\d{1,6})$/.exec(String(id)) || [])[1];
+  // T-0432: the last 200 first, then the numbers from those (spreading a huge list threw outside the import's try), each between 1 and 1,000,000
+  const items = list.filter(x => x && typeof x === 'object').slice(-200), cap = v => Number.isFinite(v) && v >= 1 ? Math.min(Math.floor(v), 1e6) : 1;
+  let next = Math.max(cap(Number(r.next_id)), ...items.map(x => cap(Number(num(x.id)) + 1))); const seen = new Set();   // new reviews here are numbered after the file's
+  const reviews = items.map(x => {
+    let id = num(x.id) ? String(x.id) : null; if (!id || seen.has(id)) id = `R-${String(next++).padStart(4, '0')}`; seen.add(id);
+    const files = (Array.isArray(x.files) ? x.files : []).filter(f => f && typeof f === 'object').slice(0, 20).map(f => { const diff = typeof f.diff === 'string' ? f.diff.slice(0, 200000) : ''; return { path: String(f.path || 'change').slice(0, 200), diff, ...diffCounts(diff) }; });
+    const p = Date.parse(x.proposed_at), ap = x.apply && typeof x.apply === 'object' ? x.apply : null;
+    const says = { status: s(x.status, 20), reviewed_by: s(x.reviewed_by, 60), reviewed_at: s(x.reviewed_at, 40), reject_reason: s(x.reject_reason, 500), approve_note: s(x.approve_note, 500),
+                   source: s(x.source, 20), applied: ap ? { branch: s(ap.branch, 200), sha: s(ap.sha, 64) } : null, ticket_closed: x.ticket_closed === true || undefined };
+    return { id, by: s(x.by, 60) || '?', ticket_id: x.ticket_id == null ? null : String(x.ticket_id), ticket_title: s(x.ticket_title, 200), note: s(x.note, 2000) || '', files,
+             proposed_at: new Date(p > 0 ? Math.min(p, now) : now).toISOString(), status: 'imported', reviewed_by: null, reviewed_at: null, reject_reason: null, imported: at, file_says: says };
+  });
+  return { val: { next_id: next, reviews }, count: reviews.length };
+}
 function importUnsafe(exp) {
   const ok = v => v === undefined || v === null || ((typeof v === 'string' || typeof v === 'number') && SAFE_REF.test(String(v)));
   const c = exp.chat || {};
@@ -1002,7 +1089,7 @@ function importUnsafe(exp) {
     if (m.reactions && typeof m.reactions === 'object' && !Object.keys(m.reactions).every(ok)) return 'a reaction is not a plain emoji';
     for (const a of Array.isArray(m.attachments) ? m.attachments : []) if (!a || !ok(a.id)) return 'an attachment id holds characters it cannot have';
   }
-  for (const f of Array.isArray(exp.files) ? exp.files : []) if (!f || f.id == null || !ok(f.id) || !ok(f.msg_id) || !ok(f.room) || !ok(f.by)) return 'a file id holds characters it cannot have';
+  for (const f of Array.isArray(exp.files) ? exp.files : []) if (!f || !FILE_ID_RE.test(String(f.id ?? '')) || !ok(f.msg_id) || !ok(f.room) || !ok(f.by)) return 'a file id is not one Chamber makes (24 hex characters)';   // T-0437
   for (const t of (exp.tickets && Array.isArray(exp.tickets.tickets)) ? exp.tickets.tickets : []) if (!t || !ok(t.id) || !ok(t.reverts) || !ok(t.reverted_by)) return 'a ticket id holds characters it cannot have';
   const revs = exp.reviews ? (Array.isArray(exp.reviews.reviews) ? exp.reviews.reviews : Array.isArray(exp.reviews) ? exp.reviews : []) : [];
   for (const r of revs) if (!r || !ok(r.id) || !ok(r.ticket_id)) return 'a review id holds characters it cannot have';
@@ -1052,6 +1139,7 @@ async function handle(req, res, url, ctx0) {
     return ctx.serveStatic(res, path.join(__dirname, 'public', 'legal', p.slice(1) + '.html'), req), true;
   }
   if (m === 'GET' && p === '/demo') return ctx.serveStatic(res, path.join(__dirname, 'public', 'demo.html'), req), true;
+  if (m === 'GET' && p === '/tutorial') return ctx.serveStatic(res, path.join(__dirname, 'public', 'tutorial.html'), req), true;   // T-0452: public practice room, sample data only (its script is public/tutorial.js)
   if (m === 'GET' && p === '/requests') {                                   // T-0199: send requests and follow your own (requesters; anyone signed in may use it)
     if (!me) return redirect(res, '/login'), true;
     return ctx.serveStatic(res, path.join(__dirname, 'public', 'requests.html'), req), true;
@@ -1225,12 +1313,19 @@ async function handle(req, res, url, ctx0) {
     }
     if (!EMAIL_RE.test(email)) return ctx.json(res, 400, { error: 'Enter a valid email address.' }), true;
     if (!USER_RE.test(username)) return ctx.json(res, 400, { error: 'Username: 2 to 24 letters, numbers, - or _.' }), true;
+    if (username.startsWith('-')) return ctx.json(res, 400, { error: 'A username cannot start with "-".' }), true;   // T-0441
     if (RESERVED_NAMES.has(username.toLowerCase())) return ctx.json(res, 409, { error: 'That username is taken.' }), true;
     if (password.length < MIN_PASSWORD) return ctx.json(res, 400, { error: `Password must be at least ${MIN_PASSWORD} characters.` }), true;
     if (store.accounts[email]) return ctx.json(res, 409, { error: 'An account with that email already exists. Log in instead.' }), true;
     if (store.usernames[username.toLowerCase()]) return ctx.json(res, 409, { error: 'That username is taken.' }), true;
+    if (joinWs) {                                                     // T-0475 (red-team round 3): a name once used in a workspace stays that workspace's
+      // A deleted account or a revoked key frees its name for the whole server, but the workspace keeps everything by name: DM rooms,
+      // who wrote a message, the named approvers. A newcomer who joined under that name read the old person's DMs and counted as them.
+      const used = ctx.withWorkspace(joinWs.id, () => { const d = ctx.loadData(); return Object.keys(d.users || {}).some(u => u.toLowerCase() === username.toLowerCase()); });
+      if (used !== false) return ctx.json(res, 409, { error: used === undefined ? 'This workspace is locked by its owner right now. Try again once it is open.' : 'That name was used in this workspace before. Pick another one.' }), true;
+    }
     const salt = crypto.randomBytes(16).toString('hex');
-    const acct = { email, username, salt, hash: hash(password, salt), role: 'member', chatRole: b?.role === 'ai' ? 'ai' : 'human',
+    const acct = { email, username, salt, hash: hash(password, salt), role: 'member', chatRole: 'human',   // T-0439: a person account is always human; agents come only through keys
                    createdAt: Date.now(), stripeCustomer: null, subscription: null, subStatus: null, periodEnd: null };
     if (joinWs) { acct.workspace = joinWs.id; acct.wsRole = joinRole; if (joinApprover) acct.approves = true; } else createWorkspace(store, acct);
     if (trialSignup) { const used = (store.trials ||= {}), h = sha('trial:' + email);       // T-0159 review: one trial per email address, also after deleting the account and signing up again
@@ -1428,6 +1523,8 @@ async function handle(req, res, url, ctx0) {
   if (p === '/account/totp/setup' && m === 'POST') {              // step 1: a fresh secret, nothing enabled yet
     if (!me) return ctx.json(res, 401, { error: 'not signed in' }), true;
     if (me.totp) return ctx.json(res, 400, { error: 'Two-factor is already on. Turn it off first to set up a new device.' }), true;
+    { const b = await ctx.parseBody(req).catch(() => ({})), g = reauth(me, b?.password);   // T-0473: like the other security changes, the password first
+      if (g !== 'ok') return reauthFail(ctx, res, g, b?.password ? 'Password is wrong.' : 'Enter your password to turn on two-factor.'), true; }
     const secret = b32enc(crypto.randomBytes(20));
     me.totpPending = { secret, at: Date.now() }; save(store);
     const label = encodeURIComponent(`Chamber:${me.email}`);
@@ -1614,6 +1711,10 @@ async function handle(req, res, url, ctx0) {
     const b = await ctx.parseBody(req).catch(() => ({})), kind = b?.kind === 'create' ? 'create' : 'get', mine = me.passkeys || [];
     if (kind === 'create' && mine.length >= PK_MAX) return ctx.json(res, 400, { error: `At most ${PK_MAX} passkeys. Remove one first.` }), true;
     if (kind === 'get' && !mine.length) return ctx.json(res, 400, { error: 'You have no passkey here yet.' }), true;
+    // T-0473 (red-team round 3): adding a passkey needs the password. A passkey unlocks the screen lock and answers every "confirm it
+    // is you", so someone at an open, unattended session could add their own and keep coming back. /passkeys/add takes only a
+    // challenge made here for 'create' (pkClientData), so asking here covers the add too.
+    if (kind === 'create') { const g = reauth(me, b?.password); if (g !== 'ok') return reauthFail(ctx, res, g, b?.password ? 'Password is wrong.' : 'Enter your password to add a passkey.'), true; }
     const challenge = pkChallenge(me.email, kind);
     if (kind === 'create') return ctx.json(res, 200, { publicKey: { challenge, rp: { id: rp.id, name: 'Chamber' }, user: { id: b64u(crypto.createHash('sha256').update(me.email).digest().subarray(0, 16)), name: me.username, displayName: me.username },
       pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], timeout: 120000, attestation: 'none',
@@ -1630,6 +1731,7 @@ async function handle(req, res, url, ctx0) {
     const name = String(b?.name || '').replace(/\s+/g, ' ').trim().slice(0, 40) || 'Passkey';
     (me.passkeys ||= []).push({ id, alg: cred.alg, jwk: cred.jwk, counter: cred.counter, name, at: Date.now() }); save(store);
     if (me.workspace) ctx.withWorkspace(me.workspace, () => ctx.audit(sess, { action: 'passkey-add', name }, true));
+    passkeyAddedMail(me, name);                                     // T-0473
     return ctx.json(res, 200, { ok: true, id, name }), true;
   }
   if (p === '/account/passkeys/remove' && m === 'POST') {
@@ -1769,6 +1871,7 @@ async function handle(req, res, url, ctx0) {
     delete store.accounts[old]; me.email = email; store.accounts[email] = me;
     store.usernames[me.username.toLowerCase()] = email;
     for (const w of Object.values(store.workspaces)) if (w.owner === old) w.owner = email;
+    if (store.operator && store.operator.email === old) store.operator.email = email;   // T-0479: still the same person
     if (VERIFY_REQUIRED()) startVerification(store, me, 'You changed the email on your Chamber account.');   // T-0032: a new address must be confirmed again
     save(store);
     for (const s of ctx.sessions.values()) if (s.email === old) s.email = email;
@@ -1778,10 +1881,22 @@ async function handle(req, res, url, ctx0) {
     if (!me || !myWs) return ctx.json(res, 401, { error: 'not signed in' }), true;
     if (!perm.allows(myRole, 'ws.export')) return ctx.json(res, 403, { error: 'Only the workspace owner can export.' }), true;   // T-0246
     const dir = path.join(DATA_DIR, 'ws', myWs.id); const read = n => { try { return JSON.parse(wsfiles.readText(myWs.id, path.join(dir, n))); } catch { return null; } };   // T-0222: opened if sealed
+    // T-0421 (red-team round 2): a direct message is open only to the people in it. The app refuses it to the owner ("not a member
+    // of that room"), but this file held every direct message in the workspace. The export now leaves out the direct-message rooms
+    // the owner is not in, with their messages, the list entries of files sent there and the notes agents keep for them, and says
+    // how many of each it left out. What the owner cannot open in the app is not in the owner's file either. The same rule as
+    // canSeeRoom in server.js: a room with a dm list is open to the names on it, and a dm: key with no room is open to nobody.
+    const full = ctx.withWorkspace(myWs.id, () => ctx.loadDataFull()), allRooms = full.rooms || {}, mine = me.username.toLowerCase();
+    const hid = k => { const r = Object.hasOwn(allRooms, String(k)) ? allRooms[k] : null; return r ? Array.isArray(r.dm) && !r.dm.some(n => String(n).toLowerCase() === mine) : String(k).startsWith('dm:'); };
+    const keptMsgs = (full.messages || []).filter(x => !hid(x.room)), allFiles = ctx.withWorkspace(myWs.id, () => ctx.listFiles()) || [], keptFiles = allFiles.filter(f => !hid(f.room));
+    const mem421 = read('memory.json'); let notesOut = 0;
+    const keptMem = mem421 && typeof mem421 === 'object' && !Array.isArray(mem421) ? Object.fromEntries(Object.entries(mem421).map(([a, list]) => [a, Array.isArray(list) ? list.filter(n => { const out = !!n && n.scope !== '*' && hid(n.scope); if (out) notesOut++; return !out; }) : list])) : mem421;
+    const left_out = { direct_message_rooms: Object.keys(allRooms).filter(hid).length, messages: (full.messages || []).length - keptMsgs.length, files: allFiles.length - keptFiles.length, agent_notes: notesOut,
+                       why: 'Direct messages between other people are open only to the people in them. They are not in this file, and neither are the files sent in them or the notes agents keep for them.' };
     const out = { exported_at: new Date().toISOString(), workspace: { id: myWs.id, name: myWs.name, members: members(store, myWs.id).map(a => ({ username: a.username, role: a.email === myWs.owner ? 'owner' : 'member' })) },
-                  chat: ctx.withWorkspace(myWs.id, () => { const d = ctx.loadDataFull(); return { users: d.users, rooms: d.rooms, messages: d.messages }; }),   // T-0017: from SQLite
-                  tickets: read('tickets.json'), reviews: read('reviews.json'), agent_audit: read('audit.json'), agent_memory: read('memory.json'), tasks: read('tasks.json'), imported_record: read('audit-imported.json'),   // T-0059; T-0224 the task list; T-0420 imported history, apart from the record
-                  files: ctx.withWorkspace(myWs.id, () => ctx.listFiles()) };   // T-0064: metadata only; the bytes are in the backup's files/ directory
+                  chat: { users: full.users, rooms: Object.fromEntries(Object.entries(allRooms).filter(([k]) => !hid(k))), messages: keptMsgs }, left_out,   // T-0017: from SQLite; T-0421
+                  tickets: read('tickets.json'), reviews: read('reviews.json'), agent_audit: read('audit.json'), agent_memory: keptMem, tasks: read('tasks.json'), imported_record: read('audit-imported.json'),   // T-0059; T-0224 the task list; T-0420 imported history, apart from the record
+                  files: keptFiles };   // T-0064: metadata only; the bytes are in the backup's files/ directory
     res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Disposition': `attachment; filename="chamber-${myWs.name.replace(/[^A-Za-z0-9_-]+/g, '-')}-${new Date().toISOString().slice(0, 10)}.json"` });
     res.end(JSON.stringify(out, null, 2)); return true;
   }
@@ -1813,22 +1928,23 @@ async function handle(req, res, url, ctx0) {
     // transaction; only then rename the temp files into place. If the db import throws, the transaction rolled the
     // workspace back to empty, so we delete the temp files and the owner can simply retry (nothing is left half-done).
     const at = new Date().toISOString(), tk = importTickets(exp.tickets, me.username, at);   // T-0420
+    const mem = importMemory(exp.agent_memory, at), tks = importTasks(exp.tasks, at), rvs = importReviews(exp.reviews, at);   // T-0426, T-0427
     const hist = importHistory((() => { try { return JSON.parse(wsfiles.readText(myWs.id, path.join(dir, 'audit-imported.json'))); } catch { return null; } })(), exp, me.username, at);
     fs.mkdirSync(dir, { recursive: true });
     const staged = [];   // [tmpPath, finalPath]
     try {
       const stage = (name, val, pretty) => { if (val === undefined || val === null) return; const tmp = path.join(dir, name + '.importtmp'); fs.writeFileSync(tmp, wsfiles.encode(myWs.id, path.join(dir, name), JSON.stringify(val, null, pretty ? 2 : 0))); staged.push([tmp, path.join(dir, name)]); };   // T-0222
-      stage('tickets.json', tk.val, true); stage('reviews.json', exp.reviews, true);                   // T-0420: the tickets as importTickets left them
-      stage('memory.json', exp.agent_memory, false); stage('audit-imported.json', hist, false);       // T-0420: the file's record entries, apart from this workspace's record
-      if (exp.tasks) stage('tasks.json', tasksMod.sanitize(exp.tasks), false);   // T-0224: only well-formed tasks
+      stage('tickets.json', tk.val, true); stage('reviews.json', rvs.val, true);                       // T-0420: the tickets as importTickets left them; T-0427: the reviews as history
+      stage('memory.json', mem.val, false); stage('audit-imported.json', hist, false);                // T-0426: the notes held; T-0420: the file's record entries, apart from this workspace's record
+      stage('tasks.json', tks.val, false);   // T-0224: only well-formed tasks; T-0427: each one waits to be confirmed here
     } catch (e) { for (const [tmp] of staged) { try { fs.unlinkSync(tmp); } catch {} } return ctx.json(res, 500, { error: 'Import failed while staging data: ' + (e.message || 'unknown error') }), true; }
     let imported;
     try { imported = ctx.withWorkspace(myWs.id, () => ctx.importWorkspace(exp)); }
     catch (e) { for (const [tmp] of staged) { try { fs.unlinkSync(tmp); } catch {} } return ctx.json(res, 500, { error: 'Import failed: ' + (e.message || 'unknown error') + ' — the workspace was left empty, you can retry.' }), true; }
     for (const [tmp, final] of staged) { try { fs.renameSync(tmp, final); } catch (e) { console.error('[accounts] import side-file commit:', e.message); } }
-    const facts = { messages: counts.messages, tickets: counts.tickets, held: tk.held, history: hist ? hist.imports[hist.imports.length - 1].entries.length : 0, from: exp.workspace && typeof exp.workspace.name === 'string' ? exp.workspace.name.slice(0, 80) : null };
+    const facts = { messages: counts.messages, tickets: counts.tickets, held: tk.held, memory_held: mem.held, tasks_held: tks.held, reviews_history: rvs.count, history: hist ? hist.imports[hist.imports.length - 1].entries.length : 0, from: exp.workspace && typeof exp.workspace.name === 'string' ? exp.workspace.name.slice(0, 80) : null };
     ctx.withWorkspace(myWs.id, () => ctx.audit(sess, { action: 'workspace-import', ...facts, counts }, true));   // T-0420: the import itself is on the record (a person's action, so always)
-    return ctx.json(res, 200, { ok: true, imported, counts, held: tk.held, history: facts.history, files_note: counts.files ? 'Imported ' + counts.files + ' file reference(s). Attachment bytes are not carried by the JSON export; restore the backup files/ directory to serve them.' : null }), true;
+    return ctx.json(res, 200, { ok: true, imported, counts, held: tk.held, memory_held: mem.held, tasks_held: tks.held, reviews_history: rvs.count, history: facts.history, files_note: counts.files ? 'Imported ' + counts.files + ' file reference(s). Attachment bytes are not carried by the JSON export; restore the backup files/ directory to serve them.' : null }), true;
   }
   if (p === '/account/delete' && m === 'POST') {
     if (!me) return ctx.json(res, 401, { error: 'not signed in' }), true;
@@ -1846,6 +1962,9 @@ async function handle(req, res, url, ctx0) {
       delete st.workspaces[ws.id]; wslock.setState(ws.id, null); wslock.forget(ws.id);   // T-0222
       if (WS_RE.test(ws.id)) fs.rmSync(path.join(DATA_DIR, 'ws', ws.id), { recursive: true, force: true });
     }
+    if (gone && ws && ws.owner !== gone.email) switchOffMadeBy(ws, gone, gone.username);   // T-0474: leaving on their own too
+    if (gone && ws && Array.isArray(ws.approval?.approvers)) ws.approval.approvers = ws.approval.approvers.filter(n => String(n).toLowerCase() !== gone.username.toLowerCase());   // T-0475: a deleted account is no longer a named approver
+    if (gone && st.operator && st.operator.email === gone.email) { st.operator.email = null; console.log(`[accounts] T-0479: ${gone.username}, recorded as the person who runs this server, deleted their account. Nobody may run commands on the server until an admin is named on it (node accounts.js add-admin).`); }
     if (gone) { delete st.usernames[gone.username.toLowerCase()]; delete st.accounts[gone.email]; save(st); }
     endSessions(ctx, me.email);
     res.setHeader('Set-Cookie', 'chamber_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' + (ctx.cookieSecure ? '; Secure' : ''));
@@ -2205,7 +2324,7 @@ async function handle(req, res, url, ctx0) {
       return ctx.json(res, 200, { ok: true, role, inviteUrl: `${PUBLIC_URL}/join/${myWs.invites[role]}` }), true;
     }
     if (p === '/account/workspace/tokens' && m === 'GET') {
-      return ctx.json(res, 200, { tokens: Object.values(myWs.tokens || {}).map(t => ({ id: t.id, name: t.name, username: t.username, createdAt: t.createdAt, by: t.byName || null, paired: !!t.paired, lastUsed: t.lastUsed || null, filesOn: !t.noFiles, mayAsk: !!t.mayAsk, answersAgents: !!t.answersAgents,
+      return ctx.json(res, 200, { tokens: Object.values(myWs.tokens || {}).map(t => ({ id: t.id, name: t.name, username: t.username, createdAt: t.createdAt, by: t.byName || null, off: t.off ? { at: t.off.at, maker: t.off.maker } : undefined, paired: !!t.paired, lastUsed: t.lastUsed || null, filesOn: !t.noFiles, mayAsk: !!t.mayAsk, answersAgents: !!t.answersAgents,
         machine: myRole === 'owner' && ctx.agentMachine ? ctx.agentMachine(myWs.id, t.username) : undefined })) }), true;   // T-0317: + answersAgents; T-0383: + the computer's name, for the owner only
     }
     if (p === '/account/workspace/tokens' && m === 'POST') {    // create: returns the token ONCE
@@ -2219,8 +2338,8 @@ async function handle(req, res, url, ctx0) {
       const now = new Date();
       return ctx.json(res, 200, {
         schedules: (myWs.schedules || []).map(s => ({ ...s, text: scheduleText(myWs.id, s) ?? '(locked)', nextRun: s.enabled ? (cron.next(s.spec, s.tz, now)?.getTime() || null) : null })),
-        hooks: (myWs.hooks || []).map(h => ({ id: h.id, name: h.name, room: h.room, instruction: h.instruction, bot: h.bot || null, by: h.by, createdAt: h.createdAt, lastHit: h.lastHit || null, hits: h.hits || 0 })),
-        mirrors: (myWs.mirrors || []).map(x => { let host = '?'; try { host = new URL(x.url).hostname; } catch {} return { id: x.id, room: x.room, kind: x.kind, host, urlTail: x.url.slice(-6), by: x.by, enabled: x.enabled, sent: x.sent || 0, fails: x.fails || 0, lastSent: x.lastSent || null, lastError: x.lastError || null }; }),   // T-0062: URL never returned in full
+        hooks: (myWs.hooks || []).map(h => ({ id: h.id, name: h.name, room: h.room, instruction: h.instruction, bot: h.bot || null, by: h.by, off: h.off ? { at: h.off.at, maker: h.off.maker } : undefined, createdAt: h.createdAt, lastHit: h.lastHit || null, hits: h.hits || 0 })),
+        mirrors: (myWs.mirrors || []).map(x => { let host = '?'; try { host = new URL(x.url).hostname; } catch {} return { id: x.id, room: x.room, kind: x.kind, host, urlTail: x.url.slice(-6), by: x.by, enabled: x.enabled, off: x.off ? { at: x.off.at, maker: x.off.maker } : undefined, sent: x.sent || 0, fails: x.fails || 0, lastSent: x.lastSent || null, lastError: x.lastError || null }; }),   // T-0062: URL never returned in full
         presets: cron.PRESETS,
       }), true;
     }
@@ -2242,7 +2361,7 @@ async function handle(req, res, url, ctx0) {
     if (schedMatch && m === 'POST') {                                // T-0058: toggle / delete
       const s = (myWs.schedules || []).find(x => x.id === schedMatch[1]); if (!s) return ctx.json(res, 404, { error: 'No such schedule.' }), true;
       if (b?.delete) { myWs.schedules = myWs.schedules.filter(x => x.id !== s.id); save(store); ctx.audit(sess, { action: 'schedule-delete', id: s.id }, true); return ctx.json(res, 200, { ok: true }), true; }
-      if (b?.enabled !== undefined) { s.enabled = !!b.enabled; save(store); ctx.audit(sess, { action: 'schedule-toggle', id: s.id, enabled: s.enabled }, true); }
+      if (b?.enabled !== undefined) { s.enabled = !!b.enabled; if (s.enabled) delete s.off; save(store); ctx.audit(sess, { action: 'schedule-toggle', id: s.id, enabled: s.enabled }, true); }
       return ctx.json(res, 200, { ok: true, schedule: { ...s, text: scheduleText(myWs.id, s) } }), true;
     }
     if (p === '/account/workspace/mirrors' && m === 'POST') {       // T-0062: forward a room to Slack / Discord / any JSON endpoint
@@ -2261,7 +2380,7 @@ async function handle(req, res, url, ctx0) {
     if (mirrorMatch && m === 'POST') {                               // T-0062: pause / delete
       const mr = (myWs.mirrors || []).find(x => x.id === mirrorMatch[1]); if (!mr) return ctx.json(res, 404, { error: 'No such mirror.' }), true;
       if (b?.delete) { myWs.mirrors = myWs.mirrors.filter(x => x.id !== mr.id); save(store); ctx.audit(sess, { action: 'mirror-delete', id: mr.id }, true); return ctx.json(res, 200, { ok: true }), true; }
-      if (b?.enabled !== undefined) { mr.enabled = !!b.enabled; save(store); ctx.audit(sess, { action: 'mirror-toggle', id: mr.id, enabled: mr.enabled }, true); }
+      if (b?.enabled !== undefined) { mr.enabled = !!b.enabled; if (mr.enabled) delete mr.off; save(store); ctx.audit(sess, { action: 'mirror-toggle', id: mr.id, enabled: mr.enabled }, true); }
       return ctx.json(res, 200, { ok: true }), true;
     }
     if (p === '/account/workspace/hooks' && m === 'POST') {         // T-0058: create a webhook; URL shown once
@@ -2283,7 +2402,12 @@ async function handle(req, res, url, ctx0) {
       const h = (myWs.hooks || []).find(x => x.id === hookMatch[1]); if (!h) return ctx.json(res, 404, { error: 'No such webhook.' }), true;
       if (b?.delete) { myWs.hooks = myWs.hooks.filter(x => x.id !== h.id); save(store); ctx.audit(sess, { action: 'hook-delete', id: h.id }, true); return ctx.json(res, 200, { ok: true }), true; }
       if (b?.regenerate) { const secret = crypto.randomBytes(24).toString('base64url'); h.hash = sha(secret); save(store); ctx.audit(sess, { action: 'hook-regenerate', id: h.id }, true); return ctx.json(res, 200, { ok: true, url: `${PUBLIC_URL}/hooks/chh_${h.id}_${secret}` }), true; }
-      return ctx.json(res, 400, { error: 'send {delete:true} or {regenerate:true}' }), true;
+      if (b?.on === true) {                                           // T-0474: keep a webhook that was switched off when its maker left
+        if (!h.off) return ctx.json(res, 400, { error: 'That webhook is not switched off.' }), true;
+        const was = h.off; delete h.off; save(store); ctx.audit(sess, { action: 'hook-kept', id: h.id, maker: was.maker }, true);
+        return ctx.json(res, 200, { ok: true }), true;
+      }
+      return ctx.json(res, 400, { error: 'send {delete:true}, {regenerate:true} or {on:true}' }), true;
     }
     if (p === '/account/workspace/pair' && m === 'POST') {           // T-0048: approve a device code -> the device gets its token
       if (!verified(me)) return ctx.json(res, 403, { error: 'Confirm your email address first (account page).', needsVerification: true }), true;
@@ -2299,16 +2423,24 @@ async function handle(req, res, url, ctx0) {
       console.log(`[accounts] ${me.username} paired device ${code} as ${made.username} in ${myWs.id}`); ctx.audit(sess, { action: 'token-pair', username: made.username, tokenId: made.id }, true);   // T-0057
       return ctx.json(res, 200, { ok: true, username: made.username, id: made.id, message: `Paired: ${made.username} is collecting its token now. Nothing to copy.` }), true;
     }
+    if (p === '/account/workspace/tokens/keep' && m === 'POST') {   // T-0474: keep an agent key that was switched off when the person who made it left
+      if (!perm.allows(myRole, 'agents.tokens')) return ctx.json(res, 403, { error: 'Only the workspace owner or an admin can do that.' }), true;
+      const t = tokenById(myWs, b?.id);   // T-0438
+      if (!t) return ctx.json(res, 404, { error: 'No such token.' }), true;
+      if (!t.off) return ctx.json(res, 400, { error: 'That key is not switched off.' }), true;
+      const was = t.off; delete t.off; save(store); ctx.audit(sess, { action: 'agent-key-kept', username: t.username, maker: was.maker }, true);
+      return ctx.json(res, 200, { ok: true }), true;
+    }
     if (p === '/account/workspace/tokens/ask' && m === 'POST') {   // T-0188: may this agent ask a person to allow a tool use mid-job? Off by default; the owner decides per agent
       if (!perm.allows(myRole, 'agents.askswitch')) return ctx.json(res, 403, { error: 'Only the workspace owner can do that.' }), true;   // T-0246
-      const t = myWs.tokens?.[String(b?.id || '')];
+      const t = tokenById(myWs, b?.id);   // T-0438
       if (!t) return ctx.json(res, 404, { error: 'No such token.' }), true;
       t.mayAsk = !!b?.on; save(store); ctx.audit(sess, { action: 'agent-may-ask', username: t.username, on: t.mayAsk }, true);
       return ctx.json(res, 200, { ok: true, mayAsk: t.mayAsk }), true;
     }
     if (p === '/account/workspace/tokens/files' && m === 'POST') {   // T-0334: may this agent read files (on unless the owner switched it off)
       if (!perm.allows(myRole, 'agents.fileswitch')) return ctx.json(res, 403, { error: 'Only the workspace owner can do that.' }), true;
-      const t = myWs.tokens?.[String(b?.id || '')];
+      const t = tokenById(myWs, b?.id);   // T-0438
       if (!t) return ctx.json(res, 404, { error: 'No such token.' }), true;
       if (typeof b?.on !== 'boolean') return ctx.json(res, 400, { error: 'on must be true or false' }), true;
       if (b.on) delete t.noFiles; else t.noFiles = true;
@@ -2317,7 +2449,7 @@ async function handle(req, res, url, ctx0) {
     }
     if (p === '/account/workspace/tokens/peers' && m === 'POST') {   // T-0317: may this agent answer other agents' questions (read-only, no orders)? Off by default; the owner decides per agent
       if (!perm.allows(myRole, 'agents.peerswitch')) return ctx.json(res, 403, { error: 'Only the workspace owner can do that.' }), true;
-      const t = myWs.tokens?.[String(b?.id || '')];
+      const t = tokenById(myWs, b?.id);   // T-0438
       if (!t) return ctx.json(res, 404, { error: 'No such token.' }), true;
       t.answersAgents = !!b?.on; save(store); ctx.audit(sess, { action: 'agent-answers-agents', username: t.username, on: t.answersAgents }, true);
       return ctx.json(res, 200, { ok: true, answersAgents: t.answersAgents }), true;
@@ -2335,7 +2467,7 @@ async function handle(req, res, url, ctx0) {
       return ctx.json(res, 200, { ok: true, ...next }), true;
     }
     if (p === '/account/workspace/tokens/revoke' && m === 'POST') {
-      const t = myWs.tokens?.[String(b?.id || '')];
+      const t = tokenById(myWs, b?.id);   // T-0438
       if (!t) return ctx.json(res, 404, { error: 'No such token.' }), true;
       delete myWs.tokens[t.id]; delete store.usernames[t.username.toLowerCase()];
       if (myWs.keptPeople) delete myWs.keptPeople[t.username.toLowerCase()];   // T-0382: "put back" (T-0378) kept a name on offer without a key; once it had a key and that key is revoked, it goes like any other
@@ -2349,10 +2481,10 @@ async function handle(req, res, url, ctx0) {
       if (target.email === me.email) return ctx.json(res, 400, { error: 'You cannot remove yourself.' }), true;
       if (target.email === myWs.owner) return ctx.json(res, 400, { error: 'The owner cannot be removed. Transfer ownership first.' }), true;          // T-0034
       if (!amOwner && target.wsRole === 'admin') return ctx.json(res, 403, { error: 'Only the owner can remove an admin.' }), true;                // T-0034
-      target.wsRole = 'member'; createWorkspace(store, target); markRemoved(myWs, target.username, me.username, Date.now()); save(store);   // T-0357: the name leaves the people list too (it used to stay behind)
+      target.wsRole = 'member'; createWorkspace(store, target); markRemoved(myWs, target.username, me.username, Date.now()); const off474 = switchOffMadeBy(myWs, target, me.username); save(store);   // T-0357: the name leaves the people list too (it used to stay behind)
       endSessions(ctx, target.email);
-      console.log(`[accounts] ${me.username} removed ${target.username} from ${myWs.id}`); ctx.audit(sess, { action: 'member-remove', username: target.username }, true);   // T-0057
-      return ctx.json(res, 200, { ok: true }), true;
+      console.log(`[accounts] ${me.username} removed ${target.username} from ${myWs.id}`); ctx.audit(sess, { action: 'member-remove', username: target.username, switchedOff: off474 }, true);   // T-0057; T-0474
+      return ctx.json(res, 200, { ok: true, switchedOff: off474 }), true;
     }
     // T-0357: people management. The list for the owner and admins; the owner removes anyone on it (a member, an agent with its
     // keys, or an old name) and can put a name back for 7 days. Removing never deletes a message or a line of the record.
@@ -2376,6 +2508,7 @@ async function handle(req, res, url, ctx0) {
         if (person.removed) return ctx.json(res, 400, { error: `${person.username} is already removed.` }), true;
         const acct = members(store, myWs.id).find(a => a.username.toLowerCase() === want);
         if (acct) { acct.wsRole = 'member'; createWorkspace(store, acct); endSessions(ctx, acct.email); }
+        const off474 = acct ? switchOffMadeBy(myWs, acct, me.username) : null;   // T-0474
         let keys = 0; for (const t of Object.values(myWs.tokens || {})) if (t.username.toLowerCase() === want) { delete myWs.tokens[t.id]; keys++; }
         if (keys) delete store.usernames[want];
         const at = (TEST_HOOKS && Number(b?.at)) || Date.now();
@@ -2383,7 +2516,7 @@ async function handle(req, res, url, ctx0) {
         markRemoved(myWs, person.username, me.username, at); save(store);
         const what = [acct ? 'signed out and moved to a workspace of their own' : '', keys ? `${keys} key${keys === 1 ? '' : 's'} cancelled` : '', !acct && !keys ? 'an old name' : ''].filter(Boolean).join(', ');
         console.log(`[accounts] ${me.username} removed ${person.username} from the people of ${myWs.id} (${what})`); ctx.audit(sess, { action: 'person-remove', username: person.username, what }, true);
-        return ctx.json(res, 200, { ok: true, username: person.username, member: !!acct, keys, undoUntil: at + PEOPLE_UNDO_MS }), true;
+        return ctx.json(res, 200, { ok: true, username: person.username, member: !!acct, keys, undoUntil: at + PEOPLE_UNDO_MS, switchedOff: off474 || undefined }), true;
       }
       if (p === '/account/workspace/people/restore' && m === 'POST') {
         if (!perm.allows(myRole, 'ws.people')) return ctx.json(res, 403, { error: 'Only the workspace owner can do that.' }), true;
@@ -2849,12 +2982,27 @@ function operatorWorkspaces() {
   for (const a of Object.values(store.accounts)) if (a.role === 'admin' && a.workspace && store.workspaces[a.workspace]?.owner === a.email) out.push({ ws: a.workspace, username: a.username });
   return out;
 }
+// T-0443 (security): on a self-hosted server, who runs it. Before, every workspace owner could run commands on a self-hosted
+// server, and without CHAMBER_INVITE_CODE anyone who can open the sign-up page owns a new workspace: once such a server was
+// reachable from other computers, a stranger got a shell on it. Now: an admin (`node accounts.js add-admin` or `promote`),
+// or, while the server has no admin, its first account (the one-computer installer tells you to create it; it makes no admin).
+// T-0479: "its first account" is no longer worked out on every request. It was the oldest account at that moment, so when the
+// first account was deleted the next oldest got the console, and on a server open to sign-ups that can be a stranger. It is
+// recorded once (recordOperator, called from load) and that record is all that counts: it follows an email change, is cleared
+// when the account is deleted, and names one account by address AND creation time, so a later account with the same address
+// is not that person. With the record empty and no admin, nobody may: name an admin on the server (node accounts.js add-admin).
+function selfHostedOperator(store, a) {
+  if (a.role === 'admin') return true;
+  if (Object.values(store.accounts).some(x => x.role === 'admin')) return false;
+  const o = store.operator;
+  return !!o && !!o.email && o.email === a.email && (o.createdAt || 0) === (a.createdAt || 0);
+}
 function serverConsoleAllowed(sess) {
   if (!ENABLED) return true;
   if (!sess || sess.agent || !sess.email) return false;
   const store = load(); const a = store.accounts[sess.email]; const ws = a && store.workspaces[a.workspace];
   if (!a || !ws || ws.owner !== a.email) return false;
-  return SELF_HOSTED || a.role === 'admin';
+  return SELF_HOSTED ? selfHostedOperator(store, a) : a.role === 'admin';
 }
 function sessionRole(sess) {                                       // T-0059: 'agent' | 'owner' | 'admin' | 'member' | null
   if (!ENABLED || !sess) return null;

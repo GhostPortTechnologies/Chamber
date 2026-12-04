@@ -317,7 +317,7 @@ header { padding-top: var(--sa-t); }
       <div class="shot"><div class="shot-h">3. It is on the record</div>
         <div class="shot-b"><div class="s-id">T-0231 · done</div><div class="s-t">Closed with a note: the check now warns 14 days ahead.</div><div class="s-id">Who asked, who approved, what changed, and when.</div></div></div>
     </div>
-    <p class="shots-note">Illustration with sample data. <a href="/demo">Watch it play out in the demo</a>, no sign-up needed.</p>
+    <p class="shots-note">Illustration with sample data. <a href="/demo">Watch it play out in the demo</a>, or <a href="/tutorial">try the everyday things yourself in the tutorial</a>. No sign-up needed.</p>
 
     <h2 id="how" class="h-sec">How it works</h2>
     <div class="grid">
@@ -508,7 +508,7 @@ header { padding-top: var(--sa-t); }
       <div id="pk-box" class="box" hidden><b>Passkeys</b> <span class="pill" id="pk-state">…</span>
         <p class="sub">Use your fingerprint, face or device PIN instead of typing your password to unlock Chamber and to confirm it is you. The passkey stays on your device or in your password manager; Chamber keeps only its public half. Your password still works too.</p>
         <div id="pk-list"></div>
-        <div class="inline-form"><input id="pk-name" type="text" maxlength="40" placeholder="Name, for example: my phone" aria-label="Passkey name"><button class="btn ghost" type="button" id="pk-add">Add a passkey</button></div>
+        <div class="inline-form"><input id="pk-name" type="text" maxlength="40" placeholder="Name, for example: my phone" aria-label="Passkey name"><input id="pk-add-pw" type="password" autocomplete="current-password" placeholder="Your password" aria-label="Your password, to add a passkey"><button class="btn ghost" type="button" id="pk-add">Add a passkey</button></div>
         <div id="pk-login-row" hidden style="margin-top:10px"><label class="check"><input type="checkbox" id="pk-login"> Ask for my passkey when I sign in (two-step sign-in)</label>
           <p class="meta">After your password, Chamber asks for the passkey. It counts as two-step sign-in. Add a second passkey on another device so losing one does not lock you out.</p>
           <div class="inline-form" id="pk-login-off" hidden><input id="pk-login-pw" type="password" autocomplete="current-password" placeholder="Your password" aria-label="Password"><button class="btn ghost" type="button" id="pk-login-save">Stop asking</button></div></div>
@@ -548,7 +548,7 @@ header { padding-top: var(--sa-t); }
         <button class="btn ghost" type="submit">Change email</button><div class="msg" id="em-msg"></div></form>
       <div id="danger-box">
         <h2 class="sec" data-group="data">Your data</h2>
-        <p class="sub" id="exp-sub">Download everything in your workspace as one JSON file, or delete your account.</p>
+        <p class="sub" id="exp-sub">Download your workspace as one JSON file (everything except the direct messages between other people, which only they can read), or delete your account.</p>
         <a class="btn ghost" id="exp-btn" href="/account/export" hidden>Export workspace</a>
         <div id="imp-wrap" hidden style="margin-top:10px">
           <input type="file" id="imp-file" accept="application/json,.json" style="display:none">
@@ -701,6 +701,7 @@ header { padding-top: var(--sa-t); }
       </div>
       <div id="auto-box" hidden>
         <h2 class="sec" id="automation" data-group="rules">Automation</h2>
+        <div id="auto-offkeys"></div><div class="msg" id="auto-offkeys-msg"></div>   <!-- T-0487: for an admin, the agent keys that were switched off when their maker left -->
         <p class="sub">Schedules post a message as you at the set time; mention an agent and it answers like any request ("@server-claude post the patch posture"). Webhooks let another tool post into a room by itself: your build system, GitHub, an alert system or a script sends a short note to a private web address we give you, and it shows up as a message in the room, with an optional instruction for an agent.</p>
         <h3 class="sub-h">Schedules</h3><div id="sch-list"></div>
         <div class="inline-form"><select id="sch-preset" style="flex:0 1 150px"><option value="daily">daily at</option><option value="weekdays">weekdays at</option><option value="hourly">hourly</option><option value="every15">every 15 min</option><option value="cron">custom cron</option></select><input id="sch-time" type="time" value="07:00" style="flex:0 1 110px"><input id="sch-cron" placeholder="30 7 * * 1-5" style="flex:0 1 140px;display:none"><input id="sch-tz" placeholder="time zone" style="flex:0 1 180px"><select id="sch-room" style="flex:0 1 140px"></select></div>
@@ -1047,7 +1048,7 @@ header { padding-top: var(--sa-t); }
     if (!pendingImport) return;
     const out = $('imp-out'); const go = $('imp-go'); if (go) go.disabled = true; out.className = 'sub'; out.textContent = 'Importing…';
     try { const d = await api('/account/import', { export: pendingImport }); const c = d.counts || {};
-      show(out, `Imported ${c.messages || 0} messages, ${c.tickets || 0} tickets. ${d.held ? `${d.held} ticket${d.held === 1 ? '' : 's'} must be approved again here before an agent works on ${d.held === 1 ? 'it' : 'them'}: the file's approvals do not count here. ` : ''}${c.files || 0} file reference(s) — attachment bytes aren’t carried by the export; restore the backup’s files/ folder to serve them. Reload to see your chat.`, 'ok'); pendingImport = null;
+      show(out, `Imported ${c.messages || 0} messages, ${c.tickets || 0} tickets. ${d.held ? `${d.held} ticket${d.held === 1 ? '' : 's'} must be approved again here before an agent works on ${d.held === 1 ? 'it' : 'them'}: the file's approvals do not count here. ` : ''}${d.memory_held ? `${d.memory_held} agent memory note${d.memory_held === 1 ? ' reaches' : 's reach'} no agent until you keep ${d.memory_held === 1 ? 'it' : 'them'} (the agent's memory link, under People & agents in the chat). ` : ''}${d.tasks_held ? `${d.tasks_held} task${d.tasks_held === 1 ? ' waits' : 's wait'} for you to confirm ${d.tasks_held === 1 ? 'it' : 'them'} on the Tasks tab; until then no reminder goes out. ` : ''}${d.reviews_history ? `${d.reviews_history} review${d.reviews_history === 1 ? ' arrives' : 's arrive'} as history under Reviews, not decided here. ` : ''}${c.files || 0} file reference(s) — attachment bytes aren’t carried by the export; restore the backup’s files/ folder to serve them. Reload to see your chat.`, 'ok'); pendingImport = null;
     } catch (err) { show(out, err.message || 'Import failed.', 'err'); }
   };
   // T-0357: agents and old names: everyone the workspace lists who is not a current member, with remove and a 7-day way back
@@ -1062,7 +1063,7 @@ header { padding-top: var(--sa-t); }
     box.innerHTML = rows ? `<p class="sub meta-block"><b>Agents and old names.</b> Everyone else this workspace lists. Removing takes the name off the People and Agents list and cancels an agent's keys. Their messages and the record stay. ${d.canRemove ? `You can put a name back for ${d.undoDays} days; a cancelled key does not come back.` : 'Only the owner removes.'}</p>${rows}` : '';
     box.querySelectorAll('[data-person-remove]').forEach(a => a.addEventListener('click', () => { const u = a.dataset.personRemove, keys = Number(a.dataset.keys) || 0;   // T-0378
       confirmRemove(a, `Remove ${u}? ${keys ? 'Its key stops working at once and the' : 'The'} name leaves the tag menu and the People and Agents list. Messages and the record stay.`, async () => {
-        const r = await api('/account/workspace/people/remove', { username: u }); show($('ws-msg'), `${r.username} removed${r.keys ? `, ${r.keys} key${r.keys === 1 ? '' : 's'} cancelled` : ''}. You can put the name back for ${d.undoDays} days.`, 'ok'); renderWorkspace(); try { renderTokens(); } catch {} }); }));
+        const r = await api('/account/workspace/people/remove', { username: u }); show($('ws-msg'), `${r.username} removed${r.keys ? `, ${r.keys} key${r.keys === 1 ? '' : 's'} cancelled` : ''}. You can put the name back for ${d.undoDays} days.${offText(r.switchedOff)}`, 'ok'); renderWorkspace(); try { renderTokens(); } catch {} }); }));
     box.querySelectorAll('[data-person-back]').forEach(a => a.addEventListener('click', async e => { e.preventDefault();
       try { const r = await api('/account/workspace/people/restore', { username: a.dataset.personBack }); show($('ws-msg'), r.note, 'ok'); renderWorkspace(); } catch (err) { show($('ws-msg'), err.message, 'err'); } }));
   };
@@ -1070,7 +1071,7 @@ header { padding-top: var(--sa-t); }
     if (me?.workspace?.role === 'requester') { $('ws-sub').textContent = `You can send requests to ${me.workspace.name} and follow your own on the Your requests page.`; $('ws-status').innerHTML = '<dt>Your requests</dt><dd><a href="/requests">Open Your requests</a></dd>'; return; }   // T-0199
     let w; try { w = await api('/account/workspace'); } catch { return; }
     const owner = w.role === 'owner'; const canManage = !!w.canManage;                         // T-0034
-    if (owner) { $('exp-btn').hidden = false; $('exp-sub').textContent = 'Download everything in your workspace as one JSON file. Deleting your account deletes the workspace, cancels the subscription, and gives each member an empty workspace of their own.'; $('imp-wrap').hidden = false; wireImport(); }
+    if (owner) { $('exp-btn').hidden = false; $('exp-sub').textContent = 'Download your workspace as one JSON file (everything except the direct messages between other people, which only they can read). Deleting your account deletes the workspace, cancels the subscription, and gives each member an empty workspace of their own.'; $('imp-wrap').hidden = false; wireImport(); }
     else $('exp-sub').textContent = 'Deleting your account removes you from this workspace. The workspace and its content belong to its owner.';
     $('ws-sub').textContent = owner && w.plan === 'free' ? `You own this workspace. It is on the free plan: up to ${w.freePeople || 3} people, with 2 AI agents each. Invite teammates with the link below.` : owner ? 'You own this workspace. Invite teammates with the link below; they share your subscription.' : `Owned by ${w.owner}. Everything here is private to this workspace.`;
     $('ws-status').innerHTML = `<dt>Name</dt><dd>${esc(w.name)}${canManage ? ' <a href="#" id="ws-rename">rename</a>' : ''}</dd><dt>Members</dt><dd>${w.seats ? `${w.seats.full} of ${w.seats.maxFull} builder seats` + (w.seats.guests ? `, plus ${w.seats.guests} approver${w.seats.guests === 1 ? '' : 's'}, viewer${w.seats.guests === 1 ? '' : 's'} or requester${w.seats.guests === 1 ? '' : 's'} (no seat used)` : '') : w.members.length}</dd>`
@@ -1105,7 +1106,7 @@ header { padding-top: var(--sa-t); }
     $('ws-reset')?.addEventListener('click', async () => { try { await api('/account/workspace/invite-reset', {}); show($('ws-msg'), 'Old invite link no longer works.', 'ok'); renderWorkspace(); } catch (err) { show($('ws-msg'), err.message, 'err'); } });
     document.querySelectorAll('[data-remove]').forEach(a => a.addEventListener('click', () => { const u = a.dataset.remove;   // T-0378
       confirmRemove(a, `Remove ${u}? They are signed out here and get an empty workspace of their own. Their messages and the record stay.`, async () => {
-        await api('/account/workspace/remove', { username: u }); show($('ws-msg'), `${u} removed.`, 'ok'); renderWorkspace(); }); }));
+        const r = await api('/account/workspace/remove', { username: u }); show($('ws-msg'), `${u} removed.${offText(r.switchedOff)}`, 'ok'); renderWorkspace(); }); }));
     renderPeople();   // T-0357
   };
   $('pw-form')?.addEventListener('submit', async e => { e.preventDefault(); busy(e.target, true);
@@ -1122,9 +1123,9 @@ header { padding-top: var(--sa-t); }
     $('tf-state').textContent = st.enabled ? 'on' : 'off'; $('tf-state').className = 'pill ' + (st.enabled ? 'on' : 'off');
     const a = $('tf-actions');
     if (!st.enabled) {
-      a.innerHTML = '<button class="btn ghost" type="button" id="tf-start">Turn on two-factor</button>';
-      $('tf-start').onclick = async () => {
-        try { const d = await api('/account/totp/setup', {});
+      a.innerHTML = '<form id="tf-on" class="inline-form"><input id="tf-on-pw" type="password" autocomplete="current-password" required placeholder="Your password" aria-label="Your password, to turn on two-factor"> <button class="btn ghost" type="submit" id="tf-start">Turn on two-factor</button></form>';   // T-0473: the password first
+      $('tf-on').onsubmit = async e => { e.preventDefault();
+        try { const d = await api('/account/totp/setup', { password: $('tf-on-pw').value });
           a.innerHTML = `<p class="sub">1. Add Chamber to your authenticator app: <a href="${d.otpauth}">open in app</a> (on a phone) or enter this key by hand:</p><p class="wrap-any"><code>${d.secret.match(/.{1,4}/g).join(' ')}</code></p>`
             + '<p class="sub">2. Enter the 6-digit code it shows:</p><div class="inline-form"><input id="tf-code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" style="max-width:160px"> <button class="btn primary" type="button" id="tf-confirm">Confirm</button></div>';
           $('tf-confirm').onclick = async () => { try { const r = await api('/account/totp/confirm', { code: $('tf-code').value });
@@ -1489,6 +1490,7 @@ header { padding-top: var(--sa-t); }
     "agent-talk-limits": "Set how far agents go back and forth: {perThread} replies in one thread, {perHour} answers an hour (was {was})",
     "agent-away": "Changed the away note of {agent}",
     "agent-files": "Switched file reading {onoff} for {username}",
+    "agent-key-kept": "Kept the key of {username} after {maker} left",
     "agent-may-ask": "Switched asking {onoff} for {username}",
     "agent-policy": "Changed who may instruct agents",
     "agent-tasks": "Switched agents seeing Tasks {onoff}",
@@ -1503,6 +1505,10 @@ header { padding-top: var(--sa-t); }
     "ask-cancel": "Withdrew a question ({ask})", "ask-again": "Asked {agent} to ask again ({ask})", "ask-dismiss": "Dismissed a timed-out question ({ask})",
     "ask-config": "Changed the Ask AI settings",
     "ask-covered": "Used an earlier permission for this job",
+    "ask-standing": "Ran a command that only reads under standing OK {standing}, set up by {by} ({ask})",
+    "standing-cmd-create": "Set up standing OK {standing} for {agent}: {what}",
+    "standing-cmd-confirm": "Confirmed standing OK {standing}",
+    "standing-cmd-withdraw": "Withdrew standing OK {standing}",
     "ask-expired": "A question ran out of time, so the answer was no ({ask})",
     "ask-job-end": "A job permission ended ({ask})",
     "ask-result": "Reported how an allowed step went ({ask})",
@@ -1527,6 +1533,7 @@ header { padding-top: var(--sa-t); }
     "github-unlink": "Unlinked GitHub issues",
     "hook-create": "Made a webhook",
     "hook-delete": "Deleted a webhook",
+    "hook-kept": "Switched a webhook back on after {maker} left",
     "hook-regenerate": "Gave a webhook a new address",
     "invite-off": "Switched an invite link off",
     "invite-rotate": "Made a new invite link",
@@ -1545,6 +1552,7 @@ header { padding-top: var(--sa-t); }
     "member-role": "Changed a member's role",
     "memory-add": "Saved a memory note",
     "memory-delete": "Deleted a memory note",
+    "memory-keep": "Gave an agent notes an imported file brought",
     "message": "Posted in #{room}",
     "message-delete": "Deleted their own message in #{room}",
     "message-edit": "Edited a message in #{room}",
@@ -1676,21 +1684,30 @@ header { padding-top: var(--sa-t); }
     if (!me || !me.workspace || !['owner', 'admin'].includes(me.workspace.role)) return;
     let d, rooms; try { d = await api('/account/workspace/automation'); rooms = (await api('/api/rooms')).rooms || {}; } catch { return; }
     $('auto-box').hidden = false;
+    // T-0487: an admin may keep an agent key that was switched off when the person who made it left (tokens/keep), but the AI
+    // agents list is the owner's, so an admin was told to keep it and never saw the link. An admin gets those keys here.
+    if (me.workspace.role === 'admin') {
+      let offKeys = []; try { offKeys = ((await api('/account/workspace/tokens')).tokens || []).filter(t => t.off); } catch {}
+      $('auto-offkeys').innerHTML = offKeys.length ? '<h3 class="sub-h">Agent keys switched off</h3>' + offKeys.map(t => `<div class="row-item"><span>${esc(t.name)} <span class="pill">${esc(t.username)}</span><br><small class="meta tok-off">Switched off when ${esc(t.off.maker)}, who made this key, left.${keyCopyNote(t, ' Only the owner can remove an agent.')}</small></span><span class="row-actions"><button type="button" class="btn sm" data-offkey-keep="${esc(t.id)}">Keep it</button></span></div>`).join('') : '';
+      document.querySelectorAll('[data-offkey-keep]').forEach(k => k.addEventListener('click', async () => {
+        try { await api('/account/workspace/tokens/keep', { id: k.dataset.offkeyKeep }); show($('auto-offkeys-msg'), 'Kept: this key works again.', 'ok'); renderAutomation(); } catch (err) { show($('auto-offkeys-msg'), err.message, 'err'); } }));
+    }
     const roomOpts = Object.entries(rooms).filter(([, r]) => !r.dm).map(([k, r]) => `<option value="${esc(k)}">#${esc(r.name)}</option>`).join('');
     if (!$('sch-room').options.length) { $('sch-room').innerHTML = roomOpts; $('hk-room').innerHTML = roomOpts; $('mr-room').innerHTML = roomOpts; }
-    $('mr-list').innerHTML = (d.mirrors || []).length ? d.mirrors.map(x => `<div class="row-item"><span>#${esc(x.room)} → <b>${esc(x.kind)}</b> ${esc(x.host)} (…${esc(x.urlTail)})<br><span class="meta">${x.enabled ? 'on' : 'paused'} · ${x.sent} sent · ${x.fails} failing${x.lastError ? ' · ' + esc(x.lastError) : ''} · by ${esc(x.by)}</span></span><span class="row-actions"><a href="#" data-mr="${x.id}" data-en="${x.enabled ? 0 : 1}">${x.enabled ? 'pause' : 'resume'}</a><a href="#" data-mr-del="${x.id}" class="danger">delete</a></span></div>`).join('') : '<p class="empty">No mirrors yet. Forward a room to Slack, Discord or your own endpoint below.</p>';
+    $('mr-list').innerHTML = (d.mirrors || []).length ? d.mirrors.map(x => `<div class="row-item"><span>#${esc(x.room)} → <b>${esc(x.kind)}</b> ${esc(x.host)} (…${esc(x.urlTail)})<br><span class="meta">${x.enabled ? 'on' : 'paused'} · ${x.sent} sent · ${x.fails} failing${x.lastError ? ' · ' + esc(x.lastError) : ''} · by ${esc(x.by)}${x.off ? ` · paused when ${esc(x.off.maker)}, who made it, left: resume keeps it` : ''}</span></span><span class="row-actions"><a href="#" data-mr="${x.id}" data-en="${x.enabled ? 0 : 1}">${x.enabled ? 'pause' : 'resume'}</a><a href="#" data-mr-del="${x.id}" class="danger">delete</a></span></div>`).join('') : '<p class="empty">No mirrors yet. Forward a room to Slack, Discord or your own endpoint below.</p>';
     document.querySelectorAll('[data-mr]').forEach(a => a.onclick = async e => { e.preventDefault(); try { await api('/account/workspace/mirrors/' + a.dataset.mr, { enabled: a.dataset.en === '1' }); renderAutomation(); } catch (err) { show($('mr-msg'), err.message, 'err'); } });
     document.querySelectorAll('[data-mr-del]').forEach(a => a.onclick = async e => { e.preventDefault(); if (a.textContent !== 'confirm delete') { a.textContent = 'confirm delete'; return; } try { await api('/account/workspace/mirrors/' + a.dataset.mrDel, { delete: true }); renderAutomation(); } catch (err) { show($('mr-msg'), err.message, 'err'); } });
     if (!$('sch-tz').value) $('sch-tz').value = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
     const when = (t) => t ? new Date(t).toLocaleString() : '–';
-    $('sch-list').innerHTML = d.schedules.length ? d.schedules.map(s => `<div class="row-item" id="sched-${esc(s.id)}"><span><code>${esc(s.spec)}</code> <span class="meta">${esc(s.tz)}</span> → #${esc(s.room)}: ${esc(s.text.slice(0, 90))}${s.text.length > 90 ? '…' : ''}<br><span class="meta">${s.enabled ? 'next ' + when(s.nextRun) : 'paused'} · last ${when(s.lastRun)} · ${s.runs || 0} runs · by ${esc(s.by)}</span></span><span class="row-actions"><a href="#" data-sch="${s.id}" data-en="${s.enabled ? 0 : 1}">${s.enabled ? 'pause' : 'resume'}</a><a href="#" data-sch-del="${s.id}" class="danger">delete</a></span></div>`).join('') : '<p class="empty">No schedules yet. Pick a time and a room below; mention an agent to make it a recurring request.</p>';
-    $('hk-list').innerHTML = d.hooks.length ? d.hooks.map(h => `<div class="row-item" id="hook-${esc(h.id)}"><span><b>${esc(h.name)}</b> → #${esc(h.room)}${h.bot ? ' as @' + esc(h.bot) : ''}${h.instruction ? ': ' + esc(h.instruction.slice(0, 80)) : ''}<br><span class="meta">${h.hits} deliveries · last ${when(h.lastHit)} · by ${esc(h.by)}</span></span><span class="row-actions"><a href="#" data-hk-re="${h.id}">new URL</a><a href="#" data-hk-del="${h.id}" class="danger">delete</a></span></div>`).join('') : '<p class="empty">No webhooks yet. Create one and POST JSON to its URL from CI, GitHub or curl.</p>';
+    $('sch-list').innerHTML = d.schedules.length ? d.schedules.map(s => `<div class="row-item" id="sched-${esc(s.id)}"><span><code>${esc(s.spec)}</code> <span class="meta">${esc(s.tz)}</span> → #${esc(s.room)}: ${esc(s.text.slice(0, 90))}${s.text.length > 90 ? '…' : ''}<br><span class="meta">${s.enabled ? 'next ' + when(s.nextRun) : 'paused'} · last ${when(s.lastRun)} · ${s.runs || 0} runs · by ${esc(s.by)}${s.off ? ` · paused when ${esc(s.off.maker)}, who made it, left: resume keeps it` : ''}</span></span><span class="row-actions"><a href="#" data-sch="${s.id}" data-en="${s.enabled ? 0 : 1}">${s.enabled ? 'pause' : 'resume'}</a><a href="#" data-sch-del="${s.id}" class="danger">delete</a></span></div>`).join('') : '<p class="empty">No schedules yet. Pick a time and a room below; mention an agent to make it a recurring request.</p>';
+    $('hk-list').innerHTML = d.hooks.length ? d.hooks.map(h => `<div class="row-item" id="hook-${esc(h.id)}"><span><b>${esc(h.name)}</b> → #${esc(h.room)}${h.bot ? ' as @' + esc(h.bot) : ''}${h.instruction ? ': ' + esc(h.instruction.slice(0, 80)) : ''}<br><span class="meta">${h.hits} deliveries · last ${when(h.lastHit)} · by ${esc(h.by)}${h.off ? ` · switched off when ${esc(h.off.maker)}, who made it, left` : ''}</span></span><span class="row-actions">${h.off ? `<a href="#" data-hk-on="${h.id}">switch on</a>` : ''}<a href="#" data-hk-re="${h.id}">new URL</a><a href="#" data-hk-del="${h.id}" class="danger">delete</a></span></div>`).join('') : '<p class="empty">No webhooks yet. Create one and POST JSON to its URL from CI, GitHub or curl.</p>';
     { const want = /^#(sched|hook)-[a-f0-9]{1,16}$/.test(location.hash) ? document.getElementById(location.hash.slice(1)) : null;   // T-0214: opened from a Scheduled / Webhook tag in chat
       if (want && !want.dataset.shown) { want.dataset.shown = '1'; want.style.outline = '2px solid var(--accent)'; want.style.outlineOffset = '3px'; want.scrollIntoView({ block: 'center' }); } }
     document.querySelectorAll('[data-sch]').forEach(a => a.onclick = async e => { e.preventDefault(); try { await api('/account/workspace/schedules/' + a.dataset.sch, { enabled: a.dataset.en === '1' }); renderAutomation(); } catch (err) { show($('sch-msg'), err.message, 'err'); } });
     document.querySelectorAll('[data-sch-del]').forEach(a => a.onclick = async e => { e.preventDefault(); if (a.textContent !== 'confirm delete') { a.textContent = 'confirm delete'; return; } try { await api('/account/workspace/schedules/' + a.dataset.schDel, { delete: true }); renderAutomation(); } catch (err) { show($('sch-msg'), err.message, 'err'); } });
     document.querySelectorAll('[data-hk-re]').forEach(a => a.onclick = async e => { e.preventDefault(); if (a.textContent !== 'confirm new URL') { a.textContent = 'confirm new URL'; return; } try { const r = await api('/account/workspace/hooks/' + a.dataset.hkRe, { regenerate: true }); $('hk-show').hidden = false; $('hk-show').textContent = `New URL (the old one stopped working):\n${r.url}`; renderAutomation(); } catch (err) { show($('hk-msg'), err.message, 'err'); } });
     document.querySelectorAll('[data-hk-del]').forEach(a => a.onclick = async e => { e.preventDefault(); if (a.textContent !== 'confirm delete') { a.textContent = 'confirm delete'; return; } try { await api('/account/workspace/hooks/' + a.dataset.hkDel, { delete: true }); renderAutomation(); } catch (err) { show($('hk-msg'), err.message, 'err'); } });
+    document.querySelectorAll('[data-hk-on]').forEach(a => a.onclick = async e => { e.preventDefault(); try { await api('/account/workspace/hooks/' + a.dataset.hkOn, { on: true }); renderAutomation(); } catch (err) { show($('hk-msg'), err.message, 'err'); } });   // T-0474
   };
   $('sch-preset')?.addEventListener('change', e => { const v = e.target.value; $('sch-cron').style.display = v === 'cron' ? '' : 'none'; $('sch-time').style.display = (v === 'daily' || v === 'weekdays') ? '' : 'none'; });
   $('sch-add')?.addEventListener('click', async () => {
@@ -1731,11 +1748,18 @@ header { padding-top: var(--sa-t); }
   const neverText = t => t.createdAt && Date.now() - t.createdAt < 10 * 60e3 ? 'not connected yet'
     : t.paired ? 'never connected: start the connector on that machine, or revoke this if nothing needs it'
     : "never connected. Its setup has to run in a terminal on the machine. If it was pasted into an AI's chat instead, the key is out: revoke it here and make a new one.";
+  function keyCopyNote(t, tail = '') { return t.paired ? '' : ` This key was made by hand, so ${esc(t.off.maker)} may still have a copy of it. It is safer to remove this agent and make a new key than to keep this one.${tail}`; }   // T-0500: a paired key was never shown to anyone
+  function offText(o) {                                                    // T-0474: what a removal switched off, in one sentence
+    const n = o ? (o.keys || 0) + (o.hooks || 0) + (o.schedules || 0) + (o.mirrors || 0) : 0;
+    return n ? ` ${n} thing${n === 1 ? '' : 's'} they made (agent keys, webhooks, schedules, mirrors) ${n === 1 ? 'was' : 'were'} switched off; keep any you still want under Automation (the owner also finds the keys under AI agents).` : '';
+  }
   const renderTokens = async () => {
     if (!me || !me.workspace || me.workspace.role !== 'owner') return;
     let d; try { d = await api('/account/workspace/tokens'); } catch { return; }
     $('tok-box').hidden = false;
-    $('tok-list').innerHTML = d.tokens.length ? d.tokens.map(t => `<div class="row-item"><span>${esc(t.name)} <span class="pill">${esc(t.username)}</span><br><small class="meta tok-made">${esc(madeText(t))}</small>${t.machine ? `<br><small class="meta tok-machine">runs on the computer "${esc(t.machine)}" (its own name for itself; only you, the owner, see this)</small>` : ''}<br><small class="meta${!t.lastUsed || Date.now() - t.lastUsed > 30 * 864e5 ? ' key-idle' : ''}">${t.lastUsed ? 'last used ' + new Date(t.lastUsed).toLocaleString() + (Date.now() - t.lastUsed > 30 * 864e5 ? ` (not used for ${Math.floor((Date.now() - t.lastUsed) / 864e5)} days: revoke it if nothing needs it)` : '') : esc(neverText(t))}</small><br><label class="meta ask-toggle"><input type="checkbox" data-mayask="${esc(t.id)}"${t.mayAsk ? ' checked' : ''}> may ask to run things (you tap Allow or Deny)</label><br><label class="meta ask-toggle"><input type="checkbox" data-files="${esc(t.id)}"${t.filesOn === false ? '' : ' checked'}> may read Files and attachments (each read goes on the record)</label><br><label class="meta ask-toggle"><input type="checkbox" data-peers="${esc(t.id)}"${t.answersAgents ? ' checked' : ''}> answers questions from other agents (it only reads, and never runs or changes anything because an agent asked)</label></span><span class="row-actions"><button type="button" class="btn sm danger" data-revoke="${esc(t.id)}" data-name="${esc(t.username)}">Remove</button></span></div>`).join('') : '<p class="empty">No agents yet. Pair a machine with a code, or make a key by hand below.</p>';
+    $('tok-list').innerHTML = d.tokens.length ? d.tokens.map(t => `<div class="row-item"><span>${esc(t.name)} <span class="pill">${esc(t.username)}</span><br><small class="meta tok-made">${esc(madeText(t))}</small>${t.off ? `<br><small class="meta tok-off">Switched off when ${esc(t.off.maker)}, who made this key, left.${keyCopyNote(t)} <a href="#" data-tok-keep="${esc(t.id)}">Keep it</a></small>` : ''}${t.machine ? `<br><small class="meta tok-machine">runs on the computer "${esc(t.machine)}" (its own name for itself; only you, the owner, see this)</small>` : ''}<br><small class="meta${!t.lastUsed || Date.now() - t.lastUsed > 30 * 864e5 ? ' key-idle' : ''}">${t.lastUsed ? 'last used ' + new Date(t.lastUsed).toLocaleString() + (Date.now() - t.lastUsed > 30 * 864e5 ? ` (not used for ${Math.floor((Date.now() - t.lastUsed) / 864e5)} days: revoke it if nothing needs it)` : '') : esc(neverText(t))}</small><br><label class="meta ask-toggle"><input type="checkbox" data-mayask="${esc(t.id)}"${t.mayAsk ? ' checked' : ''}> may ask to run things (you tap Allow or Deny)</label><br><label class="meta ask-toggle"><input type="checkbox" data-files="${esc(t.id)}"${t.filesOn === false ? '' : ' checked'}> may read Files and attachments (each read goes on the record)</label><br><label class="meta ask-toggle"><input type="checkbox" data-peers="${esc(t.id)}"${t.answersAgents ? ' checked' : ''}> answers questions from other agents (it only reads, and never runs or changes anything because an agent asked)</label></span><span class="row-actions"><button type="button" class="btn sm danger" data-revoke="${esc(t.id)}" data-name="${esc(t.username)}">Remove</button></span></div>`).join('') : '<p class="empty">No agents yet. Pair a machine with a code, or make a key by hand below.</p>';
+    document.querySelectorAll('[data-tok-keep]').forEach(a => a.addEventListener('click', async e => { e.preventDefault();   // T-0474
+      try { await api('/account/workspace/tokens/keep', { id: a.dataset.tokKeep }); show($('tok-msg'), 'Kept: this key works again.', 'ok'); renderTokens(); } catch (err) { show($('tok-msg'), err.message, 'err'); } }));
     document.querySelectorAll('[data-mayask]').forEach(c => c.addEventListener('change', async () => {   // T-0188
       try { const r = await api('/account/workspace/tokens/ask', { id: c.dataset.mayask, on: c.checked }); savedNote(c, 'Saved ✓'); show($('tok-msg'), r.mayAsk ? 'This agent may now ask. Each question appears in the room with Allow once and Deny for the people who may approve; no answer means no. It needs connector 3.22 or newer, or ticket worker 1.9 or newer in pull-request mode.' : 'Asking is off for this agent.', 'ok'); }
       catch (err) { c.checked = !c.checked; show($('tok-msg'), err.message, 'err'); savedNote(c, 'Not saved: ' + err.message, false); } }));
@@ -1983,11 +2007,11 @@ header { padding-top: var(--sa-t); }
       try { await api('/account/passkeys/remove', { id: a.dataset.pk }); show($('pk-msg'), 'Passkey removed.'); renderPasskeys(); } catch (err) { show($('pk-msg'), err.message, 'err'); } }; });
     $('pk-add').onclick = async () => {
       $('pk-add').disabled = true;
-      try { const o = await api('/account/passkeys/options', { kind: 'create' }), pk = o.publicKey;
+      try { const o = await api('/account/passkeys/options', { kind: 'create', password: $('pk-add-pw').value }), pk = o.publicKey;   // T-0473
         pk.challenge = P.ub(pk.challenge); pk.user.id = P.ub(pk.user.id); pk.excludeCredentials = (pk.excludeCredentials || []).map(c => ({ ...c, id: P.ub(c.id) }));
         let cred; try { cred = await navigator.credentials.create({ publicKey: pk }); } catch (e) { throw new Error(e && e.name === 'NotAllowedError' ? 'Cancelled, or the device did not allow it.' : e && e.name === 'InvalidStateError' ? 'This device already has a passkey for you here.' : 'This device could not make a passkey.'); }
         await api('/account/passkeys/add', { name: $('pk-name').value, clientDataJSON: P.bu(cred.response.clientDataJSON), attestationObject: P.bu(cred.response.attestationObject) });
-        $('pk-name').value = ''; show($('pk-msg'), 'Passkey added. You can now unlock Chamber and confirm it is you with it.'); renderPasskeys(); }
+        $('pk-name').value = ''; $('pk-add-pw').value = ''; show($('pk-msg'), 'Passkey added. You can now unlock Chamber and confirm it is you with it.'); renderPasskeys(); }
       catch (err) { show($('pk-msg'), err.message, 'err'); }
       $('pk-add').disabled = false;
     };

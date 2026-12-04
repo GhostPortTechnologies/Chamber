@@ -75,7 +75,7 @@
   button:disabled, .btn:disabled { opacity: .5; cursor: not-allowed; transform: none; }
   .pill { display: inline-block; font-size: 10px; line-height: 16px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--text-dim); vertical-align: middle; white-space: nowrap; }
   .pill.ok { color: var(--accent); border-color: var(--accent-line); } .pill.warn { color: var(--warn); border-color: rgba(255, 171, 64, .4); } .pill.bad { color: var(--danger); border-color: rgba(255, 107, 107, .4); }
-  .sa-item { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 0 0 8px; overflow-wrap: anywhere; } .sa-item.sa-off { opacity: .65; } .sa-btns { display: flex; gap: 6px; margin-top: 6px; } #standing-count { margin-left: 4px; }  /* T-0200 */
+  .sa-item { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 0 0 8px; overflow-wrap: anywhere; } .sa-item.sa-off { opacity: .65; } .sa-btns { display: flex; gap: 6px; margin-top: 6px; } #standing-count { margin-left: 4px; } .sc-box { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; } .sc-box > summary { cursor: pointer; } .sc-box code { overflow-wrap: anywhere; }  /* T-0200 */
   .ask-item.ask-late { border-color: var(--line-strong); } .ask-item pre.ask-late-cmd { max-height: 3.2em; overflow: hidden; }   /* T-0335 */
   #ask-bar { margin: 6px 12px 0; display: flex; flex-direction: column; gap: 6px; } #ask-bar[hidden] { display: none; } .ask-item { border: 1px solid var(--accent-line); border-radius: 10px; padding: 8px 10px; font-size: 13px; overflow-wrap: anywhere; } .ask-item pre { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; } .ask-item .ask-btns { display: flex; gap: 8px; margin-top: 6px; align-items: center; flex-wrap: wrap; }  /* T-0188 */
   .empty { color: var(--text-dim); font-size: 12px; padding: 14px; text-align: center; border: 1px dashed var(--line); border-radius: var(--r); }
@@ -450,6 +450,7 @@
   /* ── Misc ───────────────────────────────────────────────────────────────────── */
   #toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%) translateY(20px); background: var(--surface); color: var(--text); border: 1px solid var(--accent-line); border-left: 3px solid var(--accent); border-radius: var(--r); padding: 9px 14px; font-size: 12px; opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; z-index: 400; max-width: 90vw; box-shadow: var(--shadow); }
   #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); } #toast.err { border-color: rgba(255, 107, 107, .4); border-left-color: var(--danger); }
+#toast.warn { border-left-color: var(--warn); }   /* T-0435: a result that is not an error but not a success either */
   #lightbox { position: fixed; inset: 0; background: rgba(0, 0, 0, .92); display: none; flex-direction: column; align-items: center; justify-content: center; z-index: 300; gap: 10px; padding: 20px; }
   #lightbox pre { box-sizing: border-box; width: min(900px, 94vw); max-height: 78vh; overflow: auto; margin: 0; padding: 14px; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: var(--r); -webkit-user-select: text; user-select: text; }
   #lightbox.show { display: flex; } #lightbox img { max-width: 94vw; max-height: 82vh; border-radius: var(--r); box-shadow: var(--shadow); }
@@ -839,6 +840,7 @@ header { height: calc(50px + var(--sa-t)); padding-top: var(--sa-t); }
       <div class="review-col"><h3>Approved <span class="count" id="rcount-approved">0</span></h3><div class="review-cards" id="rcol-approved"></div></div>
       <div class="review-col"><h3>Rejected <span class="count" id="rcount-rejected">0</span></h3><div class="review-cards" id="rcol-rejected"></div></div>
     </div>
+    <div id="rv-imported" class="rv-found"></div>
   </details>
 </div>
 
@@ -1203,6 +1205,27 @@ header { height: calc(50px + var(--sa-t)); padding-top: var(--sa-t); }
         <div id="sa-error" class="err"></div>
       </div>
       <p class="dim small" id="sa-cant" hidden>Only people who may approve tickets here can set up or withdraw a standing approval.</p>
+      <details id="sc-box" class="sc-box">   <!-- T-0461: standing OKs for commands that only read -->
+        <summary><b>Commands that only read</b> <span class="dim small">let an agent look without asking each time</span> <span class="pill ok" id="sc-count" hidden></span></summary>
+        <p class="note" style="margin:8px 0 10px">For a look that changes nothing: show a ticket, list files, read a log. The agent you pick runs it without a question, and every run is on the activity record with the standing OK it used. Each time, Chamber checks the wording: one program with plain words, no pipe, redirect or second command, no program or option it knows can change something, and after a fixed start no added options. A program that prints what is inside files (cat, grep, tail) or reaches the network (curl, dig) is covered only as an exact command, so the agent cannot pick another file or another address. Chamber cannot know what a program does, or whether the agent can change a script the command runs: that part is your call. Whatever is not covered asks a person, as before.</p>
+        <div id="sc-list"></div>
+        <div id="sc-new" hidden>
+          <span class="section-title">New standing OK for a command</span>
+          <div class="row">
+            <div><label for="sc-agent">Agent</label><select id="sc-agent"></select></div>
+            <div><label for="sc-kind">It covers</label><select id="sc-kind"><option value="exact">Exact command</option><option value="start">Starts with</option></select></div>
+          </div>
+          <label for="sc-text">Command <span class="dim">for "start with", stop where it varies, e.g. ticket.py show</span></label>
+          <input id="sc-text" type="text" maxlength="300" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="e.g. git status">
+          <div class="row">
+            <div><label for="sc-day">Runs in 24 hours, at most</label><input id="sc-day" type="number" min="1" max="200" value="30"></div>
+            <div><label for="sc-until">Ends on</label><input id="sc-until" type="date"></div>
+          </div>
+          <label class="forpick-opt" style="margin-top:8px"><input type="checkbox" id="sc-ro"> <b>I have checked: this command only reads.</b> <span class="dim">It changes, removes, restarts and sends nothing.</span></label>
+          <div id="sc-error" class="err"></div>
+          <div class="sa-btns"><button class="btn" type="button" id="sc-save" onclick="standingCmdSave()">Add standing OK</button></div>
+        </div>
+      </details>
     </div>
     <div class="actions"><button onclick="closeStanding()">Close</button><button class="primary" id="sa-save" onclick="saveStanding()">Set it up</button></div>
   </div>
@@ -1350,7 +1373,7 @@ function connectEvents() {
   es.addEventListener('change', e => {
     let d = {}; try { d = JSON.parse(e.data); } catch {}
     if (d.kind === 'messages') {
-      if (d.change && d.room === currentRoom) { const el = document.querySelector(`#messages [data-id="${d.change.id}"]`); if (el) el.outerHTML = renderMsg(d.change, {}); if (d.pin) loadPins(); }   // T-0035 / T-0069
+      if (d.change && d.room === currentRoom) { const el = document.querySelector(`#messages [data-id="${d.change.id}"]`); if (el && notOlderThanShown(el, d.change)) el.outerHTML = renderMsg(d.change, {}); if (d.pin) loadPins(); }   // T-0035 / T-0069
       if (d.room === currentRoom && threadRoot) refreshThread();                                                            // T-0070
       else if (!d.room || d.room === currentRoom) poll(); else { if (d.from && d.from !== currentUser) unread.add(d.room); loadRooms(); }   // T-0065: unread dot
       if (document.getElementById('files-view').classList.contains('active')) loadFiles();
@@ -1582,7 +1605,7 @@ async function poll() {
       data.messages.forEach(m => {
         if (renderedIds.has(m.id)) {                                               // T-0021: already shown; T-0035: refresh if edited or deleted since
           const el = container.querySelector(`[data-id="${m.id}"]`);
-          if (el && (m.updated || m.edited || m.deleted) && el.dataset.ver !== String(m.updated || m.edited || m.deleted)) el.outerHTML = renderMsg(m, data.users);   // T-0071: run ticks too
+          if (el && (m.updated || m.edited || m.deleted) && verNum(m.updated || m.edited || m.deleted) > verNum(el.dataset.ver)) el.outerHTML = renderMsg(m, data.users);   // T-0071: run ticks too
           lastTs = Math.max(lastTs, m.ts); return;
         }
         renderedIds.add(m.id);
@@ -1685,6 +1708,11 @@ async function openDM(username) {                                        // [new
   if (!r.ok) return;
   const d = await r.json(); await loadRooms(); switchRoom(d.room);
 }
+// T-0433: a message on screen is drawn again only from a version that is not older than the one shown (data-ver: the time of its
+// last change). A poll answer fetched before a newer change arrived by the live event used to draw the older state again for a
+// moment (for example "working" after "done"), because the poll redrew whenever the version DIFFERED.
+function verNum(v) { const n = Number(v); return isFinite(n) ? n : 0; }
+function notOlderThanShown(el, m) { return verNum(m.updated || m.edited || m.deleted) >= verNum(el.dataset.ver); }
 // T-0035/T-0065: one renderer for live messages, older history and search jumps. Avatar + header, grouped by relayout(),
 // attachments (T-0064), full date on hover, own messages get edit / delete actions.
 // T-0214: a message nobody typed just now says so. A schedule posts under the name of the person who set it up (so agents treat it
@@ -1845,7 +1873,7 @@ function renderText(raw, opts) {                                          // T-0
 function esc(s) {
   const d = document.createElement('div');
   d.textContent = s;
-  return d.innerHTML;
+  return d.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');   // T-0440: quotes too, so esc() is safe inside attribute values (aria-label, class, title)
 }
 
 // ── Tabs ──
@@ -2418,7 +2446,9 @@ async function renderMemory() {
   const r = await fetch(`${API}/api/memory?agent=${encodeURIComponent(memAgent)}&room=${encodeURIComponent(currentRoom)}`); const d = await r.json().catch(() => ({}));
   const list = document.getElementById('mem-list');
   if (!r.ok) { list.innerHTML = `<div class="meta-row">${esc(d.error || r.statusText)}</div>`; return; }
-  list.innerHTML = d.notes.length ? d.notes.slice().reverse().map(n => `<div class="note-row"><span class="pill">${n.scope === '*' ? 'all rooms' : '#' + esc(n.scope)}</span><span>${esc(n.text)}</span><span class="by">${esc(n.by)}${n.kind === 'agent' ? ' (agent)' : ''} · ${fmtDate(n.at)}</span>${d.canEdit ? ` <a href="#" onclick="event.preventDefault();deleteMemory('${escJ(n.id)}', this)">delete</a>` : ''}</div>`).join('') : '<div class="empty">Nothing remembered yet.</div>';
+  const held = d.notes.filter(n => n.held);   // T-0426: notes an imported file brought, which the agent does not get yet
+  list.innerHTML = (held.length ? `<div class="meta-row">${held.length} note${held.length === 1 ? '' : 's'} here came with an imported file. ${esc(memAgent)} does not get ${held.length === 1 ? 'it' : 'them'} until the owner or an admin keeps ${held.length === 1 ? 'it' : 'them'}.${d.canKeep ? ' <button class="btn btn-sm" onclick="keepMemory(null)">Keep all imported notes</button>' : ''}</div>` : '')
+    + (d.notes.length ? d.notes.slice().reverse().map(n => `<div class="note-row"><span class="pill">${n.scope === '*' ? 'all rooms' : '#' + esc(n.scope)}</span><span>${esc(n.text)}</span><span class="by">${n.held ? 'from the file, by ' : ''}${esc(n.by)}${n.kind === 'agent' ? ' (agent)' : ''} · ${fmtDate(n.at)}</span>${n.held ? ` <span class="pill warn">not given to the agent yet</span>${d.canKeep ? ` <a href="#" onclick="event.preventDefault();keepMemory('${escJ(n.id)}')">keep</a>` : ''}` : ''}${d.canEdit ? ` <a href="#" onclick="event.preventDefault();deleteMemory('${escJ(n.id)}', this)">delete</a>` : ''}</div>`).join('') : '<div class="empty">Nothing remembered yet.</div>');
   document.getElementById('mem-add').style.display = d.canEdit ? 'flex' : 'none';
   document.getElementById('mem-msg').textContent = d.canEdit ? `${d.notes.length} note${d.notes.length === 1 ? '' : 's'} (limit ${d.limits.notes} per scope, ${d.limits.chars} characters each)` : 'Only this agent\'s commanders, admins or the agent itself can change its memory.';
 }
@@ -2426,6 +2456,13 @@ async function deleteMemory(id, a) {
   if (a && a.textContent !== 'confirm') { a.textContent = 'confirm'; return; }
   const r = await fetch(`${API}/api/memory/delete`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agent: memAgent, id }) });
   if (!r.ok) { const d = await r.json().catch(() => ({})); toast('Delete failed: ' + (d.error || r.statusText), 'err'); } else toast('Forgotten');
+  renderMemory();
+}
+async function keepMemory(id) {                                                  // T-0426: give the agent the notes an imported file brought (one, or all)
+  const r = await fetch(`${API}/api/memory/keep`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(id ? { agent: memAgent, id } : { agent: memAgent, all: true }) });
+  const d = await r.json().catch(() => ({}));
+  const wait = d.full ? ` ${d.full} still wait: that room already has 50 notes for this agent. Delete some, then keep the rest.` : '';   // T-0432
+  if (!r.ok) toast('Not kept: ' + (d.error || r.statusText), 'err'); else toast((!d.kept ? 'None kept.' : d.kept === 1 ? 'Kept: the agent gets this note now.' : `Kept ${d.kept} notes: the agent gets them now.`) + wait, d.kept ? 'ok' : 'warn');   // T-0435: nothing kept is a warning
   renderMemory();
 }
 document.getElementById('mem-save').onclick = async () => {
@@ -2544,7 +2581,7 @@ function renderStart() {
   const change = ` <a class="start-change" id="start-change" onclick="startChoose('')">change</a>`;
   if (startPath === 'look') {
     el.innerHTML = `<div class="start-head"><b>Have a look first</b>${change}${hide}</div>
-      <p class="dim start-look">The <a href="/demo" target="_blank" rel="noopener">demo</a> shows the whole loop, with nothing to set up: an agent proposes, a person approves, the work is done and checked. When you are ready, start here.</p>
+      <p class="dim start-look">The <a href="/demo" target="_blank" rel="noopener">demo</a> shows the whole loop, with nothing to set up: an agent proposes, a person approves, the work is done and checked. The <a href="/tutorial" target="_blank" rel="noopener">tutorial</a> lets you try the everyday things yourself, with sample data. When you are ready, start here.</p>
       <div class="start-paths"><button class="btn btn-primary" onclick="startChoose('build')">Start setting up</button><button class="btn" onclick="startChoose('pay')">I pay someone who builds with AI</button></div>`;
     applyFocus(); return;
   }
@@ -2812,7 +2849,7 @@ function askLateHtml() {
   const late = asksCache.filter(a => a.status === 'expired' && a.canAgain);
   return late.slice(0, 2).map(a => `<div class="ask-item ask-late" data-late="${esc(a.id)}">
     <div><b>${esc(a.id)} timed out${(a.seen || []).length ? '' : ', nobody saw it'}.</b> Not allowed. ${esc(a.agent)} wanted to ${a.tool === 'Bash' ? 'run:' : esc(a.summary.slice(0, 120))}</div>${a.tool === 'Bash' ? `<pre class="ask-late-cmd">${esc(a.summary.replace(/^run this command: /, '').slice(0, 160))}</pre>` : ''}
-    <div class="ask-btns">${a.ticket ? `<button class="btn btn-primary btn-sm" type="button" onclick="openTicketModal('${escJ(a.ticket)}')">Open ${esc(a.ticket)}</button>` : `<button class="btn btn-primary btn-sm" type="button" onclick="askLate('${escJ(a.id)}','again')">Ask again</button>`}<button class="btn btn-sm" type="button" onclick="askLate('${escJ(a.id)}','dismiss')">Dismiss</button></div></div>`).join('')
+    <div class="ask-btns">${a.ticket ? `<button class="btn btn-primary btn-sm" type="button" onclick="openTicketModal('${escJ(a.ticket)}')">Open ${esc(a.ticket)}</button>` : `<button class="btn btn-primary btn-sm" type="button" onclick="askLate('${escJ(a.id)}','again')">Ask again</button>`}<button class="btn btn-sm" type="button" onclick="askLate('${escJ(a.id)}','dismiss')">Dismiss</button>${a.suggest ? `<button class="btn btn-sm" type="button" title="Let ${esc(a.agent)} run exactly this command without a question from now on. You check it and set the limits first." onclick="standingCmdFrom('${escJ(a.id)}')">Add a standing OK</button>` : ''}</div></div>`).join('')
     + (late.length > 2 ? `<div class="dim small">and ${late.length - 2} more timed out</div>` : '');
 }
 function renderAsks() {
@@ -2824,7 +2861,7 @@ function renderAsks() {
   bar.innerHTML = lateHtml + list.map(a => `<div class="ask-item" data-ask="${esc(a.id)}">
     <div><b>${esc(a.agent)}</b>${a.ticket ? ` (working on <a href="#" onclick="openTicketModal('${escJ(a.ticket)}');return false">${esc(a.ticket)}</a>)` : ''} asks to ${a.tool === 'Bash' ? 'run this command:' : esc(a.summary)}</div>${a.tool === 'Bash' ? `<pre>${esc(a.summary.replace(/^run this command: /, ''))}</pre>` : ''}
     <div class="ask-btns">${a.canAnswer ? `<button class="btn btn-primary btn-sm" type="button" onclick="answerAsk('${escJ(a.id)}','allow')">Allow once</button>${a.canJob ? `<button class="btn btn-sm" type="button" title="Exactly this may run again without asking until this job ends, 30 minutes at most" onclick="answerAsk('${escJ(a.id)}','allow','job')">Allow for this job</button>` : ''}<button class="btn btn-sm" type="button" onclick="answerAsk('${escJ(a.id)}','deny')">Deny</button>` : '<span class="dim small">Waiting for someone who may approve.</span>'}
-    <span class="dim small">${esc(a.id)} · no answer in <span data-left="${esc(a.id)}">${askLeft(a)}</span> means no</span></div>${a.canJob && a.canAnswer ? '<div class="dim small ask-hint">Allow for this job: exactly this may run again without asking until the job ends, 30 minutes at most. If it runs files the agent can change (tests, scripts), you are trusting those changes too.</div>' : ''}</div>`).join('');
+    <span class="dim small">${esc(a.id)} · no answer in <span data-left="${esc(a.id)}">${askLeft(a)}</span> means no</span></div>${a.standingMiss ? `<div class="dim small ask-hint">Asked because ${esc(a.standingMiss)}.</div>` : ''}${a.canJob && a.canAnswer ? '<div class="dim small ask-hint">Allow for this job: exactly this may run again without asking until the job ends, 30 minutes at most. If it runs files the agent can change (tests, scripts), you are trusting those changes too.</div>' : ''}</div>`).join('');
 }
 // ── T-0207: the agent's draft on a request ──
 async function sendClientQuestion(id, fromDraft) {                               // T-0216: a person sends one question to the requester (their own words, or the agent's drafted question)
@@ -2860,9 +2897,67 @@ async function answerAsk(id, decision, scope) {                                 
 let standingCache = { standing: [], canManage: false, agents: [] };
 async function loadStanding() {
   try { const r = await fetch(`${API}/api/standing`); if (!r.ok) return; standingCache = await r.json(); } catch { return; }
-  const n = (standingCache.standing || []).filter(s => s.state === 'active').length, c = document.getElementById('standing-count');
+  const n = (standingCache.standing || []).concat(standingCache.commands || []).filter(s => s.state === 'active').length, c = document.getElementById('standing-count');   // T-0461: the command OKs count too
   if (c) { c.hidden = !n; c.textContent = n; }
 }
+// ── T-0461: standing OKs for commands that only read (inside the Standing approvals window) ──
+function standingCmdHtml(c) {
+  const live = c.state === 'active' || c.state === 'waiting', can = standingCache.canManage;
+  return `<div class="sa-item${live ? '' : ' sa-off'}" data-cmd="${esc(c.id)}">
+    <div><b>${esc(c.id)}</b> ${esc(c.agent)} may run ${c.kind === 'start' ? 'commands that start with' : 'exactly'} <code>${esc(c.text)}</code> <span class="pill${c.state === 'active' ? ' ok' : c.state === 'waiting' ? ' warn' : ''}">${esc(STANDING_STATE[c.state] || c.state)}</span></div>
+    <div class="dim small">Without a question · at most ${Number(c.perDay)} in 24 hours (${Number(c.usedToday)} so far, ${Number(c.usedTotal)} in all) · until ${esc(c.until)}${c.kind === 'start' ? ' · after the start only plain words, no added options' : ''}</div>
+    <div class="dim small">Set up by ${esc(c.by)} ${fmtDate(c.at)}${c.confirmedBy ? ' · confirmed by ' + esc(c.confirmedBy) : ''}${c.withdrawn ? ' · withdrawn by ' + esc(c.withdrawn.by) + ' ' + fmtDate(c.withdrawn.at) : ''}</div>
+    ${can && live ? `<div class="sa-btns">${c.state === 'waiting' && c.by !== currentUser ? `<button class="btn btn-sm" type="button" onclick="standingCmdAct('${escJ(c.id)}','confirm')">Confirm</button>` : ''}<button class="btn btn-sm" type="button" onclick="standingCmdAct('${escJ(c.id)}','withdraw')">Withdraw</button></div>` : ''}
+  </div>`;
+}
+function standingCmdDraw(can) {
+  const list = standingCache.commands || [], liveN = list.filter(c => c.state === 'active' || c.state === 'waiting').length, n = document.getElementById('sc-count');
+  n.hidden = !liveN; n.textContent = liveN; if (liveN) document.getElementById('sc-box').open = true;
+  document.getElementById('sc-list').innerHTML = list.length ? list.map(standingCmdHtml).join('') : '<p class="dim">None yet: every command an agent asks about waits for a person.</p>';
+  document.getElementById('sc-new').hidden = !can; if (!can) return;
+  const sel = document.getElementById('sc-agent'), agents = standingCache.agents || [], keep = sel.value;
+  sel.innerHTML = agents.length ? agents.map(a => `<option value="${esc(a)}">${esc(a)}</option>`).join('') : '<option value="">No agents in this workspace yet</option>';
+  if (agents.includes(keep)) sel.value = keep;
+  const day = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10), u = document.getElementById('sc-until'), lim = standingCache.cmdLimits || {}, per = document.getElementById('sc-day');
+  u.min = day(0); u.max = day(standingCache.maxDays || 90); if (!u.value || u.value < u.min || u.value > u.max) u.value = day(30);
+  per.max = lim.perDayMax || 200; if (!per.value) per.value = lim.perDayDefault || 30;
+}
+async function standingCmdSave() {
+  const v = id => document.getElementById(id).value.trim(), err = document.getElementById('sc-error'), btn = document.getElementById('sc-save');
+  err.textContent = ''; btn.disabled = true;
+  try {
+    const r = await fetch(`${API}/api/standing/commands`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agent: v('sc-agent'), kind: v('sc-kind'), text: v('sc-text'), perDay: v('sc-day') === '' ? undefined : Number(v('sc-day')), until: v('sc-until'), readOnly: document.getElementById('sc-ro').checked }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { err.textContent = d.error || 'Could not save it.'; return; }
+    toast(d.message || 'Added ✓'); document.getElementById('sc-text').value = ''; document.getElementById('sc-ro').checked = false; openStanding();
+  } catch { err.textContent = 'Network error: nothing was saved. Try again.'; }
+  finally { btn.disabled = false; }
+}
+async function standingCmdAct(id, what) {                                     // one tap: withdraw (or confirm, under the two-person rule)
+  try {
+    const r = await fetch(`${API}/api/standing/commands/${encodeURIComponent(id)}/${what}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { toast(d.error || 'Failed', 'err'); return; }
+    toast(d.message || 'Done ✓'); openStanding();
+  } catch { toast('Network error: nothing changed.', 'err'); }
+}
+async function standingCmdFrom(askId) {                                       // from a question that timed out: the form, filled in. Nothing is saved until the person has checked it and adds it.
+  const a = asksCache.find(x => x.id === askId); if (!a || !a.suggest) return;
+  await openStanding();
+  document.getElementById('sc-box').open = true;
+  const sel = document.getElementById('sc-agent'), listed = [...sel.options].some(o => o.value === a.agent);
+  document.getElementById('sc-ro').checked = false;
+  if (listed) { sel.value = a.agent; document.getElementById('sc-kind').value = a.suggest.kind; document.getElementById('sc-text').value = a.suggest.text; document.getElementById('sc-error').textContent = ''; }
+  else { document.getElementById('sc-text').value = ''; document.getElementById('sc-error').textContent = `${a.agent} is not among the agents a standing OK can be given to here, so nothing was filled in.`; }   // never another agent under a button that said "Let X run"
+  const box = document.getElementById('sc-new'); if (!box.hidden) { box.scrollIntoView({ block: 'center' }); document.getElementById('sc-text').focus(); }
+}
+// The window's own button ("Set it up") belongs to the form above but sits right under this one: hidden while someone works in
+// the commands form, back with a tap into the form above.
+let standingCmdInUse = false;                                                // remembered, not read from the focus: the form's own button loses the focus while it saves
+function standingCmdFoot() { const b = document.getElementById('sa-save'); if (b && standingCmdInUse) b.hidden = true; }
+document.addEventListener('focusin', e => { const t = e.target; if (!t.closest) return; if (t.closest('#sc-new')) standingCmdInUse = true; else if (t.closest('#sa-new')) standingCmdInUse = false; else return;
+  const b = document.getElementById('sa-save'); if (b) b.hidden = standingCmdInUse || document.getElementById('sa-new').hidden; });
 const STANDING_STATE = { active: 'Active', waiting: 'Waits for a second approver', withdrawn: 'Withdrawn', ended: 'Ended' };
 function standingItemHtml(s) {
   const live = s.state === 'active' || s.state === 'waiting', can = standingCache.canManage;
@@ -2877,7 +2972,9 @@ async function openStanding() {
   await loadStanding();
   const list = standingCache.standing || [], can = !!standingCache.canManage;
   document.getElementById('sa-list').innerHTML = list.length ? list.map(standingItemHtml).join('') : '<p class="dim">None yet: every ticket waits for a person to approve it.</p>';
+  standingCmdDraw(can);                                                    // T-0461
   document.getElementById('sa-new').hidden = !can; document.getElementById('sa-save').hidden = !can; document.getElementById('sa-cant').hidden = can;
+  standingCmdFoot();                                                       // T-0461: after the line above, which shows the button again
   if (can) {
     const sel = document.getElementById('sa-agent'), agents = standingCache.agents || [], keep = sel.value;
     sel.innerHTML = agents.length ? agents.map(a => `<option value="${esc(a)}">${esc(a)}</option>`).join('') : '<option value="">No agents in this workspace yet</option>';
@@ -2888,7 +2985,7 @@ async function openStanding() {
   }
   document.getElementById('standing-modal').classList.add('show');
 }
-function closeStanding() { document.getElementById('standing-modal').classList.remove('show'); }
+function closeStanding() { document.getElementById('standing-modal').classList.remove('show'); standingCmdInUse = false; }   // T-0461: the window's own button is back at the next opening
 async function saveStanding() {
   const v = id => document.getElementById(id).value.trim(), err = document.getElementById('sa-error'), btn = document.getElementById('sa-save');
   err.textContent = ''; btn.disabled = true;
@@ -2969,9 +3066,10 @@ async function loadReviews() {
   } catch {}
 }
 
+const reviewSays = r => { const s = r.file_says || {}; return 'the file says ' + (s.status || 'nothing') + (s.reviewed_by ? ' by ' + s.reviewed_by : ''); };   // T-0427
 function renderReviews() {
   const buckets = { pending: [], approved: [], rejected: [] };
-  for (const r of reviewsCache) (buckets[r.status] || buckets.pending).push(r);
+  for (const r of reviewsCache) if (r.status !== 'imported') (buckets[r.status] || buckets.pending).push(r);   // T-0427: reviews from an imported file are listed apart, below
   const layout = [
     ['rcol-pending', 'rcount-pending', 'pending'],
     ['rcol-approved', 'rcount-approved', 'approved'],
@@ -2982,6 +3080,8 @@ function renderReviews() {
     document.getElementById(colId).innerHTML = list.map(reviewCardHtml).join('') || '<div class="empty">Nothing here</div>';
     document.getElementById(cntId).textContent = list.length;
   }
+  const imp = reviewsCache.filter(r => r.status === 'imported'), ib = document.getElementById('rv-imported');   // T-0427: history, never decided here
+  if (ib) ib.innerHTML = imp.length ? `<p class="dim small">From an imported file: history, not decided here (${imp.length})</p>` + imp.map(r => `<button class="rv-row" onclick="openReviewModal('${escJ(r.id)}')"><span class="id">${esc(r.id)}</span><span class="t">${esc(r.files.length === 1 ? r.files[0].path.split('/').pop() : r.files.length + ' files')}${r.ticket_id ? ' [' + esc(r.ticket_id) + ']' : ''}</span><span class="pill">${esc(reviewSays(r))}</span></button>`).join('') : '';
   renderCheck();                                                              // T-0223: the number on the tab counts finished work waiting for a check too
 }
 
@@ -3209,7 +3309,8 @@ async function loadTaskList() {
   renderTasks();
 }
 function tkDueText(t) {
-  if (t.proposed) return `<span class="tk-prop">proposed by @${esc(t.by)}, waiting for the owner or an admin to confirm it</span>`;   // T-0264
+  if (t.proposed) return t.imported ? `<span class="tk-prop">from an imported file, which says @${esc(t.by)} added it; waiting for the owner or an admin to confirm it here</span>`   // T-0427
+    : `<span class="tk-prop">proposed by @${esc(t.by)}, waiting for the owner or an admin to confirm it</span>`;   // T-0264
   if (t.done) return `<span class="ok">Done by ${esc(t.done.by)}${t.done.agent ? ' (agent)' : ''}, ${esc(tkWhen(t.done.at))}</span>${t.done.agent && t.done.note ? ` · <span class="tk-agentnote">“${esc(t.done.note)}”</span>` : ''}`;   // T-0245: an agent's tick says what it checked
   const on = t.every === 'week' ? t.dueOn : t.every === 'month' ? `the ${tkOrd(t.dueOn)}` : '';
   if (t.due === 'late') return `<span class="late">late: it was due ${t.every === 'week' ? '' : 'on '}${esc(on)}</span>`;
@@ -3320,6 +3421,9 @@ async function openReviewModal(id) {
   if (review.reviewed_by) {
     rRow.style.display = 'block';
     document.getElementById('rm-reviewed').innerHTML = `${esc(review.status)} by ${esc(review.reviewed_by)} at ${fmtDate(review.reviewed_at)}`;
+  } else if (review.status === 'imported') {                                    // T-0427: what the file says, as the file's words
+    const s = review.file_says || {}; rRow.style.display = 'block';
+    document.getElementById('rm-reviewed').textContent = `From an imported file (${String(review.imported || '').slice(0, 10)}). It says: ${s.status || 'no state'}${s.reviewed_by ? ' by ' + s.reviewed_by : ''}${s.reviewed_at ? ' at ' + s.reviewed_at : ''}${s.reject_reason ? ', reason: ' + s.reject_reason : ''}${s.applied && s.applied.sha ? ', applied as ' + s.applied.sha.slice(0, 12) : ''}. Not decided here.`;
   } else rRow.style.display = 'none';
   const rejRow = document.getElementById('rm-reject-row');
   if (review.reject_reason) { rejRow.style.display = 'block'; document.getElementById('rm-reject').textContent = review.reject_reason; }
@@ -4732,7 +4836,11 @@ async function deleteSelected() {
   }, true);
 })();
 
-const CLOSERS = { 'msg-sheet': () => closeSheet(), 'guard-modal': () => guardAnswer('cancel'), 'build-modal': () => closeBuild(), 'ticket-modal': () => closeTicketModal(), 'propose-modal': () => closeProposeModal(), 'review-modal': () => closeReviewModal(), 'newreview-modal': () => closeNewReview(), 'memory-modal': () => closeMemory(), 'ask-modal': null, 'shortcuts-modal': () => closeShortcuts() };   // [changed] T-0077 item 1
+// T-0514: every window is in this list with the function its own Close button calls, so Escape skips nothing the button does.
+// One exception: the check window stays open while a reason is typed in it (its × and a tap outside still close it).
+const checkTyped = () => !document.getElementById('ck-back').hidden && !!document.getElementById('ck-reason').value.trim();
+const CLOSERS = { 'msg-sheet': () => closeSheet(), 'guard-modal': () => guardAnswer('cancel'), 'build-modal': () => closeBuild(), 'ticket-modal': () => closeTicketModal(), 'propose-modal': () => closeProposeModal(), 'review-modal': () => closeReviewModal(), 'newreview-modal': () => closeNewReview(), 'memory-modal': () => closeMemory(), 'ask-modal': () => document.getElementById('ask-cancel').click(), 'shortcuts-modal': () => closeShortcuts(),
+  'standing-modal': () => closeStanding(), 'check-modal': () => { if (!checkTyped()) closeCheck(); }, 'agent-wizard': () => closeAgentWizard(), 'fleet-modal': () => closeFleet(), 'archive-modal': () => closeArchives(), 'ver-modal': () => closeVersions() };   // [changed] T-0077 item 1
 document.addEventListener('keydown', e => {
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
   if (e.key === 'Escape') {
