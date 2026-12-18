@@ -10,6 +10,12 @@ self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 const BUTTONS = (self.Notification && self.Notification.maxActions) || 0;     // 0 where notifications cannot carry buttons
 const ICON = { icon: '/icon-192.png', badge: '/icon-192.png' };
 const askTag = id => 'ask-' + id, isAskTag = t => /^ask-A-\d+$/.test(t || '');
+// T-0567 (red-team finding 43): Allow once and Deny only when the whole question can be read in the notification: at most
+// FIT characters, no line break, no run of three or more spaces (two in a question other than a command, T-0647), nothing invisible (control, format, zero-width or direction
+// characters, blank fillers). Otherwise the notification shows the start and only Open, so a command padded after a harmless
+// start cannot be allowed unread. The app shows all of it.
+const FIT = 80;
+const fitsNote = (s, cmd) => s.length <= FIT && !(cmd ? /\s{3}/ : /\s{2}/).test(s) && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u034f\u115f\u1160\u2800\u3164\uffa0\ufe00-\ufe0f]/u.test(s);   // T-0598: U+2800 (Braille blank) too; T-0659: U+034F and the variation selectors U+FE00 to U+FE0F (no width, nothing shown, and not format characters)
 async function waitingAsks() {                                                // the questions this person may answer; null when Chamber cannot be asked (signed out, offline)
   try {
     const quick = self.AbortSignal && AbortSignal.timeout ? { signal: AbortSignal.timeout(5000) } : {};   // a slow line must not hold the notification back
@@ -23,11 +29,12 @@ async function showAsks(asks) {                                               //
   const shown = new Set(open.map(n => n.tag)); let fresh = 0;
   for (const a of asks.slice(0, 5)) {
     if (shown.has(askTag(a.id))) continue;
-    const cmd = a.tool === 'Bash', what = String(a.summary || '').replace(/^run this command: /, '').slice(0, 300);
+    const cmd = a.tool === 'Bash', full = String(a.summary || '').replace(/^run this command: /, ''), what = full.slice(0, 300);
+    const fits = !a.cut && !a.coded && fitsNote(full, cmd), answer = BUTTONS >= 2 && fits;      // T-0567; T-0596: never for a command cut on the way; T-0647: nor one with codes
     const until = new Date(a.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     await self.registration.showNotification(`${a.agent}${a.ticket ? ' (' + a.ticket + ')' : ''} asks: ${cmd ? 'may I run this command?' : 'may I do this?'}`, {
-      ...ICON, body: `${what}\n${BUTTONS >= 2 ? '' : 'Tap to open Chamber and answer. '}No answer by ${until} means no.`, tag: askTag(a.id), renotify: true, requireInteraction: true,
-      actions: BUTTONS >= 2 ? [{ action: 'allow', title: 'Allow once' }, { action: 'deny', title: 'Deny' }] : [],
+      ...ICON, body: `${what}\n${answer ? '' : fits ? 'Tap to open Chamber and answer. ' : a.cut ? 'Cut on the way here, so it cannot be allowed: open Chamber to deny it. ' : a.coded ? 'Some characters in it are shown as codes: open Chamber to read why and answer. ' : 'Not shown in full here: open Chamber to read all of it and answer. '}No answer by ${until} means no.`, tag: askTag(a.id), renotify: true, requireInteraction: true,
+      actions: answer ? [{ action: 'allow', title: 'Allow once' }, { action: 'deny', title: 'Deny' }] : BUTTONS >= 1 && !fits ? [{ action: 'open', title: 'Open' }] : [],
       data: { ask: a.id, what, url: a.msgId ? '/app#m=' + a.msgId : '/app' } });
     fresh++;
   }

@@ -18,7 +18,10 @@ class LockedError extends Error { constructor(ws) { super('this workspace is loc
 function setState(ws, st) { if (!ws) return; if (st) states.set(ws, st); else states.delete(ws); }
 function state(ws) { return ws ? states.get(ws) || null : null; }
 function locked(ws) { return !!ws && states.has(ws) && !keys.has(ws); }
-function key(ws) { return (ws && keys.get(ws)) || null; }
+// T-0567 (red-team finding 48): a copy, never the key held here. Closing the lock zeroes the held key; an upload, or the
+// sealing of a stored file, that is still under way keeps a whole key, so what it writes opens later. A request that starts
+// after the lock closed gets no key at all, as before.
+function key(ws) { const k = ws && keys.get(ws); return k ? Buffer.from(k) : null; }
 const keeper = () => !!SOCK;
 
 function ask(req) {                                                   // one line to the key keeper, one line back; null when it is not there

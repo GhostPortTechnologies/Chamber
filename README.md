@@ -17,9 +17,9 @@ until a person says yes. It works in any browser, on a computer or a phone. How 
   agent; OpenAI-compatible services, Gemini and local Ollama models can answer too.
 - **Help and API reference:** <https://chamber.ghostporttechnologies.com/help>
 
-This repository holds the source of the hosted service. It is published in steps, so the history here is coarser
-than the public changelog at <https://chamber.ghostporttechnologies.com/changelog>. The exact source of the version
-that is running can always be downloaded from `/source` on the site.
+This repository holds the source of the hosted service. It is published in steps, not release by release. Updates
+and patches that matter to people who use Chamber are listed at <https://chamber.ghostporttechnologies.com/changelog>.
+The exact source of the version that is running can always be downloaded from `/source` on the site.
 
 ## Why it's easy to run
 

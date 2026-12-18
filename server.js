@@ -181,6 +181,10 @@ function recordEvent(ws, { action, what, message, before }) {
   const b = recentOf(ws), at = Math.max(Date.now(), b.last + 1); b.last = at;
   const ev = { at, action, room: message.room, message: action === 'delete' ? { id: message.id, room: message.room, username: message.username, deleted: true } : message,
                what: action === 'edit' ? what : undefined, prev: (before && before.mentions) || [] };
+  // T-0569 (finding 17): the earlier events of this message held its words. Deleted: they go (the delete event says it went); its text
+  // edited: they show it as it is now. So a wait or a stream never hands out words that were taken back.
+  if (action === 'delete') b.list = b.list.filter(old => !(old.message && old.message.id === message.id));
+  else if (action === 'edit' && what === 'text') for (const old of b.list) if (old.message && old.message.id === message.id) old.message = message;
   b.list.push(ev);
   while (b.list.length > RECENT_MAX || (b.list.length && b.list[0].at < at - RECENT_MS)) b.since = b.list.shift().at;
   return ev;
@@ -337,7 +341,7 @@ function activityEvents(sess, from, to) {
     if (t.approved_at && inR(T(t.approved_at))) events.push({ ts: T(t.approved_at), kind: 'ticket_approved', actor: t.approved_by, ref: t.id, title: t.title, meta: { seconds: Math.max(0, Math.round((T(t.approved_at) - p) / 1000)) } });
     if (t.rejected_at && inR(T(t.rejected_at))) events.push({ ts: T(t.rejected_at), kind: 'ticket_rejected', actor: t.rejected_by, ref: t.id, title: t.title, meta: { reason: t.reject_reason } });
     if (t.claimed_at && inR(T(t.claimed_at))) events.push({ ts: T(t.claimed_at), kind: 'ticket_claimed', actor: t.assignee, ref: t.id, title: t.title });
-    if (t.check && !t.check.bulk && inR(T(t.check.at))) events.push({ ts: T(t.check.at), kind: t.check.state === 'back' ? 'ticket_sent_back' : 'ticket_checked', actor: t.check.by, ref: t.id, title: t.title, meta: t.check.state === 'back' ? { reason: t.check.note, followup: t.check.followup } : {} });   // T-0223: a person's check of finished work
+    if (t.check && !t.check.bulk && inR(T(t.check.at))) events.push({ ts: T(t.check.at), kind: t.check.state === 'back' ? 'ticket_sent_back' : 'ticket_checked', actor: t.check.by, ref: t.id, title: t.title, meta: t.check.state === 'back' ? { reason: t.check.note, followup: t.check.followup, fixer: t.check.fixer } : {} });   // T-0223: a person's check of finished work
     if (t.closed_at && inR(T(t.closed_at))) events.push({ ts: T(t.closed_at), kind: 'ticket_closed', actor: t.closed_by || t.assignee || t.proposed_by, ref: t.id, title: t.title, meta: { seconds: Math.max(0, Math.round((T(t.closed_at) - p) / 1000)) } });
   }
   for (const r of (loadReviews().reviews || [])) {
@@ -371,7 +375,7 @@ function activityDetails(e) {
   const m = e.meta || {};
   if (e.kind === 'ticket_proposed') return [m.type, m.priority].filter(Boolean).join(', ');
   if (e.kind === 'ticket_rejected' || e.kind === 'review_rejected') return m.reason || '';
-  if (e.kind === 'ticket_sent_back') return `${m.reason || ''}${m.followup ? ' (follow-up ' + m.followup + ')' : ''}`;
+  if (e.kind === 'ticket_sent_back') return `${m.reason || ''}${m.followup ? ' (follow-up ' + m.followup + (m.fixer ? ', to be fixed by ' + m.fixer : '') + ')' : ''}`;
   if (e.kind === 'review_submitted') return `${m.files || 0} file${m.files === 1 ? '' : 's'}${m.ticket ? ', ' + m.ticket : ''}`;
   if (e.kind === 'agent_run') return m.state && m.state !== 'done' ? m.state : '';
   if (e.kind === 'message_burst') return `${m.count} messages in ${m.span_sec} seconds`;
@@ -484,7 +488,10 @@ function getSession(req) {                                                  // [
 // (s.web, set when the cookie arrives), so the command-line tool and API scripts are never locked; agent tokens are not sessions.
 // The server decides, not the page: the gate in createServer answers 423 {sessionLocked} on every API call, live stream and
 // Terminal call of a locked session, lockSession() cuts its open live streams, and only unlock (password), sign-out and the
-// public sign-in routes still work. Pages report presence and input via POST /account/activity; ordinary polling never counts.
+// public sign-in routes still work. One exception (T-0531): a locked session of the Chamber app may still say that a drive
+// started (POST /account/driving with {driving: true} and nothing else; accounts.js answers 423 to anything else there), once per
+// unlock. sess.app is what the X-Chamber-App header said at sign-in: a label, not proof; such a session still needed the password.
+// Pages report presence and input via POST /account/activity; ordinary polling never counts.
 // The preferences ride on the session (lockIdle, lockReopen), copied from the account at sign-in and whenever they change.
 const LOCK_MINUTE_MS = Math.max(50, parseInt(process.env.CHAMBER_LOCK_MINUTE_MS, 10) || 60000);   // tests shrink a "minute"
 const REOPEN_GAP_MIN = 3;
@@ -503,13 +510,17 @@ function lockSession(token, reason) {
   s.lock = { reason, at: Date.now() };
   for (const set of subscribers.values()) for (const r of [...set]) if (r.__sessionToken === token) { set.delete(r); try { r.end(); } catch { /* gone */ } }
   endWaiters(w => w.token === token);                                          // T-0316: and its long polls
-  try { const ws = accounts.enabled ? accounts.workspaceOf({ token, ...s }) : null; withWorkspace(ws, () => audit({ username: s.username }, { action: 'screen-lock', reason }, true), { rid: 'screen-lock' }); } catch (e) { console.error('screen lock: audit failed:', e.message); }
+  try { const ws = accounts.enabled ? accounts.workspaceOf({ token, ...s }) : null; if (!accounts.enabled || ws) withWorkspace(ws, () => audit({ username: s.username }, { action: 'screen-lock', reason }, true), { rid: 'screen-lock' }); } catch (e) { console.error('screen lock: audit failed:', e.message); }   // T-0545: no line when the open workspace is gone (workspaceOf gives none)
   persistSessions();
   return true;
 }
+function endStreamsOf(token) {                                                 // T-0545: a sign-in that now works in another workspace (it switched, or left this one)
+  for (const set of subscribers.values()) for (const r of [...set]) if (r.__sessionToken === token) { set.delete(r); try { r.end(); } catch { /* gone */ } }
+  endWaiters(w => w.token === token);                                          // and its long polls, as lockSession does
+}
 function unlockSession(token) {
   const s = sessions.get(token); if (!s || !s.lock) return false;
-  const now = Date.now(); delete s.lock; s.lastActive = now; s.lastAlive = now; s.checkedAt = now; persistSessions(); return true;   // T-0241 part 4: the password was just entered
+  const now = Date.now(); delete s.lock; delete s.lockedDrive; s.lastActive = now; s.lastAlive = now; s.checkedAt = now; persistSessions(); return true;   // T-0241 part 4: the password was just entered; T-0531: and the phone may hold one drive again while locked
 }
 const SCREEN_LOCK_OPEN = new Set(['/api/health', '/account/unlock', '/account/passkeys/options', '/account/passkeys/use', '/account/logout', '/account/login', '/account/login/totp', '/account/login/passkey/options', '/account/login/passkey', '/account/signup',
   '/account/reset-request', '/account/reset', '/account/config', '/account/contact', '/account/pair/start', '/account/pair/status']);
@@ -569,6 +580,14 @@ function runTicketsCLI(args, extraEnv) {                                   // T-
 // captured at the moment an AI shipped an inline fix. Operator approves or
 // rejects. The captured diff is the immutable artifact.
 
+// T-0569 (finding 24): approving a review closes the ticket it names (T-0094), so a review may name only a ticket its maker holds
+// (assignee) or proposed. Reviews the server makes for an applied change (source 'applied') are its own and are not asked.
+function reviewMayName(ticketId, by) {
+  const id = String(ticketId || ''), lc = s => String(s || '').toLowerCase();
+  if (!/^T-\d{4,}$/.test(id) || !by) return false;
+  const tk = (loadTickets().tickets || []).find(x => x.id === id);
+  return !!tk && (lc(tk.assignee) === lc(by) || lc(tk.proposed_by) === lc(by));
+}
 function loadReviews() {
   try {
     return JSON.parse(wsRead(F().reviews));                                   // [changed] per workspace; T-0222
@@ -860,6 +879,8 @@ function canSeeRoom(data, key, who) {
   return !members || (!!who && members.some(m => m.toLowerCase() === who.toLowerCase()));
 }
 function visibleRooms(data, who) { return Object.fromEntries(Object.entries(data.rooms).filter(([k]) => canSeeRoom(data, k, who))); }
+// T-0569 (finding 33): the same rule as mentionsIn below and as the connector's own test ((^|[^\w])@name), so what this leaves is no mention there either
+const defuseMentions = s => String(s).replace(/(^|[^\w])@(?=[A-Za-z0-9_-])/g, '$1\uFF20');
 function mentionsIn(text, users) {
   const byLower = new Map(Object.keys(users).map(u => [u.toLowerCase(), u]));
   const out = [];
@@ -1055,13 +1076,38 @@ function lockClosed(ws) {                                                     //
 // T-0357: the people list as the app gets it: a removed name carries removed: true, so the app leaves it out of People and Agents
 // but still knows who wrote the old messages.
 function goneNames(users) { return accounts.enabled ? accounts.removedNames(reqScope.getStore()?.ws, users, [REMINDER_BOT, GH_BOT]) : new Set(); }   // T-0378: removed names, and AI names whose key is gone
+// T-0550: who fixes what a reviewer sent back: the one who did the work (the default), another agent, or a person on the team.
+// Returns { for, name } (name null: anyone of that kind may take it, as before) or { error }. A name counts only as this workspace
+// knows it: removed names and the names Chamber itself posts as never qualify. `me` (the reviewer) is never the fixer: they would
+// approve and check their own fix. The "who does it" control passes me = null, so a person may name themselves there.
+function fixerFor(data, ticket, fix, me) {
+  const lc = s => String(s || '').toLowerCase(), gone = goneNames(data.users), builtin = new Set([REMINDER_BOT, GH_BOT].map(lc));
+  const find = n => { const k = n ? Object.keys(data.users || {}).find(x => lc(x) === lc(n)) : undefined; return k && !gone.has(lc(k)) && !builtin.has(lc(k)) ? data.users[k] : null; };
+  const takes = u => u.role !== 'human' || personTakesTickets(u.username);    // a viewer or a requester cannot take a ticket, so is never named to fix one
+  const who = fix && typeof fix === 'object' && fix.who !== undefined ? String(fix.who) : 'same';
+  if (who === 'same') {
+    const u = find(ticket.closed_by || ticket.assignee), kind = u && (u.role === 'ai' ? 'agent' : u.role === 'human' ? 'human' : null);
+    return u && kind && takes(u) && (me === null || lc(u.username) !== lc(me)) ? { for: kind, name: u.username } : { for: ticket.for || null, name: null };   // gone (or can no longer take tickets): anyone of that kind, as before
+  }
+  if (who !== 'agent' && who !== 'person') return { error: 'fix.who must be "same", "agent" or "person".' };
+  const name = fix && typeof fix.name === 'string' ? fix.name.trim() : '', u = find(name);
+  if (who === 'agent') return u && u.role === 'ai' ? { for: 'agent', name: u.username } : { error: `${name || 'That name'} is not an agent in this workspace.` };
+  if (!u || u.role !== 'human') return { error: `${name || 'That name'} is not a person in this workspace.` };
+  if (me !== null && lc(u.username) === lc(me)) return { error: 'Pick someone else: whoever fixes it cannot approve or check their own fix, and you are the one sending it back.' };
+  if (!takes(u)) return { error: `${u.username} cannot take tickets in this workspace (their role only lets them look or ask). Pick someone else.` };
+  return { for: 'human', name: u.username };
+}
+function personTakesTickets(name, roles) {                                  // T-0550: may this person take a ticket here (owner, admin, member)? roles: a rolesByName map already read
+  if (!accounts.enabled) return true;
+  return ['owner', 'admin', 'member'].includes((roles || accounts.rolesByName(reqScope.getStore()?.ws)).get(String(name || '').toLowerCase()));
+}
 function usersOut(users) {
   const gone = goneNames(users);
   if (!gone.size) return users;
   const out = {}; for (const [k, u] of Object.entries(users || {})) out[k] = gone.has(k.toLowerCase()) ? { ...u, removed: true } : u;
   return out;
 }
-const ACCOUNTS_CTX = { agentMachine: (ws, name) => agentMeta.get(`${ws || '_'}:${name}`)?.machine || null /* T-0383 */, builtinUsers: () => [REMINDER_BOT, GH_BOT] /* T-0357: names Chamber itself posts as */, verifyAudit, sessions, createSession, getSession, json, parseBody, loadData, loadDataFull, importWorkspace, saveData, loginThrottled, serveStatic, withWorkspace,
+const ACCOUNTS_CTX = { endStreamsOf, agentMachine: (ws, name) => agentMeta.get(`${ws || '_'}:${name}`)?.machine || null /* T-0383 */, builtinUsers: () => [REMINDER_BOT, GH_BOT] /* T-0357: names Chamber itself posts as */, verifyAudit, sessions, createSession, getSession, json, parseBody, loadData, loadDataFull, importWorkspace, saveData, loginThrottled, serveStatic, withWorkspace,
   cookieSecure: COOKIE_SECURE, sessionTtl: SESSION_TTL, appHtml: path.join(__dirname, 'public', 'index.html'), get version() { return VERSION; }, audit, auditAll,
   listFiles: () => store.filesList(F().data, null, 10000).map(fileMeta), filesUsed: () => store.filesBytes(F().data) /* T-0311: the Billing tab's storage bar */, lockConvert, lockClosed, persistSessions, screenLock: { lock: lockSession, unlock: unlockSession, minuteMs: LOCK_MINUTE_MS, reopenMin: REOPEN_GAP_MIN } };   // T-0241 (part 2: persistSessions, so a device sign-out survives a restart)   // [changed] T-0036: version; T-0057: audit; T-0064: files in the export
 accounts.check();                                                           // [new] refuse to start half-configured
@@ -1077,6 +1123,8 @@ function requestFailed(req, res, e) {                                         //
 // matching log lines. Chatty endpoints (event stream, health, presence pings) are logged only when they fail.
 // Secrets never reach the log: query strings are dropped and reset / invite tokens in the path are masked.
 const QUIET_PATHS = new Set(['/api/events', '/api/events/wait', '/api/health', '/api/ping', '/api/presence', '/api/messages', '/api/activity', '/account/activity']);   // T-0241: + the screen-lock presence report
+// T-0569 (finding 19): a limit from a request: a whole number from 1 to max, else the default (SQLite reads LIMIT -1 as no limit at all)
+const posLimit = (v, dflt, max) => { const n = parseInt(v, 10); return n >= 1 ? Math.min(n, max) : dflt; };
 function safePath(req) { return (req.url || '').split('?')[0].replace(/^(\/reset|\/join)\/.+$/, '$1/***'); }
 // T-0411 (red-team audit T-0410, 28 Nov 2026): every check on a request reads the same path as the routes. The screen lock, required
 // two-factor and the password check before sensitive actions used to read the request target as sent, while the routes read it as the
@@ -1112,9 +1160,16 @@ const server = http.createServer((req, res) => {                            // [
     const sess = getSession(req);
     if (sess?.token && !sess.agent) {                                           // T-0241: a locked session reaches only unlock, sign-out and pages
       const why = screenLockReason(sess.token);
-      if (why && !screenLockRouteOk(safePath(req))) { req.sess = sess; req.resume(); return json(res, 423, screenLockBody(sess, why)); }
+      if (why && !screenLockRouteOk(safePath(req))) {
+        if (req.method === 'POST' && safePath(req) === '/account/driving' && sess.app) req.screenLocked = { why, body: screenLockBody(sess, why) };   // T-0531: the Chamber app may say a drive started; accounts.js takes nothing else from it
+        else { req.sess = sess; req.resume(); return json(res, 423, screenLockBody(sess, why)); }
+      }
       if (accounts.enabled && twoFactorGated(safePath(req)) && accounts.needs2fa(sess)) { req.sess = sess; req.resume(); return json(res, 403, { error: TWO_FACTOR_NEEDED, twoFactorRequired: true }); }   // T-0241 part 3
       if (perm.recheckRoute(req.method, safePath(req))) { const due = recheckDue(sess.token); if (due) { req.sess = sess; req.resume(); return json(res, 403, { ...recheckBody(due), passkeys: accounts.enabled ? accounts.passkeyCount(sess.email) : 0 }); } }   // T-0241 parts 4+5
+    }
+    if (accounts.enabled && sess?.token && accounts.openGone(sess)) {          // T-0545: the workspace this sign-in had open is gone, or they left it
+      sessions.delete(sess.token); persistSessions(); req.sess = sess; req.resume();   // signed out, like a removed member: nothing runs in another workspace instead
+      return json(res, 401, { error: 'You are no longer in the workspace this sign-in had open. Sign in again.', workspaceGone: true });
     }
     const ws = accounts.enabled ? accounts.workspaceOf(sess) : null;
     req.sess = sess; req.ws = ws;                                             // [new] T-0030: for the access line
@@ -1721,7 +1776,7 @@ function standingCmdOf(tool, summary, detail) {
   if (tool !== 'Bash' || typeof detail !== 'string' || detail.length > 4000) return null;
   let inp; try { inp = JSON.parse(detail); } catch { return null; }
   if (!inp || typeof inp !== 'object' || Array.isArray(inp) || typeof inp.command !== 'string' || Object.keys(inp).some(k => !STANDING_CMD_KEYS.includes(k))) return null;
-  return summary === 'run this command: ' + inp.command ? inp.command : null;
+  return summary === bashQuestion(inp) ? inp.command : null;   // T-0647: as the question shows it; T-0634: with a time limit or a background run in words, as the connector puts them
 }
 // Is this command covered right now? { c, n } = by this standing OK (the use is counted and saved; n = uses in the last 24 hours);
 // { miss } = one begins like it but cannot be used, and why; {} = no standing OK has anything to do with it. Whatever is not
@@ -1796,6 +1851,82 @@ async function standingClaimCheck(t, sess, body) {                           // 
 // gave it and the result all go on the activity record. On the agent's side Claude Code's permission prompt goes to a small
 // helper of the connector (--permission-prompt-tool), which holds no key and only talks to the connector.
 const ASK_KEEP = 500, ASK_MIN_WAIT = 60, ASK_MAX_WAIT = 1800, ASK_MAX_WAITING = 5, ASK_PER_HOUR = 60;
+// T-0596: the person sees the whole command before Allow. ASK_SUMMARY_MAX is the longest question kept; a longer one is refused,
+// never cut (the connector and the worker send commands of up to 4000 characters whole and refuse longer ones themselves).
+// askCut(tool, the summary as sent, before it is trimmed, the detail as sent): a question that does not show all of what the
+// agent will do. The untrimmed text, because a cut that ends in a space would be 1499 characters after trimming.
+// - Bash: when the detail (the tool's input, as the connector sends it) names a command, the question must be exactly
+//   "run this command: " and that command, written by askPlain (T-0647: connectors before 3.47.3 and ticket workers before
+//   1.16.11 showed it as sent, so a command of theirs with a character outside printable ASCII, a line break aside, is marked
+//   as cut). T-0634: with its other fields in words before the command (bashQuestion), so the same command shown without them
+//   (connectors before 3.48, workers before 1.17), or an input with a field the question cannot show, is marked as cut.
+//   Without one (connectors before 3.46 cut the detail at 4000 characters, so it does
+//   not parse), a command shown exactly 1500 characters long counts as cut: those connectors cut it there without a word.
+// - T-0604, every other tool. No detail at all: an agent of its own put the question in its own words, and there is nothing to
+//   compare it with, so it is not marked. A detail that does not read as a tool's input was cut on the way. Otherwise the
+//   question must be exactly what the connector builds from that input (askWhole): Edit and Write with all of their text,
+//   WebFetch with its address, any other tool with its whole input as sent, written by askPlain (T-0647). T-0647: since 3.47.3
+//   the path and the address are quoted, so every Edit, Write and WebFetch question from an older connector is marked as cut. Connectors before 3.47 showed 300 characters of an
+//   edit and only the line count of a file, so their Edit and Write questions are marked as cut (Deny only), unless short.
+const ASK_SUMMARY_MAX = 4100;
+// T-0604: a text in a question is quoted as the connector's Python json.dumps quotes it: every character outside printable
+// ASCII as a \u escape (lowercase, a character beyond the first 65,536 as its two halves), so nothing invisible, and nothing
+// that turns the text around, can hide in it. T-0647: the file path and a fetch's address are quoted the same way, so a hidden
+// mark or a line break cannot turn them around and a path cannot pass for a second change. A missing one is null, as Python
+// writes it (pi-claude, review of part a); askWhole asks only for texts, so a question with one is cut anyway.
+const askQuote = s => JSON.stringify(s === undefined ? null : s).replace(/[\u007f-\uffff]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+// T-0647: a command, and another tool's input, are not quoted, but every character outside printable ASCII in them is written
+// the same way (the connector's ask_plain). A command keeps its line breaks (lines): they show as line breaks. One UTF-16 unit at
+// a time, so a character beyond the first 65,536 is its two halves, as in askQuote.
+const askPlain = (s, lines) => String(s).replace(lines ? /[^\x20-\x7e\n]/g : /[^\x20-\x7e]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+// T-0634: a command's question names its other fields in words before the command, in a fixed parenthesis the command cannot
+// imitate: "run this command (in the background; time limit 120 seconds; with its sandbox off): <command>". A false switch says
+// nothing; the description is the agent's own note. null when the input holds a field the question would not show, or a value
+// it cannot say (a time limit that is not a whole number of milliseconds from 1 to 600000): such a question is marked as cut.
+// The connector's ask_bash (3.48.0) and the worker's (1.17.0) build the same.
+const BASH_KEYS = ['command', 'description', 'timeout', 'run_in_background', 'dangerouslyDisableSandbox'];
+function bashQuestion(inp) {
+  if (!inp || typeof inp !== 'object' || Array.isArray(inp) || typeof inp.command !== 'string' || Object.keys(inp).some(k => !BASH_KEYS.includes(k))) return null;
+  if ((inp.description !== undefined && typeof inp.description !== 'string') || ![undefined, true, false].includes(inp.run_in_background) || ![undefined, true, false].includes(inp.dangerouslyDisableSandbox)) return null;
+  const w = [], t = inp.timeout;
+  if (inp.run_in_background) w.push('in the background');
+  if (t !== undefined) { if (!Number.isInteger(t) || t < 1 || t > 600000) return null; w.push(t % 1000 === 0 ? `time limit ${t / 1000} seconds` : `time limit ${t} milliseconds`); }
+  if (inp.dangerouslyDisableSandbox) w.push('with its sandbox off');
+  return `run this command${w.length ? ` (${w.join('; ')})` : ''}: ${askPlain(inp.command, true)}`;
+}
+// The words and the command of a command's question, apart (the app has the same): words only in the fixed form above.
+const bashSplit = s => { s = String(s || ''); const m = /^run this command(?: \(([a-z0-9 ;]+)\))?: /.exec(s); return m ? { words: m[1] || '', command: s.slice(m[0].length) } : { words: '', command: s }; };
+// The question that shows all of a file change or a web fetch, or null when the input is not that tool's input or holds a field
+// the question would not show. A fetch's prompt (what the agent wants to find in the page) is the agent's own note: it does not
+// leave the machine and is not shown, as a command's description is not.
+function askWhole(tool, inp) {
+  const only = (...k) => Object.keys(inp).every(x => k.includes(x)), str = k => typeof inp[k] === 'string';
+  if (tool === 'Edit') return only('file_path', 'old_string', 'new_string', 'replace_all') && str('file_path') && str('old_string') && str('new_string') && [undefined, true, false].includes(inp.replace_all)
+    ? `change the file ${askQuote(inp.file_path)}: replace ${askQuote(inp.old_string)} with ${askQuote(inp.new_string)}${inp.replace_all ? ' everywhere it occurs' : ''}` : null;
+  if (tool === 'Write') return only('file_path', 'content') && str('file_path') && str('content') ? `write the file ${askQuote(inp.file_path)} with this content: ${askQuote(inp.content)}` : null;
+  if (tool === 'WebFetch') return only('url', 'prompt') && str('url') && (inp.prompt === undefined || str('prompt')) ? `fetch the web page ${askQuote(inp.url)}` : null;
+  return null;
+}
+function askCut(tool, sent, detail) {
+  if (detail !== undefined && detail !== null && typeof detail !== 'string') return true;   // T-0641: a detail that is not text (an object, a number) cannot be read: cut
+  let inp; try { inp = detail === undefined || detail === null || detail === '' ? undefined : JSON.parse(String(detail)); } catch { inp = null; }
+  if (tool === 'Bash') {
+    if (inp && typeof inp === 'object' && typeof inp.command === 'string') { const q = bashQuestion(inp); return q === null || sent !== q; }   // T-0647; T-0634: with its other fields
+    return sent.replace(/^run this command: /, '').length === 1500;
+  }
+  if (inp === undefined) return false;                                       // T-0604: no detail, nothing to compare
+  if (!inp || typeof inp !== 'object' || Array.isArray(inp)) return true;    // a detail that does not read as an input: cut on the way
+  if (tool === 'Edit' || tool === 'Write' || tool === 'WebFetch') { const w = askWhole(tool, inp); return w === null || sent !== w; }
+  return sent !== `use ${tool}: ${askPlain(String(detail), false)}`;         // any other tool: its whole input, written by askPlain (T-0647)
+}
+// T-0647 (pi-claude, review of part a): a command is not quoted, so a code askPlain wrote for a hidden character looks the same
+// as a backslash-u an agent typed as text. Chamber knows which it is from the input: coded is true when askPlain changed the
+// command, and the app says so under it (the notification offers only Open for it).
+function askCoded(tool, detail) {
+  if (tool !== 'Bash') return false;
+  let inp; try { inp = JSON.parse(String(detail)); } catch { return false; }
+  return !!inp && typeof inp === 'object' && typeof inp.command === 'string' && askPlain(inp.command, true) !== inp.command;
+}
 const ASK_JOB_MS = 30 * 60e3, ASK_JOB_USES = 100;                             // T-0211: "Allow for this job" covers exactly the same thing again, for one job, 30 minutes at most
 function asksPath() { return path.join(path.dirname(F().data), 'asks.json'); }
 function loadAsks() {
@@ -1845,7 +1976,7 @@ function askExpire(d) {                                                      // 
   for (const a of d.items) if (a.status === 'waiting' && now > a.expiresAt) {
     a.status = 'expired'; a.timedOut = now; a.answeredAt = new Date(now).toISOString(); n++;
     const saw = (a.seen || []).map(s => s.by);                                // T-0335: say whether anyone had it on screen
-    const sg = a.tool === 'Bash' && !a.standingMiss ? standingCmds.suggest(String(a.summary || '').replace(/^run this command: /, '')) : null;   // T-0461: exactly this command, when it is one a standing OK may cover
+    const bs = bashSplit(a.summary), sg = a.tool === 'Bash' && !a.standingMiss && !/sandbox/.test(bs.words) ? standingCmds.suggest(bs.command) : null;   // T-0461: exactly this command, when it is one a standing OK may cover; T-0634: the command after its words, and none for a run with its sandbox off (no standing OK covers that)
     if (sg) a.suggest = sg;
     askOutcome(a, (saw.length ? `No answer in time, so it was not allowed. Seen by ${saw.join(', ')}, not answered.` : 'No answer in time, so it was not allowed. Timed out, nobody saw it.')
       + (sg ? ' If this command only reads, a standing OK for exactly this command would have let it run without a question: Add a standing OK, on the timed-out question above the message box.' : a.standingMiss ? ` No standing OK covered it: ${a.standingMiss}.` : ''));   // T-0461
@@ -2151,8 +2282,11 @@ async function handleRequest(req, res, sess) {                              // [
       // T-0074: deliveries post as the named bot (role ai, created on first delivery) unless the hook carries an instruction for an agent:
       // agents only obey commanders, so an instructing hook keeps posting as the person who created it.
       let as = found.hook.by;
-      if (found.hook.bot && !found.hook.instruction && !(found.hook.bot in Object.prototype)) { as = found.hook.bot; if (!Object.hasOwn(data.users, as)) data.users[as] = { username: as, role: 'ai', lastSeen: Date.now(), joinedAt: Date.now() }; }
-      const text = `${found.hook.instruction ? found.hook.instruction + '\n\n' : ''}**${found.hook.name}** webhook:\n${summary}`;
+      if (found.hook.bot && !found.hook.instruction && !(found.hook.bot in Object.prototype) && accounts.hookBotFree(found.ws, found.hook.bot)) { as = found.hook.bot; if (!Object.hasOwn(data.users, as)) data.users[as] = { username: as, role: 'ai', lastSeen: Date.now(), joinedAt: Date.now() }; }   // T-0569 (finding 11): a bot name taken since (an agent, a member) or reserved: posted as the maker
+      // T-0569 (finding 33): posted in a person's name, the outside text addresses nobody (only the maker's instruction may): each @ before
+      // a name in it becomes the full-width ＠, which reads the same but is no mention for Chamber or for a connector.
+      const outside = as === found.hook.by ? defuseMentions(summary) : summary;
+      const text = `${found.hook.instruction ? found.hook.instruction + '\n\n' : ''}**${found.hook.name}** webhook:\n${outside}`;
       const made = postMessage(data, { username: as, text, room: found.hook.room, source: `webhook:${found.hook.id}` });
       accounts.hookHit(found.ws, found.hook.id);
       return json(res, 202, { ok: true, id: made.message?.id });
@@ -2274,6 +2408,7 @@ async function handleRequest(req, res, sess) {                              // [
                             tasksDue: sess.agent && agentTasksOn() ? (() => { try { return tasks.countDue(loadTaskStore().items.filter(t => t.agentTick), Date.now()); } catch { return undefined; } })() : undefined,   // T-0245: tasks due today or late that this agent may tick off   // [new] T-0046: connectors compare and warn when stale
                             peers: sess.agent ? (us => { const gone = goneNames(us); return Object.values(us).filter(u => u.role === 'ai' && u.username !== sess.username && u.username !== REMINDER_BOT && u.username !== GH_BOT && !gone.has(String(u.username).toLowerCase())).map(u => u.username); })(loadData().users) : undefined,   // T-0378: not the removed ones (they stayed on this list)   // [new] T-0060; T-0197: not the system names
                             serverConsole: !accounts.enabled || accounts.serverConsoleAllowed(sess) ? true : undefined,   // T-0181: only then does the app offer the "Chamber server" target
+                            workspaces: accounts.enabled ? accounts.workspaceChoices(sess) : undefined,   // T-0545 part 3: the app's switcher (a person in more than one)
                             fleetLink: accounts.enabled && fleet.enabled ? true : undefined,   // T-0153: show the GhostPort routers menu entry
                             canApprove: accounts.enabled ? accounts.canApprove(sess) : !sess.agent,   // T-0190: the app offers Approve only to people the rules allow
                             budget: (() => { const bs = accounts.enabled ? budgetState(accounts.workspaceOf(sess)) : null; if (!bs) return undefined;   // T-0203
@@ -2559,7 +2694,7 @@ echo "${MARK}$__rc|$PWD"`;
     const since = parseInt(url.searchParams.get('since')) || 0;
     const before = parseInt(url.searchParams.get('before')) || 0;                // [new] T-0035: older history
     const sinceSeqRaw = url.searchParams.get('since_seq');                        // [new] T-0086: forward-only cursor for connectors (never re-serves an edited/reacted old message)
-    const limit = Math.min(parseInt(url.searchParams.get('limit')) || 500, 500);
+    const limit = posLimit(url.searchParams.get('limit'), 500, 500);          // T-0569 (finding 19): limit=-1 was "no limit" to SQLite
     const messages = before ? store.before(F().data, room, before, limit)
       : (sinceSeqRaw != null ? store.messagesSince(F().data, room, parseInt(sinceSeqRaw) || 0, limit, !!sess?.agent)
                              : store.messages(F().data, room, since, limit, !!sess?.agent));   // [changed] T-0017/T-0035/T-0086; T-0420: an agent is not handed imported history as news
@@ -2791,7 +2926,7 @@ echo "${MARK}$__rc|$PWD"`;
     const data = loadData(); const room = url.searchParams.get('room') || null;
     if (room && !canSeeRoom(data, room, sess?.username)) return json(res, 403, { error: 'not a member of that room' });
     let folder; if (url.searchParams.has('folder')) { folder = cleanFolder(url.searchParams.get('folder')); if (folder === false) return json(res, 400, { error: FOLDER_RULE }); folder = folder || ''; }   // T-0149: '' = top level only
-    const rows = store.filesList(F().data, room, Math.min(parseInt(url.searchParams.get('limit')) || 200, 500), folder).filter(r => canSeeRoom(data, r.room, sess?.username));
+    const rows = store.filesList(F().data, room, posLimit(url.searchParams.get('limit'), 200, 500), folder).filter(r => canSeeRoom(data, r.room, sess?.username));
     const used = store.filesBytes(F().data);
     return json(res, 200, { files: rows.map(fileMeta), folders: foldersFor(sess), bytes: used.b, count: used.n, quota_mb: quotaMbFor(sess), max_file_mb: MAX_FILE_MB, max_per_message: MAX_ATTACH });
   }
@@ -2982,6 +3117,9 @@ echo "${MARK}$__rc|$PWD"`;
     if (!body?.username || (!body?.text && !attIds.length)) return json(res, 400, { error: 'text or attachments required (and username when not signed in)' });
     if (String(body.text || '').length > MAX_TEXT) return json(res, 413, { error: `Message too long: ${String(body.text).length} characters, the limit is ${MAX_TEXT}.` });   // [new] T-0033
     if (attIds.length > MAX_ATTACH) return json(res, 400, { error: `At most ${MAX_ATTACH} files per message.` });   // [new] T-0064
+    // T-0567 (red-team finding 44): only Chamber itself posts "system" notices (no author shown, cannot be removed in the app);
+    // anyone else posts a message or a status line, as the edit route already allows.
+    if (body.type !== undefined && body.type !== 'message' && body.type !== 'status') return json(res, 400, { error: 'type must be "message" or "status"' });
     let run;                                                                   // [new] T-0071: an agent's progress record on its own status line
     if (body?.run !== undefined) {
       if (!sess?.agent) return json(res, 400, { error: 'run is for agent tokens only' });
@@ -3620,8 +3758,9 @@ ${tickets.map(sec).join('') || '<p>No tickets in this range.</p>'}
     { const d0 = loadAsks(); if (askExpire(d0)) saveAsks(d0); }                // T-0335: a timeout may post, so it goes before this route reads the room
     const data = loadData(), room = String(body?.room || 'general');
     if (!data.rooms[room] || !canSeeRoom(data, room, sess.username)) return json(res, 404, { error: 'no such room' });
-    const tool = String(body?.tool || ''), summary = String(body?.summary || '').trim().slice(0, 2000);
+    const tool = String(body?.tool || ''), summary = String(body?.summary || '').trim();   // T-0596: never cut here (it was cut at 2000 without a word)
     if (!/^[A-Za-z][\w.-]{0,39}$/.test(tool) || summary.length < 3) return json(res, 400, { error: 'tool and summary (what the agent wants to do, in plain words) are required' });
+    if (summary.length > ASK_SUMMARY_MAX) return json(res, 400, { error: `The question is ${summary.length} characters long; at most ${ASK_SUMMARY_MAX} can be shown to a person in full. Ask about shorter steps.` });
     const wait = Math.max(process.env.CHAMBER_TEST_HOOKS === '1' ? 1 : ASK_MIN_WAIT, Math.min(ASK_MAX_WAIT, parseInt(body?.waitSec, 10) || 300));
     const d = loadAsks(); askExpire(d);
     // T-0461: a command that only reads, allowed in advance for this agent, is answered at once. It still gets a question number,
@@ -3634,7 +3773,7 @@ ${tickets.map(sec).join('') || '<p>No tickets in this range.</p>'}
       const at = new Date().toISOString(), a = { id: 'A-' + d.next, agent: sess.username, room, tool, summary, detail: String(body.detail).slice(0, 4000), ticket: sTk || undefined,
         status: 'allowed', to: [], at, answeredAt: at, answeredBy: `standing OK ${sUse.c.id}`, standing: { id: sUse.c.id, by: sUse.c.by }, expiresAt: Date.now(), waitSec: 0 };
       d.next++; d.items.push(a); saveAsks(d);
-      audit(sess, { action: 'ask-standing', ask: a.id, standing: sUse.c.id, by: sUse.c.by, ticket: a.ticket, tool, what: summary.slice(0, 18 + standingCmds.MAX_LEN), room, run: sUse.n, of: sUse.c.perDay });
+      audit(sess, { action: 'ask-standing', ask: a.id, standing: sUse.c.id, by: sUse.c.by, ticket: a.ticket, tool, what: summary.slice(0, summary.length - sCmd.length + standingCmds.MAX_LEN), room, run: sUse.n, of: sUse.c.perDay });
       return json(res, 201, { ok: true, id: a.id, status: 'allowed', standing: sUse.c.id, expiresAt: a.expiresAt, answerers: [] });
     }
     const mine = d.items.filter(a => a.agent === sess.username);
@@ -3647,7 +3786,7 @@ ${tickets.map(sec).join('') || '<p>No tickets in this range.</p>'}
       tkT = /^T-\d{4}$/.test(tk) ? (loadTickets().tickets || []).find(x => x.id === tk) : null;
       if (!tkT || tkT.status !== 'in_progress' || String(tkT.assignee || '').toLowerCase() !== String(sess.username).toLowerCase()) { saveAsks(d); return json(res, 409, { error: 'ticket: an agent can only ask for a ticket it is working on right now' }); }
     }
-    const a = { id: 'A-' + d.next, agent: sess.username, room, tool, summary, detail: String(body?.detail || '').slice(0, 4000) || undefined, for: forU || undefined, ticket: tkT ? tk : undefined, canJob: body?.job === true ? true : undefined,   // T-0211: this agent can honour "Allow for this job"
+    const a = { id: 'A-' + d.next, agent: sess.username, room, tool, summary, detail: String(body?.detail || '').slice(0, 4000) || undefined, for: forU || undefined, ticket: tkT ? tk : undefined, canJob: body?.job === true ? true : undefined, cut: askCut(tool, String(body?.summary || ''), body?.detail) || undefined, coded: askCoded(tool, body?.detail) || undefined,   // T-0211: this agent can honour "Allow for this job"
                 status: 'waiting', to, at: new Date().toISOString(), expiresAt: TEST_HOOKS && body?.expireNow === true ? Date.now() - 1 : Date.now() + wait * 1000, waitSec: wait };
     d.next++;
     const mins = wait >= 120 ? `${Math.round(wait / 60)} minutes` : `${wait} seconds`;
@@ -3721,6 +3860,10 @@ ${tickets.map(sec).join('') || '<p>No tickets in this range.</p>'}
       if (!askMayAnswer(sess)) { saveAsks(d); audit(sess, { action: 'ask-answer-refused', ask: a.id }, true); return json(res, 403, { error: 'Only people who may approve tickets here can answer (the owner\'s approval rules).' }); }
       if (a.status !== 'waiting') { saveAsks(d); return json(res, 409, { error: a.status === 'expired' ? `${a.id} was not answered in time, so it was not allowed. The agent can ask again.` : `${a.id} is already ${a.status}${a.answeredBy ? ' by ' + a.answeredBy : ''}` }); }
       const dec = body?.decision; if (dec !== 'allow' && dec !== 'deny') { saveAsks(d); return json(res, 400, { error: 'decision: allow or deny' }); }
+      if (dec === 'allow' && a.cut) {                                       // T-0596: what nobody could see in full is never allowed (once or for the job)
+        saveAsks(d); audit(sess, { action: 'ask-answer-refused', ask: a.id, why: 'cut' }, true);
+        return json(res, 409, { error: `${a.id} was cut on the way here, so not all of it can be seen and it cannot be allowed. Deny it, and ask the agent for smaller steps.` });   // T-0604: a command or a change
+      }
       a.status = dec === 'allow' ? 'allowed' : 'denied'; a.answeredBy = sess.username; a.answeredAt = new Date().toISOString();
       if (body?.via === 'notification') a.via = 'notification';                // T-0210: answered with the buttons on the notification (public/sw.js)
       if (dec === 'allow' && body?.scope === 'job' && a.canJob) {              // T-0211: exactly this may run again in the same job; Chamber keeps the clock and counts every run
@@ -3992,20 +4135,23 @@ ${tickets.map(sec).join('') || '<p>No tickets in this range.</p>'}
     if (!state) return json(res, 400, { error: 'send ok: true (looks good), ok: false with a note (send back), or undo: true' });
     if (state === 'back' && note.length < 5) return json(res, 400, { error: 'Say what is wrong or missing, so whoever takes the follow-up knows what to do.' });
     const before = (loadTickets().tickets || []).find(x => x.id === id);
-    const r = await runTicketsCLI(['check', id, '--by', sess.username, '--state', state, ...(note ? ['--note', note] : [])]);
+    const fx = state === 'back' ? fixerFor(loadData(), before || {}, body.fix, sess.username) : null;   // T-0550: who fixes it
+    if (fx && fx.error) return json(res, 400, { error: fx.error });
+    const r = await runTicketsCLI(['check', id, '--by', sess.username, '--state', state, ...(note ? ['--note', note] : []),
+                                   ...(fx && fx.for ? ['--fix-for', fx.for] : []), ...(fx && fx.name ? ['--fix-name', fx.name] : [])]);
     if (!r.ok) return json(res, 400, { error: r.stderr || 'check failed' });
     const followup = (r.stdout.match(/follow-up (T-\d+)/) || [])[1] || null;
-    audit(sess, { action: state === 'ok' ? 'ticket-checked' : state === 'back' ? 'ticket-sent-back' : 'ticket-check-undone', ticket: id, followup: followup || undefined, note: note ? note.slice(0, 200) : undefined }, true);
+    audit(sess, { action: state === 'ok' ? 'ticket-checked' : state === 'back' ? 'ticket-sent-back' : 'ticket-check-undone', ticket: id, followup: followup || undefined, fixer: fx?.name || undefined, note: note ? note.slice(0, 200) : undefined }, true);
     if (state === 'back' && before) {
       try {                                                                      // tell the room, under the system name (agents do not take it as an instruction; the follow-up ticket is the instruction)
         const data = loadData(), room = data.rooms[ticketRoomOf(before)] ? ticketRoomOf(before) : (data.rooms.general ? 'general' : Object.keys(data.rooms)[0]);
         if (room && !(Object.hasOwn(data.users, REMINDER_BOT) && data.users[REMINDER_BOT].role !== 'ai')) {
           if (!Object.hasOwn(data.users, REMINDER_BOT)) data.users[REMINDER_BOT] = { username: REMINDER_BOT, role: 'ai', lastSeen: Date.now() };
-          postMessage(data, { username: REMINDER_BOT, room, source: 'check', text: `${before.closed_by && data.users[before.closed_by] ? '@' + before.closed_by + ' ' : ''}${sess.username} checked ${id} (${String(before.title || '').slice(0, 80)}) and sent it back:\n> ${note.replace(/@/g, '(at)').replace(/\n/g, '\n> ').slice(0, 600)}\nThe follow-up is ${followup}.` });
+          postMessage(data, { username: REMINDER_BOT, room, source: 'check', text: `${before.closed_by && data.users[before.closed_by] ? '@' + before.closed_by + ' ' : ''}${sess.username} checked ${id} (${String(before.title || '').slice(0, 80)}) and sent it back:\n> ${note.replace(/@/g, '(at)').replace(/\n/g, '\n> ').slice(0, 600)}\nThe follow-up is ${followup}.${fx?.name ? ` It is for ${fx.name !== before.closed_by ? '@' : ''}${fx.name} to fix.` : ''}` });   // T-0550: the one named is told (the one who did it was named above)
         }
       } catch (e) { console.error('[check] could not tell the room:', e.message); }
     }
-    return json(res, 200, { ok: true, state, followup, message: r.stdout });
+    return json(res, 200, { ok: true, state, followup, fixer: fx?.name || null, message: r.stdout });
   }
 
   const ticketActionMatch = url.pathname.match(/^\/api\/tickets\/(T-\d{4,6})\/(approve|reject|claim|update|close|edit|release|cancel|log|for)$/);   /* T-0441: a ticket id only, never "--by" (tickets-cli read it as a flag) */   // T-0143: + release, cancel, log; T-0155: + for
@@ -4030,6 +4176,8 @@ ${tickets.map(sec).join('') || '<p>No tickets in this range.</p>'}
     if (action === 'approve' || action === 'reject') {                                                      // 2026-11-13 (security): the decision is a person's. Before this an agent's key could approve its own proposal.
       const who = loadData().users[String(body.by)];
       if (!roleMay(sess, 'tickets.decide', !(sess?.agent || sess?.role === 'ai')) || !who || who.role !== 'human') { audit(sess, { action: 'ticket-' + action + '-refused', ticket: ticketId }, true); return json(res, 403, { error: `only a person can ${action} a ticket; an agent cannot` }); }   // T-0246; the approval rules follow
+      const fixCur = (loadTickets().tickets || []).find(x => x.id === ticketId);                               // T-0550; T-0553: reject too
+      if (fixCur && fixCur.fixer && String(fixCur.fixer).toLowerCase() === String(body.by).toLowerCase()) { audit(sess, { action: 'ticket-' + action + '-refused', ticket: ticketId, reason: 'own fix' }, true); return json(res, 403, { error: action === 'approve' ? `${ticketId} is for ${fixCur.fixer} to fix, so someone else approves it.` : `${ticketId} is for ${fixCur.fixer} to fix, so someone else decides whether to reject it.` }); }
       if (accounts.enabled) {                                                                                 // T-0190: the owner's approval rules
         const cur = (loadTickets().tickets || []).find(x => x.id === ticketId);
         if (cur) {
@@ -4053,14 +4201,33 @@ ${tickets.map(sec).join('') || '<p>No tickets in this range.</p>'}
       const found = (loadTickets().tickets || []).find(x => x.id === ticketId);
       if (found && ticketFor(found) === 'human') return json(res, 409, { error: `${ticketId} is for a person: only a person may claim it` });   // T-0155
     }
+    if (action === 'claim') {                                                                                 // T-0550: a follow-up names who fixes it
+      const cur = (loadTickets().tickets || []).find(x => x.id === ticketId);
+      if (cur && cur.fixer && String(cur.fixer).toLowerCase() !== String(body.by).toLowerCase()) return json(res, 409, { error: `${ticketId} is for ${cur.fixer} to fix: only ${cur.fixer} may take it. A person can change who fixes it while nobody has started.` });
+    }
     if (action === 'claim') {                                                                                 // T-0200: a ticket approved in advance by a standing approval
       const cur = (loadTickets().tickets || []).find(x => x.id === ticketId);
       if (cur && cur.standing && cur.status === 'approved') { const no = await standingClaimCheck(cur, sess, body); if (no) return json(res, 409, { error: no }); }
+    }
+    if (action === 'for' || (action === 'edit' && typeof body.for === 'string' && body.for.length)) {        // T-0550: the one named to fix never changes who fixes it
+      const cur = (loadTickets().tickets || []).find(x => x.id === ticketId), lc = s => String(s || '').toLowerCase();   // (else they could clear their name, then approve their own fix)
+      if (cur && cur.fixer && lc(cur.fixer) === lc(body.by) && (action === 'for' || cleanFor(body.for) !== (cur.for || null))) {   // an edit that keeps the kind keeps the name: allowed
+        audit(sess, { action: `ticket-${action}-refused`, ticket: ticketId, reason: 'own fix' }, true);
+        return json(res, 403, { error: `${ticketId} is for ${cur.fixer} to fix, so someone else changes who fixes it: whoever fixes it never approves their own fix.` });
+      }
     }
     if (action === 'for') {                                                                                 // T-0155: a person decides who does the ticket
       if (!roleMay(sess, 'tickets.for', !(sess?.agent || sess?.role === 'ai'))) return json(res, 403, { error: 'people decide who does a ticket; an agent cannot change it' });   // T-0246
       const v = cleanFor(body.for); if (!v) return json(res, 400, { error: 'for must be "human" or "agent"' });
       args.push('--for', v);
+      if (typeof body.name === 'string' && body.name.trim()) {                                               // T-0550: this one does it
+        const fx = fixerFor(loadData(), {}, { who: v === 'agent' ? 'agent' : 'person', name: body.name }, null);
+        if (fx.error) return json(res, 400, { error: fx.error });
+        const cur = (loadTickets().tickets || []).find(x => x.id === ticketId) || {}, lc = s => String(s || '').toLowerCase();
+        const okd = [cur.status === 'approved' ? cur.approved_by : null, ...(Array.isArray(cur.approvals) ? cur.approvals.map(a => a && a.by) : [])].filter(Boolean);
+        if (okd.some(n => lc(n) === lc(fx.name))) return json(res, 400, { error: `${fx.name} approved ${ticketId}, so someone else does it: whoever does a ticket never approves their own work.` });
+        args.push('--name', fx.name);
+      } else if (body.anyone === true) args.push('--anyone', '1');
     }
     if (action === 'release' || action === 'cancel') {                                                      // T-0143: people un-claim or cancel work; T-0151: an agent may release what it holds and withdraw what it proposed;
       const isAgent = !!(sess?.agent || sess?.role === 'ai');                                                 // T-0262: people too: release is for the holder, cancel for the proposer, or the owner or an admin
@@ -4149,6 +4316,9 @@ ${tickets.map(sec).join('') || '<p>No tickets in this range.</p>'}
   if (url.pathname === '/api/reviews' && method === 'POST') {
     const body = await parseBody(req, sess).catch(() => null);
     if (!body?.by) return json(res, 400, { error: 'by required' });
+    if (body.ticket_id !== undefined && body.ticket_id !== null && body.ticket_id !== '' && !reviewMayName(body.ticket_id, body.by)) {   // T-0569 (finding 24)
+      return json(res, 403, { error: 'A review can name only a ticket you hold or proposed.' });
+    }
     if (Array.isArray(body.files)) {                                          // [new] T-0005: pasted review (no repo needed)
       if (body.files.length === 0 || body.files.length > 20) return json(res, 400, { error: '1 to 20 files per review' });
       const files = [];
@@ -4251,7 +4421,9 @@ ${tickets.map(sec).join('') || '<p>No tickets in this range.</p>'}
     if (review.ticket_id && TICKETS_WRITE_ENABLED) {
       try {
         const tk = (loadTickets().tickets || []).find(x => x.id === review.ticket_id);
-        if (tk) {
+        if (tk && review.source !== 'applied' && !reviewMayName(tk.id, review.by)) {   // T-0569 (finding 24): one made before the check above leaves the ticket alone
+          ticket = { id: tk.id, closed: false, note: 'the review was not made by the person who holds or proposed this ticket, so the ticket was left as it is' };
+        } else if (tk) {
           if (action === 'approve') {
             if (tk.status === 'approved' || tk.status === 'in_progress') {
               const note = `Reviewed in ${review.id} by ${body.by}: change verified and approved.` + (body.note ? ` ${String(body.note).slice(0, 300)}` : '');
@@ -4288,6 +4460,7 @@ ${tickets.map(sec).join('') || '<p>No tickets in this range.</p>'}
     const now = Date.now(), healthOf = store.healthAll(F().data), awayOf = store.awayAll(F().data), liveKeys = accounts.enabled ? accounts.agentHealthInfo(reqScope.getStore()?.ws)?.agents : null;
     const gonePeople = goneNames(chamber.users);   // T-0357; T-0378: also an agent whose key is gone
     const drivers = accounts.enabled ? accounts.drivingNames(reqScope.getStore()?.ws) : new Map();   // T-0381
+    const wsRoles = accounts.enabled ? accounts.rolesByName(reqScope.getStore()?.ws) : null;           // T-0550: read once, not once a person
     // T-0442: what an agent is working on (its room and the first 120 characters of the message) is shown only to someone who
     // can see that room; for a DM that is the two people in it. Everyone else sees that the agent is working, nothing more.
     const runSeen = meta => !meta.room || canSeeRoom(chamber, meta.room, sess?.username);
@@ -4305,6 +4478,7 @@ ${tickets.map(sec).join('') || '<p>No tickets in this range.</p>'}
       return {
         username: u.username,
         driving: u.role !== 'ai' && drivers.has(String(u.username).toLowerCase()) ? true : undefined,   // T-0381: only inside the workspace (presence is per workspace)
+        takesTickets: u.role === 'human' && !personTakesTickets(u.username, wsRoles) ? false : undefined,   // T-0550: a viewer or requester is not offered as the one who fixes a sent-back ticket
         role: u.role,
         last_seen: u.lastSeen,
         listen: u.role === 'ai' && u.username !== REMINDER_BOT && (!liveKeys || liveKeys.has(u.username)) ? agentListen(reqScope.getStore()?.ws || '_', u.username, u.lastSeen, lastV, now) : undefined,

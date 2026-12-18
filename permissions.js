@@ -405,22 +405,26 @@ const RULES = [
              'GET /account/recheck-settings', 'POST /account/recheck-settings', 'POST /account/recheck', 'GET /account/me', 'POST /account/password', 'POST /account/email', 'POST /account/delete', 'POST /account/logout', 'POST /account/logout-all', 'POST /account/verify-resend',
              'GET /account/totp', 'POST /account/totp/setup', 'POST /account/totp/confirm', 'POST /account/totp/disable', 'GET /account/notify', 'POST /account/notify', 'POST /account/quiet', 'GET /account/driving', 'POST /account/driving' /* T-0381 */,
              'GET /account/push', 'POST /account/push', 'POST /account/push/clear', 'POST /account/push/remove', 'POST /account/push/test', 'GET /account/push/test', 'POST /account/push/test/shown', 'GET /account/push/test/result', 'GET /account/screen-lock', 'POST /account/screen-lock', 'POST /account/unlock', 'POST /account/activity', 'POST /account/lock',
-             'GET /account/sessions', 'POST /account/sessions/revoke', 'POST /account/session-policy'] },
+             'GET /account/sessions', 'POST /account/sessions/revoke', 'POST /account/session-policy', 'POST /account/open-workspace' /* T-0545 */, 'POST /account/join', 'POST /account/leave' /* T-0545 part 2 */] },
 ];
 
 const BY_ID = new Map(RULES.map(r => [r.id, r]));
 
 // T-0241 part 4: the actions that ask for the password again (when the person or the owner's rules chose it and the last
 // check is too old): deciding tickets and agents' questions, the Terminal, deleting files, security and workspace settings,
-// agents and tokens, export, import and deleting the account. Shown in Help.
+// agents and tokens, export, import and deleting the account, and setting or changing the owner's passphrase key (T-0567). Shown in Help.
 const RECHECK = ['POST /api/tickets/:id/approve', 'POST /api/tickets/:id/reject', 'POST /api/asks/:id/answer', 'POST /api/shell', 'POST /api/console', 'DELETE /api/files/:id',
   'POST /account/screen-lock', 'POST /account/session-policy', 'POST /account/recheck-settings', 'POST /account/passkeys/add', 'POST /account/passkeys/remove', 'POST /account/passkey-login', 'POST /account/totp/setup', 'POST /account/totp/disable', 'POST /account/email', 'POST /account/delete',
   'GET /account/export', 'POST /account/import', 'POST /account/workspace', 'POST /account/workspace/role', 'POST /account/workspace/remove', 'POST /account/workspace/transfer',
   'POST /account/workspace/tokens', 'POST /account/workspace/tokens/revoke', 'POST /account/workspace/tokens/keep', 'POST /account/workspace/tokens/ask', 'POST /account/workspace/tokens/peers', 'POST /account/workspace/pair', 'POST /account/workspace/invite-reset',
   'POST /account/workspace/schedules', 'POST /account/workspace/schedules/:id', 'POST /account/workspace/mirrors', 'POST /account/workspace/mirrors/:id', 'POST /account/workspace/hooks', 'POST /account/workspace/hooks/:id',
-  'POST /account/workspace/lock', 'POST /account/workspace/lock/close', 'POST /account/workspace/fleet', 'POST /api/github-link', 'POST /api/github-link/remove'];
+  'POST /account/workspace/lock', 'POST /account/workspace/lock/close', 'POST /account/workspace/fleet', 'POST /api/github-link', 'POST /api/github-link/remove',
+  'POST /account/workspace/ownerkey'];   // T-0567 (finding 46): a new owner key or a new passphrase for it replaces the stored wrapped key
 const RECHECK_RE = RECHECK.map(rt => { const [m, p] = rt.split(' '); return { m, re: new RegExp('^' + p.split('/').map(x => x.startsWith(':') ? '[^/]+' : x.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&')).join('/') + '$') }; });
-function recheckRoute(method, pathname) { return RECHECK_RE.some(x => x.m === method && x.re.test(pathname)); }
+// T-0569 (finding 16): /api/files/<id>/ deletes /api/files/<id> (the routes strip trailing slashes from an id), so the row a request
+// belongs to and the password check read the path the same way: without trailing slashes (the root "/" stays "/").
+const routePath = p => { const s = String(p || ''); return s.length > 1 ? (s.replace(/\/+$/, '') || '/') : s; };
+function recheckRoute(method, pathname) { const p = routePath(pathname); return RECHECK_RE.some(x => x.m === method && x.re.test(p)); }
 
 // ── Routes → rows ────────────────────────────────────────────────────────────────────────────────────────────────────
 // A literal part outranks a :name part, so "GET /api/shell/pending" wins over "GET /api/shell/:id".
@@ -433,8 +437,8 @@ for (const r of RULES) for (const rt of r.routes) {
 ROUTES.sort((a, b) => b.literal - a.literal || b.parts.length - a.parts.length);
 
 function ruleFor(method, pathname) {                                         // the row a request belongs to, or null
-  const m = method === 'HEAD' ? 'GET' : method;
-  for (const x of ROUTES) if (x.method === m && x.re.test(pathname)) return x.rule;
+  const m = method === 'HEAD' ? 'GET' : method, p = routePath(pathname);      // T-0569 (finding 16)
+  for (const x of ROUTES) if (x.method === m && x.re.test(p)) return x.rule;
   return null;
 }
 

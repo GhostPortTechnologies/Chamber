@@ -138,6 +138,7 @@ switch (verb) {                                                               //
     if (!flags.by) fail('approve requires --by');                             // [new] record who approved
     if (t.status !== 'proposed') fail(`only proposed tickets can be approved (${t.id} is ${t.status})`); // [new] no approving twice or after reject
     if (t.changes) fail(`changes were asked for on ${t.id} by ${t.changes.by}; it waits for a new version of the change, or that request can be withdrawn`);   // T-0189
+    if (t.fixer && String(t.fixer).toLowerCase() === String(flags.by).toLowerCase()) fail(`${t.id} is for ${t.fixer} to fix, so someone else approves it`);   // T-0550
     if (flags.standing) {                                                     // T-0200: approved in advance by a standing approval the server checked; the person who set it up is the approver on record
       let s; try { s = JSON.parse(flags.standing); } catch { fail('--standing must be JSON'); }
       if (!s || !/^S-\d+$/.test(String(s.id))) fail('--standing needs the standing approval');
@@ -165,6 +166,7 @@ switch (verb) {                                                               //
     if (!flags.by) fail('reject requires --by');                              // [new] record who rejected
     if (!flags.reason) fail('reject requires --reason');                      // [new] a rejection must say why
     if (t.status !== 'proposed') fail(`only proposed tickets can be rejected (${t.id} is ${t.status})`); // [new] only open proposals
+    if (t.fixer && String(t.fixer).toLowerCase() === String(flags.by).toLowerCase()) fail(`${t.id} is for ${t.fixer} to fix, so someone else decides whether to reject it`);   // T-0553, as in approve
     t.status = 'rejected'; t.rejected_by = flags.by; t.rejected_at = nowISO(); t.reject_reason = flags.reason; // [new] state change + audit fields
     save(data); console.log(`Rejected ${t.id}`); break;                       // [new] persist and report
   }
@@ -172,6 +174,7 @@ switch (verb) {                                                               //
     const t = findTicket(pos[1] || fail('claim requires a ticket id'));       // [new] id is the second positional
     if (!flags.by) fail('claim requires --by');                               // [new] the claimer becomes the assignee
     if (t.status !== 'approved') fail(`only approved tickets can be claimed (${t.id} is ${t.status})`); // [new] no work before approval
+    if (t.fixer && String(t.fixer).toLowerCase() !== String(flags.by).toLowerCase()) fail(`${t.id} is for ${t.fixer} to fix: only ${t.fixer} may take it (a person can change who fixes it while nobody has started)`);   // T-0550
     t.status = 'in_progress'; t.assignee = flags.by; t.claimed_at = nowISO(); // [new] state change + owner
     save(data); console.log(`Claimed ${t.id} -> ${flags.by}`); break;         // [new] persist and report
   }
@@ -212,7 +215,12 @@ switch (verb) {                                                               //
     for (const f of ['title', 'body', 'type', 'priority']) {                  // [new] the editable fields
       if (typeof flags[f] === 'string' && flags[f].length) { t[f] = flags[f]; changed = true; } // [new] only non-empty values overwrite
     }
-    if (typeof flags.for === 'string') { if (!['human', 'agent'].includes(flags.for)) fail('--for must be human or agent'); t.for = flags.for; changed = true; }   // T-0155
+    if (typeof flags.for === 'string') {                                     // T-0155
+      if (!['human', 'agent'].includes(flags.for)) fail('--for must be human or agent');
+      if (t.fixer && t.for !== flags.for && String(t.fixer).toLowerCase() === String(flags.by).toLowerCase()) fail(`${t.id} is for ${t.fixer} to fix, so someone else changes who fixes it`);   // T-0550, as in for
+      if (t.fixer && t.for !== flags.for) { (t.updates = Array.isArray(t.updates) ? t.updates : []).push({ at: nowISO(), by: flags.by, note: `FIXER: ${t.fixer} no longer (now for ${flags.for === 'human' ? 'a person' : 'an agent'})` }); delete t.fixer; }   // T-0550
+      t.for = flags.for; changed = true;
+    }
     if (!changed) fail('edit requires at least one of --title/--body/--type/--priority/--for'); // [new] nothing to do: say so
     if (Array.isArray(t.approvals) && t.approvals.length) {                  // T-0190: what was approved is not what is there now
       (t.updates = Array.isArray(t.updates) ? t.updates : []).push({ at: nowISO(), by: flags.by, note: `EDITED after ${t.approvals.map(a => a.by).join(', ')} approved: that approval was cleared, so the new version must be approved again` });
@@ -225,9 +233,16 @@ switch (verb) {                                                               //
     if (!flags.by) fail('for requires --by');
     if (!['human', 'agent'].includes(flags.for)) fail('--for must be human or agent');
     if (!['proposed', 'approved'].includes(t.status)) fail(`who does ${t.id} can only change while it is proposed or approved (it is ${t.status})`);
-    const was = t.for || null; t.for = flags.for;
-    t.updates.push({ at: nowISO(), by: flags.by, note: `FOR: ${flags.for === 'human' ? 'a person' : 'an agent'}${was ? ` (was ${was === 'human' ? 'a person' : 'an agent'})` : ''}` });
-    save(data); console.log(`${t.id} is now for ${flags.for === 'human' ? 'a person' : 'an agent'}`); break;
+    if (t.fixer && String(t.fixer).toLowerCase() === String(flags.by).toLowerCase()) fail(`${t.id} is for ${t.fixer} to fix, so someone else changes who fixes it`);   // T-0550: else they clear their name and approve their own fix
+    const was = t.for || null, wasFixer = t.fixer || null; t.for = flags.for;
+    // T-0550: --name <who> names the one who does it (the server checked it is an agent or a person here); --anyone, or a change
+    // of kind without a name, lets anyone of that kind take it again
+    if (typeof flags.name === 'string' && flags.name) t.fixer = flags.name;
+    else if (flags.anyone !== undefined || was !== flags.for) delete t.fixer;
+    t.updates = Array.isArray(t.updates) ? t.updates : [];
+    const kind = v => v === 'human' ? 'a person' : 'an agent';               // the same words as before when nobody is named
+    t.updates.push({ at: nowISO(), by: flags.by, note: `FOR: ${t.fixer ? t.fixer + ', ' : ''}${kind(flags.for)}${was ? ` (was ${wasFixer ? wasFixer + ', ' : ''}${kind(was)})` : ''}` });
+    save(data); console.log(`${t.id} is now for ${t.fixer ? t.fixer + ' (' + (flags.for === 'human' ? 'a person' : 'an agent') + ')' : flags.for === 'human' ? 'a person' : 'an agent'}`); break;
   }
   case 'meta': {                                                              // T-0072: one server-managed field; the server decides who may call this
     const t = findTicket(pos[1] || fail('meta requires a ticket id'));
@@ -262,6 +277,7 @@ switch (verb) {                                                               //
     if (t.status !== 'done') fail(`only a finished ticket can be checked (${t.id} is ${t.status})`);
     if (t.check) fail(`${t.id} was already checked by ${t.check.by}`);
     if (t.closed_by === flags.by) fail(`${t.id} was finished by ${flags.by}; someone else checks it`);
+    if (t.fixer && String(t.fixer).toLowerCase() === String(flags.by).toLowerCase()) fail(`${t.id} was for ${t.fixer} to fix; someone else checks it`);   // T-0550
     const note = String(flags.note || '').trim();
     if (flags.state === 'ok') {
       t.check = { state: 'ok', by: flags.by, at: nowISO(), ...(note ? { note } : {}) };
@@ -270,19 +286,26 @@ switch (verb) {                                                               //
     }
     if (flags.state !== 'back') fail('check --state must be ok, back or undo');
     if (note.length < 5) fail('sending a ticket back needs --note saying what is wrong or missing');
-    const fid = fmtId(data.next_id), tag = (String(t.title).match(/^\s*(\[[A-Za-z-]{1,12}\])/) || [])[1];   // the follow-up stays in the same lane ([agent], [human], [product] ...)
+    // T-0550: who fixes it, as the server worked it out from the reviewer's choice: --fix-for human|agent and --fix-name <who>
+    // (no name: anyone of that kind, as before). The reviewer never fixes it: they would approve and check their own fix.
+    const fixFor = ['human', 'agent'].includes(flags['fix-for']) ? flags['fix-for'] : null, fixName = typeof flags['fix-name'] === 'string' && flags['fix-name'] ? flags['fix-name'] : null;
+    if (fixName && fixName.toLowerCase() === String(flags.by).toLowerCase()) fail(`${flags.by} sent ${t.id} back, so someone else fixes it`);
+    const lane = fixFor || t.for || null;
+    const fid = fmtId(data.next_id);
+    let tag = (String(t.title).match(/^\s*(\[[A-Za-z-]{1,12}\])/) || [])[1];   // the follow-up stays in the same lane ([agent], [human], [product] ...)
+    if (tag && fixFor && /^\[(agent|human)\]$/i.test(tag) && tag.toLowerCase() !== `[${fixFor}]`) tag = `[${fixFor}]`;   // T-0550: unless the reviewer moved it to the other kind
     const closed = [...t.updates].reverse().find(u => String(u.note || '').startsWith('CLOSED: '));
     data.tickets.push({
       id: fid, title: `${tag ? tag + ' ' : ''}Follow-up to ${t.id}: ${note.replace(/\s+/g, ' ').slice(0, 90)}`,
-      body: `Sent back by ${flags.by} after checking ${t.id} ("${t.title}").\n\nWHAT IS WRONG OR MISSING\n${note}\n\nWHAT WAS ASKED (${t.id})\n${String(t.body || '(no text)').slice(0, 3000)}\n\nWHAT WAS REPORTED AS DONE\n${closed ? closed.note.slice(8, 3008) : '(no closing note)'}`,
-      type: t.type === 'request' ? 'task' : (t.type || 'task'), priority: t.priority || 'normal', for: t.for || null, followup_of: t.id,
+      body: `Sent back by ${flags.by} after checking ${t.id} ("${t.title}").${fixName ? `\nTo be fixed by ${fixName} (${fixFor === 'human' ? 'a person' : 'an agent'}).` : ''}\n\nWHAT IS WRONG OR MISSING\n${note}\n\nWHAT WAS ASKED (${t.id})\n${String(t.body || '(no text)').slice(0, 3000)}\n\nWHAT WAS REPORTED AS DONE\n${closed ? closed.note.slice(8, 3008) : '(no closing note)'}`,
+      type: t.type === 'request' ? 'task' : (t.type || 'task'), priority: t.priority || 'normal', for: lane, ...(fixName ? { fixer: fixName } : {}), followup_of: t.id,
       status: 'proposed', proposed_by: flags.by, proposed_at: nowISO(), approved_by: null, approved_at: null, rejected_by: null, rejected_at: null, reject_reason: null,
       assignee: null, claimed_at: null, closed_by: null, closed_at: null, updates: [],
     });
     data.next_id++;
-    t.check = { state: 'back', by: flags.by, at: nowISO(), note, followup: fid };
-    t.updates.push({ at: nowISO(), by: flags.by, note: `SENT BACK: ${note} (follow-up ${fid})` });
-    save(data); console.log(`Sent back ${t.id}, follow-up ${fid}`); break;
+    t.check = { state: 'back', by: flags.by, at: nowISO(), note, followup: fid, ...(fixName ? { fixer: fixName } : {}) };
+    t.updates.push({ at: nowISO(), by: flags.by, note: `SENT BACK: ${note} (follow-up ${fid}${fixName ? `, to be fixed by ${fixName}` : ''})` });
+    save(data); console.log(`Sent back ${t.id}, follow-up ${fid}${fixName ? `, to be fixed by ${fixName}` : ''}`); break;
   }
   case 'changes': {                                                           // T-0189: a reviewer asks for changes to the proposed change (or withdraws that)
     const t = findTicket(pos[1] || fail('changes requires a ticket id'));
@@ -365,7 +388,7 @@ switch (verb) {                                                               //
     if (label.includes(text)) fail('The label must not contain the text that is being removed.');
     const mark = `[redacted: ${label}]`; let places = 0;
     // Who, when and what state are never free text: a name or an id must not be rewritten because it happens to contain the text.
-    const FIXED = /^(id|status|type|priority|for|assignee|by|at|model|state|version|reviewer|apply_by|reverts|reverted_by|branch|sha|repo|url|number)$|(_by|_at)$/;
+    const FIXED = /^(id|status|type|priority|for|fixer|assignee|by|at|model|state|version|reviewer|apply_by|reverts|reverted_by|branch|sha|repo|url|number)$|(_by|_at)$/;
     // T-0393: the mark an earlier redaction left is never rewritten (a second redaction could match inside it), and text that stands
     // only where nothing is rewritten (names, states, ids, links, earlier marks) gets an answer that says so, not "not on the ticket".
     // Only marks a redaction of this ticket really wrote (their labels are in t.redactions) are protected: text that merely looks like

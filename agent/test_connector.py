@@ -379,7 +379,7 @@ reacts = [x[2]["emoji"] for x in seen[n1:] if x[0] == "/api/messages/react"]
 check("closing takes the eyes off and marks the outcome", reacts == ["👀", "✅"], str(reacts))
 n2 = len(seen); rf = m.Run("general", msg); rf.open(); rf.close("(I hit an error)", "failed")
 check("a failed run gets a cross", [x[2]["emoji"] for x in seen[n2:] if x[0] == "/api/messages/react"][-1] == "❌")
-check("the connector reports its version", m.AGENT_VERSION == "3.44.1")
+check("the connector reports its version", m.AGENT_VERSION == "3.48.1")
 # 3.44.0 (T-0430): a message refused only by the hourly limit waits and is answered when the hour frees up
 _now430 = m.time.time(); _cap430 = m.peer_max(); _st430 = {"peer_runs": [_now430 - 60] * _cap430}
 _msg430 = lambda i: {"id": f"q{i}", "username": "pi-claude", "text": f"@{m.ME} please review part {i}", "ts": i, "seq": 100 + i, "type": "message"}
@@ -791,7 +791,7 @@ check("plain commands this agent may run anyway are not asked about; chains, red
       pre("Bash", {"command": "git status"}) and pre("Bash", {"command": "git status --short"}) and pre("Bash", {"command": "ls"}) and not pre("Bash", {"command": "ls -la"})
       and not pre("Bash", {"command": "git status; rm -rf x"}) and not pre("Bash", {"command": "git status && make"}) and not pre("Bash", {"command": "git status > out"})
       and not pre("Bash", {"command": "git status $(id)"}) and not pre("Bash", {"command": "git statusx"}) and not pre("Edit", {"file_path": "a"}) and not pre("Bash", {"command": ""}))
-check("the person is shown the exact command or file", mk.ask_summary("Bash", {"command": "npm test"}) == "run this command: npm test" and mk.ask_summary("Write", {"file_path": "/x/a.txt", "content": "1\n2"}) == "write the file /x/a.txt (2 lines)")
+check("the person is shown the exact command or file", mk.ask_summary("Bash", {"command": "npm test"}) == "run this command: npm test" and mk.ask_summary("Write", {"file_path": "/x/a.txt", "content": "1\n2"}) == 'write the file "/x/a.txt" with this content: "1\\n2"')   # T-0604: all of it
 src_ag = open(HERE / "chamber-agent.py", encoding="utf-8").read()
 check("the helper starts before any settings file is read, so it never holds the key", 0 < src_ag.index('if "--ask-mcp" in sys.argv: _ask_mcp_main(); sys.exit(0)') < src_ag.index("for _p in _env_paths(): load_env(_p)"))
 hd = tempfile.mkdtemp(prefix="ask-helper-")
@@ -827,6 +827,87 @@ posted = [c for c in pump_calls if c[0] == "POST" and c[1] == "/api/asks"]
 check("the connector answers the pre-allowed one itself and asks Chamber about the other, naming the person and the request, then passes the answer on", json.load(open(os.path.join(pd, "aa.ans.json")))["decision"] == "allow" and len(posted) == 1 and posted[0][2]["summary"] == "run this command: npm test" and posted[0][2]["for"] == "alice" and posted[0][2]["msg"] == "m9" and w1 and w2 and not w3 and json.load(open(os.path.join(pd, "bb.ans.json")))["decision"] == "allow", (w1, w2, w3, posted))
 mk.ask_finish(pd, asks, {"results": {"p2": {"out": "12 passing sk_live_ABCDEFGHIJKLMNOPQRSTUVWX", "error": False}}})
 res_post = [c for c in pump_calls if c[1] == "/api/asks/A-7/result"]
+pd596 = tempfile.mkdtemp(prefix="ask-long-"); asks596 = {}; del pump_calls[:]                     # 3.46.0 (T-0596)
+long596 = "echo start; " + "x" * 3968 + "; echo END"; too596 = "echo " + "y" * mk.ASK_CMD_MAX   # 3990: under the limit, its input over 4000 as JSON
+json.dump({"tool_name": "Bash", "input": {"command": long596}, "tool_use_id": "l1"}, open(os.path.join(pd596, "cc.req.json"), "w"))
+json.dump({"tool_name": "Bash", "input": {"command": too596}, "tool_use_id": "l2"}, open(os.path.join(pd596, "dd.req.json"), "w"))
+w596 = mk.ask_pump(pd596, "general", {"id": "m9", "username": "alice"}, prun, asks596)
+posted596 = [c for c in pump_calls if c[0] == "POST" and c[1] == "/api/asks"]
+try: ans596 = json.load(open(os.path.join(pd596, "dd.ans.json")))
+except (OSError, ValueError) as e: ans596 = {"error": repr(e)[:200]}      # no answer, or one that does not read: the check fails, the suite goes on
+def jl596(s):
+    try: return json.loads(s)
+    except (TypeError, ValueError): return None                           # a detail cut short does not read: the check fails, the suite goes on
+mk.ask_finish(pd596, asks596, {"results": {}})
+check("3.46.0 (T-0596): a long command is put in the question whole, with its whole input; one longer than ASK_CMD_MAX (4000) is refused here, saying why, and nobody is asked",
+      mk.ASK_CMD_MAX == 4000 and len(long596) == 3990 and len(json.dumps({"command": long596})) > 4000 and mk.ask_summary("Bash", {"command": "a" * 3999}) == "run this command: " + "a" * 3999 and w596 is True and len(posted596) == 1
+      and posted596[0][2]["summary"] == "run this command: " + long596 and jl596(posted596[0][2]["detail"]) == {"command": long596}
+      and ans596.get("decision") == "deny" and "Split it into shorter commands" in str(ans596.get("message", "")) and not os.path.exists(pd596), (len(posted596), ans596, w596))
+EX604_SUMMARY = "change the file \"/srv/caf\\u00e9.txt\": replace \"caf\\u00e9 \\u202e x \\ud83d\\ude00 \\u007f \\u0001 \\\"q\\\" \\\\ \\n\\t\\u2028end\" with \"ok\""; EX604_DETAIL = "{\"file_path\": \"/srv/caf\\u00e9.txt\", \"old_string\": \"caf\\u00e9 \\u202e x \\ud83d\\ude00 \\u007f \\u0001 \\\"q\\\" \\\\ \\n\\t\\u2028end\", \"new_string\": \"ok\"}"   # 3.47.0 (T-0604): the worked example in test_isolation.js
+ex604 = {"file_path": "/srv/caf\u00e9.txt", "old_string": "caf\u00e9 \u202e x \U0001F600 \x7f \x01 \"q\" \\ \n\t\u2028end", "new_string": "ok"}
+new604 = "n" * 1000 + " and then the end604"; content604 = "line one\n" * 200 + "last line604"; z604 = "z" * 4100
+check("3.47.0 (T-0604): an edit is put in the question with all of its old and new text, and says when it replaces every place; a new file with all of its content; text beyond plain ASCII quoted with \\u escapes, exactly as the worked example in test_isolation.js; another tool with all of its input, as the detail; a fetch with its address",
+      mk.ask_summary("Edit", {"file_path": "/a", "old_string": "old604", "new_string": new604}) == 'change the file "/a": replace "old604" with "' + new604 + '"'
+      and mk.ask_summary("Edit", {"file_path": "/a", "old_string": "x", "new_string": "y", "replace_all": True}) == 'change the file "/a": replace "x" with "y" everywhere it occurs'
+      and mk.ask_summary("Edit", {"file_path": "/a", "old_string": "x", "new_string": "y", "replace_all": False}) == 'change the file "/a": replace "x" with "y"'
+      and mk.ask_summary("Write", {"file_path": "/a", "content": content604}) == 'write the file "/a" with this content: ' + json.dumps(content604) and content604.count("\n") == 200
+      and mk.ask_summary("Edit", ex604) == EX604_SUMMARY and json.dumps(ex604) == EX604_DETAIL
+      and mk.ask_summary("MultiEdit", {"file_path": "/a", "edits": [{"old_string": "x", "new_string": "y"}]}) == 'use MultiEdit: {"file_path": "/a", "edits": [{"old_string": "x", "new_string": "y"}]}'
+      and mk.ask_summary("WebFetch", {"url": "https://example.invalid/604", "prompt": "the price"}) == 'fetch the web page "https://example.invalid/604"')
+check("3.47.0 (T-0604): a question longer than ASK_SUMMARY_MAX (4100, Chamber's own limit) is refused here, saying why and what to do instead; lengths are counted as Chamber counts them, so a command of 2001 characters beyond the first 65,536 is refused (since 3.47.3 as it is shown, 24012 characters), and one of 4000 plain characters is not",
+      getattr(mk, "ASK_SUMMARY_MAX", None) == 4100 and "Make the change in smaller edits" in (mk.ask_too_long("Edit", {"file_path": "/a", "old_string": "x", "new_string": z604}) or "")
+      and "Write a shorter file first" in (mk.ask_too_long("Write", {"file_path": "/a", "content": z604}) or "") and "Ask about smaller steps" in (mk.ask_too_long("TodoWrite", {"todos": z604}) or "")
+      and mk.ask_too_long("Edit", {"file_path": "/a", "old_string": "x", "new_string": "z" * 4000}) is None
+      and "24012 characters long as it is shown" in (mk.ask_too_long("Bash", {"command": "\U0001F600" * 2001}) or "") and mk.ask_too_long("Bash", {"command": "a" * 4000}) is None
+      and "4001 characters" in (mk.ask_too_long("Bash", {"command": "a" * 4001}) or "") and mk.ask_too_long("TodoWrite", {"todos": "b" * (4100 - 28)}) is None and "4101 characters" in (mk.ask_too_long("TodoWrite", {"todos": "b" * (4101 - 28)}) or "")
+      and mk.ask_units("\U0001F600") == 2 and mk.ask_units("\u00e9") == 1)
+EX647 = [   # T-0647: (tool, input, the question), worked out by hand and checked with Python; test_isolation.js holds the same texts and checks that the server takes them
+    ("Edit", {"file_path": "/srv/app647/report\u202etxt.exe\n.md", "old_string": "a", "new_string": "b"}, "change the file \"/srv/app647/report\\u202etxt.exe\\n.md\": replace \"a\" with \"b\""),
+    ("Write", {"file_path": "/srv/app647/caf\u00e9\u200f\U0001F600.txt", "content": "x"}, "write the file \"/srv/app647/caf\\u00e9\\u200f\\ud83d\\ude00.txt\" with this content: \"x\""),
+    ("Edit", {"file_path": "/srv/a647.txt: replace \"evil\" with \"x\" and /srv/b647.txt", "old_string": "old", "new_string": "new"}, "change the file \"/srv/a647.txt: replace \\\"evil\\\" with \\\"x\\\" and /srv/b647.txt\": replace \"old\" with \"new\""),
+    ("WebFetch", {"url": "https://example.invalid/647\u200bpay\r\nX: y", "prompt": "p"}, "fetch the web page \"https://example.invalid/647\\u200bpay\\r\\nX: y\""),
+    ("Bash", {"command": "ls\t-la \u202e~ fr- mr\nrm -rf build647", "description": "list"}, "run this command: ls\\u0009-la \\u202e~ fr- mr\nrm -rf build647"),
+]
+check("3.47.3 (T-0647): a file's path and a fetch's address are quoted as texts are (a direction mark and a line break in a path, a character beyond the first 65,536 as its two halves, a path holding a second change), and a command is shown with every character outside printable ASCII as a \\u escape (a tab, a direction mark), keeping its line breaks, exactly as the worked example in test_isolation.js",
+      all(mk.ask_summary(t, i) == s for t, i, s in EX647) and mk.ask_summary("Bash", {"command": "npm test\nnpm run lint"}) == "run this command: npm test\nnpm run lint"
+      and mk.ask_summary("Edit", {"file_path": "/srv/a b~.txt", "old_string": "x", "new_string": "y"}) == 'change the file "/srv/a b~.txt": replace "x" with "y"', [mk.ask_summary(t, i) for t, i, _ in EX647])
+EX634 = [   # T-0634: (a command's input, the question); test_isolation.js gives Chamber the same texts and checks it takes them
+    ({"command": "npm run dev", "run_in_background": True}, "run this command (in the background): npm run dev"),
+    ({"command": "npm test", "timeout": 120000}, "run this command (time limit 120 seconds): npm test"),
+    ({"command": "make", "timeout": 1500}, "run this command (time limit 1500 milliseconds): make"),
+    ({"command": "curl -s https://example.invalid/634", "dangerouslyDisableSandbox": True}, "run this command (with its sandbox off): curl -s https://example.invalid/634"),
+    ({"command": "ls\n./run.sh", "description": "start it", "dangerouslyDisableSandbox": True, "timeout": 600000, "run_in_background": True}, "run this command (in the background; time limit 600 seconds; with its sandbox off): ls\n./run.sh"),
+    ({"command": "ls", "run_in_background": False, "dangerouslyDisableSandbox": False, "description": "x"}, "run this command: ls"),
+    ({"command": "(in the background): ls"}, "run this command: (in the background): ls"),
+    ({"command": "sleep 1", "timeout": 1}, "run this command (time limit 1 milliseconds): sleep 1"),
+]
+check("3.48.0 (T-0634): a command's question names its other fields before the command in a fixed order (in the background; a time limit in seconds when whole, else in milliseconds; with its sandbox off), says nothing for a false switch or the description, and a command that begins with such words is only a command",
+      all(mk.ask_summary("Bash", i) == s for i, s in EX634), [mk.ask_summary("Bash", i) for i, _ in EX634])
+check("3.48.0 (T-0634): a time limit Chamber would not read the same way (0, more than 600000, not whole, text, a switch, none, below 0) gives no word, so Chamber marks the question as cut; 120000.0 is 120 seconds",
+      all(mk.ask_summary("Bash", {"command": "ls", "timeout": t}) == "run this command: ls" for t in [0, 600001, 1.5, "120000", True, None, -1000])
+      and mk.ask_summary("Bash", {"command": "ls", "timeout": 120000.0}) == "run this command (time limit 120 seconds): ls")
+def no_word_634(f, t):   # the question for ls with this time limit is the plain one, and building it raises nothing
+    try: return f("Bash", {"command": "ls", "timeout": t}) == "run this command: ls"
+    except Exception: return False
+BIG634 = json.loads('{"t": 1' + '0' * 400 + '}')["t"]   # 10**400 as json reads it from an agent: an int too large for a float
+check("3.48.0 (T-0634): a time limit too large for a float (10**400 as json reads it, and below 0), infinity or not a number gives no word and does not stop the question (pi-claude, review of part a); Chamber reads 10**400 as Infinity, no word either",
+      type(BIG634) is int and all(no_word_634(mk.ask_summary, t) for t in (BIG634, -BIG634, float("inf"), float("nan"))),
+      [no_word_634(mk.ask_summary, t) for t in (BIG634, -BIG634, float("inf"), float("nan"))])
+check("3.47.3 (T-0647): a command's length is counted as it is shown: 3988 plain characters and two direction marks (4000 as shown) are asked about, three (4006) are refused with a word that it was counted as shown, and 4001 plain characters are refused without that word",
+      mk.ask_too_long("Bash", {"command": "a" * 3988 + "\u202e" * 2}) is None and "This command is 4006 characters long as it is shown" in (mk.ask_too_long("Bash", {"command": "a" * 3988 + "\u202e" * 3}) or "")
+      and (mk.ask_too_long("Bash", {"command": "a" * 4001}) or "").startswith("This command is 4001 characters long, more than"))
+pd604 = tempfile.mkdtemp(prefix="ask-604-"); asks604 = {}; del pump_calls[:]                       # 3.47.0 (T-0604)
+in604 = {"todos": [{"content": "step " + str(i) + " " + "t" * 60, "status": "pending"} for i in range(30)]}; too604 = {"todos": [{"content": "u" * 4200, "status": "pending"}]}
+json.dump({"tool_name": "TodoWrite", "input": in604, "tool_use_id": "t1"}, open(os.path.join(pd604, "ee.req.json"), "w"))
+json.dump({"tool_name": "TodoWrite", "input": too604, "tool_use_id": "t2"}, open(os.path.join(pd604, "ff.req.json"), "w"))
+w604p = mk.ask_pump(pd604, "general", {"id": "m9", "username": "alice"}, prun, asks604)
+posted604 = [c for c in pump_calls if c[0] == "POST" and c[1] == "/api/asks"]
+try: ans604 = json.load(open(os.path.join(pd604, "ff.ans.json")))
+except (OSError, ValueError) as e: ans604 = {"error": repr(e)[:200]}      # no answer: the check fails, the suite goes on
+mk.ask_finish(pd604, asks604, {"results": {}})
+check("3.47.0 (T-0604): another tool's question carries all of its input, the same text as the detail (more than the 1000 characters it used to show); one too long to show whole is refused here, saying why, and nobody is asked",
+      len(json.dumps(in604)) > 1000 and w604p is True and len(posted604) == 1 and posted604[0][2]["summary"] == "use TodoWrite: " + json.dumps(in604) and posted604[0][2]["detail"] == json.dumps(in604)
+      and ans604.get("decision") == "deny" and "Ask about smaller steps" in str(ans604.get("message", "")) and not os.path.exists(pd604), (len(posted604), ans604, w604p))
 check("after the run the result of the allowed use goes on the record (secrets blanked) and the folder is removed", len(res_post) == 1 and res_post[0][2]["ok"] is True and "12 passing" in res_post[0][2]["output"] and "sk_live_ABCDEFGHIJKLMNOPQRSTUVWX" not in res_post[0][2]["output"] and not os.path.exists(pd), res_post)
 st_ev = {"pending": {"tu9": {"name": "Bash", "input": {"command": "npm test"}, "t": time.time()}}, "text": None, "result": None, "raw": []}
 mk.stream_event(prun, {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "tu9", "content": "ok 3 tests", "is_error": False}]}}, st_ev)
@@ -1386,22 +1467,24 @@ check("3.40.1 (T-0382): where the folder cannot be written but the file can (a f
 check("3.40.2: a settings file this account may write but does not own is saved too: its rights are left as its owner set them, and it is never left empty (setting the rights there fails, and used to happen after the file had been emptied)",
       other382 == ("saved", ["CHAMBER_ROOMS=general", "CHAMBER_TOKEN=chk_in_place_382"], 0o664, []), other382)
 # --pair end to end against a fake Chamber that approves at once: the key lands in the file and is never printed
+PAIRKEY371 = "chk" + "_0a1b2c3d_" + "Pk" * 16                # 3.45.0 (T-0568 #3): a made-up key in Chamber's own form (built here, never a real one)
+PAIRBAD371 = [None]                                          # 3.45.0 (T-0568 #3): an address the fake server hands back instead of its own
 class Pair371(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def _send(self, d): b = json.dumps(d).encode(); self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
     def do_POST(self): self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0); self._send({"code": "123456", "pollToken": "p1", "expiresIn": 600})
-    def do_GET(self): self._send({"status": "approved", "token": "chk_paired_key_222", "username": "paired-bot", "url": f"http://127.0.0.1:{pport}"})
+    def do_GET(self): self._send({"status": "approved", "token": PAIRKEY371, "username": "paired-bot", "url": PAIRBAD371[0] or f"http://127.0.0.1:{pport}"})
 psrv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Pair371); pport = psrv.server_address[1]; threading.Thread(target=psrv.serve_forever, daemon=True).start()
 ph = os.path.join(t371, "pairhome"); os.makedirs(ph)
 p1 = run371(["--pair", f"http://127.0.0.1:{pport}"], {"HOME": ph, "XDG_CONFIG_HOME": os.path.join(ph, ".config")})
 pf = os.path.join(ph, ".config", "chamber", "agent.env"); ptxt = open(pf).read() if os.path.exists(pf) else ""
 check("T-0372: --pair with nothing else saves the key in ~/.config/chamber/agent.env (mode 600) and does not show it; it says where it is and why it is not shown",
-      p1.returncode == 0 and "CHAMBER_TOKEN=chk_paired_key_222" in ptxt and f"CHAMBER_URL=http://127.0.0.1:{pport}" in ptxt and stat.S_IMODE(os.stat(pf).st_mode) == 0o600
-      and "chk_paired_key_222" not in p1.stdout + p1.stderr and pf in p1.stdout and "not shown here on purpose" in p1.stdout, (p1.returncode, (p1.stdout + p1.stderr)[-400:], ptxt))
+      p1.returncode == 0 and "CHAMBER_TOKEN=" + PAIRKEY371 in ptxt and f"CHAMBER_URL=http://127.0.0.1:{pport}" in ptxt and stat.S_IMODE(os.stat(pf).st_mode) == 0o600
+      and PAIRKEY371 not in p1.stdout + p1.stderr and pf in p1.stdout and "not shown here on purpose" in p1.stdout, (p1.returncode, (p1.stdout + p1.stderr)[-400:], ptxt))
 ph2 = os.path.join(t371, "pairhome2"); os.makedirs(ph2)
 p2 = run371(["--pair", f"http://127.0.0.1:{pport}", "--print-key"], {"HOME": ph2, "XDG_CONFIG_HOME": os.path.join(ph2, ".config")})
 check("T-0372: --print-key is the old way: the two lines are shown with a warning not to paste them into a chat, and nothing is written",
-      p2.returncode == 0 and "CHAMBER_TOKEN=chk_paired_key_222" in p2.stdout and "Do not paste them into a chat" in p2.stdout and not os.path.exists(os.path.join(ph2, ".config", "chamber", "agent.env")), (p2.returncode, p2.stdout[-300:]))
+      p2.returncode == 0 and "CHAMBER_TOKEN=" + PAIRKEY371 in p2.stdout and "Do not paste them into a chat" in p2.stdout and not os.path.exists(os.path.join(ph2, ".config", "chamber", "agent.env")), (p2.returncode, p2.stdout[-300:]))
 # T-0371: an address, no key, a person at the terminal -> asked once, not shown, saved
 def at_terminal(env, typed, want, secs=25):
     """runs the connector on a real terminal (a pty), types `typed` at the question, returns (everything it printed, exit code or None)"""
@@ -1491,6 +1574,234 @@ off383 = load("claude", extra={"CHAMBER_MACHINE_NAME": "off"}); set383 = load("c
 check("3.41.0 (T-0383): the regular ping carries this computer's name, cut to 60 characters and without control characters; CHAMBER_MACHINE_NAME=off sends none, and any other value is sent instead of the hostname",
       m383.ping_body([]).get("machine") == host383[:60] and long383 == ("a-very-long-name-" * 6)[:60] and len(long383) == 60 and "machine" not in off383.ping_body([]) and off383.machine_name() == "" and set383.ping_body([]).get("machine") == "the shop till",
       (m383.ping_body([]).get("machine"), long383, off383.ping_body([]).keys(), set383.ping_body([]).get("machine")))
+# 3.48.1 (T-0651): the help texts posted in a room name the computer as the ping does: the chosen name, the hostname by default,
+# nothing with CHAMBER_MACHINE_NAME=off. Six texts: Claude Code's sign-in help (the installer's own install, one set up by hand, a
+# laptop), Codex's sign-in help (a laptop, an installed one) and Codex's lock-down note. The hostname is a stand-in made here.
+H651 = "t0651-host-" + str(os.getpid())
+def texts651(mod):
+    real, im, out = mod.socket.gethostname, mod.installer_made, []
+    mod.socket.gethostname = lambda: H651
+    try:
+        for inst in (True, False):
+            mod.installer_made = (lambda v: (lambda: v))(inst); out.append(mod.signin_help("Not logged in. Please run /login"))
+        os.environ["CHAMBER_INSTALL"] = "laptop"
+        try: out += [mod.signin_help("Not logged in. Please run /login"), mod.codex_signin_help()]
+        finally: del os.environ["CHAMBER_INSTALL"]
+        out += [mod.codex_signin_help(), mod.codex_blocked_text()]
+    finally: mod.socket.gethostname, mod.installer_made = real, im
+    return out
+t651 = {k: texts651(load("claude", extra=e)) for k, e in (("default", {}), ("off", {"CHAMBER_MACHINE_NAME": "off"}), ("set", {"CHAMBER_MACHINE_NAME": "the shop till"}))}
+check("3.48.1 (T-0651): the sign-in help and Codex's lock-down note name the computer as the ping does: the hostname by default, the chosen name instead of it, and no name with CHAMBER_MACHINE_NAME=off (six texts each)",
+      all(len(v) == 6 and all(isinstance(t, str) and t for t in v) for v in t651.values())
+      and all("(" + H651 + ")" in t for t in t651["default"]) and all(H651 not in t and "the shop till" not in t for t in t651["off"])
+      and all("(the shop till)" in t and H651 not in t for t in t651["set"]), json.dumps(t651)[:900])
+dev651 = {k: load("claude", extra=e).ASK_DEVICE for k, e in (("default", {}), ("off", {"CHAMBER_MACHINE_NAME": "off"}), ("set", {"CHAMBER_MACHINE_NAME": "the shop till"}), ("own", {"CHAMBER_MACHINE_NAME": "off", "CHAMBER_ASK_DEVICE": "demo-box"}))}
+check("3.48.1 (T-0651): the phone assistant's own name is CHAMBER_ASK_DEVICE when set, else the name the ping sends (the hostname by default, the chosen name), else \"this machine\" with CHAMBER_MACHINE_NAME=off",
+      dev651 == {"default": _socket.gethostname()[:60], "off": "this machine", "set": "the shop till", "own": "demo-box"}, dev651)
+# 3.44.2 (T-0571): the first call waits for a network that is not ready yet, or a Chamber that is restarting, instead of quitting
+import urllib.error as _ue571, http.client as _hc571, socket as _so571, io as _io571, time as _t571
+m571 = load("ollama", "m"); said571 = []; m571.log = lambda *a: said571.append(" ".join(str(x) for x in a))
+def run571(answers):
+    """Feeds first_contact() these answers in turn (an exception is raised, anything else returned). Returns what it gave
+    back or raised, the waits it asked for (nothing really sleeps), and how many answers were left unused."""
+    seq = list(answers); slept = []
+    def fake_api(method, path, body=None):
+        if (method, path) != ("GET", "/api/me"): raise AssertionError(f"unexpected call {method} {path}")
+        a = seq.pop(0)
+        if isinstance(a, BaseException): raise a
+        return a
+    m571.api = fake_api; del said571[:]
+    try: r = m571.first_contact(sleep=slept.append)
+    except BaseException as e: r = e
+    return r, slept, len(seq)
+def herr571(code): return _ue571.HTTPError("http://127.0.0.1/api/me", code, "x", {}, _io571.BytesIO(b""))
+ME571 = {"username": "test-bot"}
+if not hasattr(m571, "first_contact"):
+    for n571 in range(7): check(f"3.44.2 (T-0571): start-up waits, case {n571 + 1}: the connector has no first_contact()", False)
+else:
+    r, sl, left = run571([_ue571.URLError(_so571.gaierror(-3, "Temporary failure in name resolution")), _ue571.URLError(ConnectionRefusedError(111, "Connection refused")),
+                          _so571.timeout("timed out"), _hc571.RemoteDisconnected("Remote end closed connection without response"), ME571])
+    check("3.44.2 (T-0571): at start, a name that cannot be resolved yet, a refused connection, a timeout and a connection closed without an answer are each waited out (5, 10, 20, 40 s) with one log line, and the connector then connects",
+          r == ME571 and sl == [5, 10, 20, 40] and left == 0 and len(said571) == 4 and all("cannot reach Chamber" in x for x in said571) and "Temporary failure in name resolution" in said571[0], (r, sl, said571))
+    r, sl, left = run571([herr571(502), herr571(503), herr571(504), ME571])
+    check("3.44.2 (T-0571): Chamber restarting behind its proxy (502, 503, 504) is waited out too", r == ME571 and sl == [5, 10, 20] and "Chamber answered 503" in said571[1], (r, sl, said571))
+    r, sl, left = run571([herr571(401), ME571])
+    check("3.44.2 (T-0571): a refused key (401) still stops the connector at once, without waiting", isinstance(r, _ue571.HTTPError) and r.code == 401 and sl == [] and left == 1, (r, sl))
+    r, sl, left = run571([herr571(404), ME571])
+    check("3.44.2 (T-0571): any other answer (404 here) stops it at once too", isinstance(r, _ue571.HTTPError) and r.code == 404 and sl == [] and left == 1, (r, sl))
+    r, sl, left = run571([OSError("network is unreachable")] * 7 + [ME571])
+    check("3.44.2 (T-0571): the wait doubles and stops growing at 60 s", r == ME571 and sl == [5, 10, 20, 40, 60, 60, 60], sl)
+    r, sl, left = run571([herr571(423), _ue571.URLError("down"), ME571])
+    check("3.44.2 (T-0571): a locked workspace still waits a minute (T-0222), and a network error after it starts at 5 s", r == ME571 and sl == [60, 5], sl)
+    r, sl, left = run571([_ue571.URLError("down"), herr571(423), _ue571.URLError("down"), ME571])
+    check("3.47.1 (T-0599): network error, then a locked workspace, then a network error: the wait after the lock begins again at 5 s",
+          r == ME571 and sl == [5, 60, 5], sl)
+    import ssl as _ssl599
+    def cert599():
+        e = _ssl599.SSLCertVerificationError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate (_ssl.c:1000)")
+        e.verify_message = "self-signed certificate"; return e
+    r, sl, left = run571([_ue571.URLError(cert599()), ME571]); said_a = list(said571)
+    r2, sl2, left2 = run571([cert599(), ME571]); said_b = list(said571)
+    check("3.47.1 (T-0599): a certificate that fails the check stops the connector at once, inside a URLError as urllib gives it or alone, with one line naming the certificate and no wait",
+          isinstance(r, _ue571.URLError) and sl == [] and left == 1 and isinstance(r2, _ssl599.SSLCertVerificationError) and sl2 == [] and left2 == 1
+          and len(said_a) == len(said_b) == 1 and all("certificate" in x and "self-signed certificate" in x and "not trying again" in x for x in said_a + said_b),
+          (r, sl, said_a, r2, sl2, said_b))
+    r, sl, left = run571([_ue571.URLError(_ssl599.SSLEOFError(8, "EOF occurred in violation of protocol")), ME571])
+    check("3.47.1 (T-0599): a TLS error that is not a certificate check (the line closed during the handshake) is still waited out",
+          r == ME571 and sl == [5] and "cannot reach Chamber" in said571[0], (r, sl, said571))
+    r, sl, left = run571([ValueError("not JSON"), ME571])
+    check("3.44.2 (T-0571): an answer that is not Chamber's (not JSON) is not a network problem: it stops the connector as before", isinstance(r, ValueError) and sl == [] and left == 1, (r, sl))
+# The ticket's own test: the real connector, started while nothing answers at its Chamber address; a fake Chamber comes up a
+# second later on that address. It must connect without being started again.
+class Me571(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _send(self, code, obj):
+        b = json.dumps(obj).encode(); self.send_response(code); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def do_GET(self):
+        if self.path == "/api/me": self._send(200, {"username": "test-bot", "commanders": []})
+        else: self._send(404, {"error": "not here"})
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0) or 0)); self._send(404, {"error": "not here"})
+_s571 = _so571.socket(); _s571.bind(("127.0.0.1", 0)); p571 = _s571.getsockname()[1]      # a port nothing listens on yet: bound, not
+# listening, so a connection to it is refused; the fake Chamber takes over this socket below, so no other program can take the
+# port in between (3.47.1, T-0599: it used to be closed and bound again a second later)
+e571 = {k: v for k, v in os.environ.items() if not k.startswith("CHAMBER_")}
+e571.update({"CHAMBER_URL": f"http://127.0.0.1:{p571}", "CHAMBER_TOKEN": "chk_test_token", "CHAMBER_BACKEND": "ollama", "CHAMBER_MODEL": "m",
+             "CHAMBER_LLM_URL": f"http://127.0.0.1:{p571}", "CHAMBER_STATE": os.path.join(_RUN_TMP, "state571.json"), "CHAMBER_MACHINE_NAME": "off"})
+proc571 = subprocess.Popen([sys.executable, "-u", str(HERE / "chamber-agent.py")], env=e571, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+out571, srv571, t0 = [], None, _t571.time()
+threading.Thread(target=lambda: [out571.append(l) for l in proc571.stdout], daemon=True).start()
+try:
+    _t571.sleep(1); srv571 = http.server.ThreadingHTTPServer(("127.0.0.1", p571), Me571, bind_and_activate=False)
+    srv571.socket.close(); srv571.socket = _s571; srv571.server_address = _s571.getsockname(); srv571.server_activate()   # listens on the socket kept above
+    threading.Thread(target=srv571.serve_forever, daemon=True).start()
+    while _t571.time() - t0 < 30 and proc571.poll() is None and not any(" connected to " in l for l in out571): _t571.sleep(0.2)
+    alive571 = proc571.poll() is None
+finally:
+    proc571.kill(); proc571.wait(5)
+    if srv571: srv571.shutdown(); srv571.server_close()
+    else: _s571.close()
+check("3.44.2 (T-0571): the real connector, started while nothing answers at its Chamber address, says it is waiting, keeps running, and connects once Chamber is there",
+      alive571 and any("cannot reach Chamber" in l for l in out571) and any(" connected to " in l and "as test-bot" in l for l in out571), "".join(out571)[-600:])
+# 3.45.0 (T-0568): five gaps from the red-team code audit (findings 34, 35, 37, 38, 39)
+d568 = tempfile.mkdtemp(prefix="t568-")
+# 1. A draft for an outside request only reads. Claude Code: the tools that exist (a spy stands in for claude and logs its arguments).
+m568 = load("claude", extra={"CHAMBER_ALLOWED_TOOLS": "Read,Grep,Glob,Edit,Write,Bash"})
+sc568, log568 = os.path.join(d568, "spyclaude"), os.path.join(d568, "spy.log")
+open(sc568, "w").write("#!/usr/bin/env python3\nimport json, os, sys\nopen(os.environ['SPY568'], 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+                       "print(json.dumps({'type': 'system', 'subtype': 'init', 'session_id': 's', 'model': 'fake'})); print(json.dumps({'type': 'result', 'subtype': 'success', 'result': 'ok'}))\n")
+os.chmod(sc568, 0o755); os.environ["SPY568"] = log568; m568.CLAUDE_BIN = sc568; n568 = [0]
+m568.api = lambda method, path, body=None: {}                  # the test Chamber is shut down by now: nothing here needs an answer from it
+def tools568(extra):
+    n568[0] += 1; m568.ask_claude("general", [], {"id": "d%d" % n568[0], "ts": int(time.time() * 1000), "username": "alice", "text": "@test-bot hello", **extra})
+    a = json.loads(open(log568).read().splitlines()[-1]); i = j = a.index("--tools") + 1
+    while j < len(a) and not a[j].startswith("--"): j += 1
+    return sorted(a[i:j])
+t568 = {k: tools568(v) for k, v in (("team", {}), ("draft", {"_draft": True}), ("agent", {"_peer": True}))}
+check("3.45.0 (T-0568 #1): a draft for an outside request gets only Read, Grep and Glob, like an answer to an agent; a team member's request keeps the operator's tools",
+      t568["draft"] == ["Glob", "Grep", "Read"] and t568["agent"] == ["Glob", "Grep", "Read"] and {"Bash", "Edit", "Write"} <= set(t568["team"]), t568)
+# Codex: write access is the one thing its sandbox profile is told (the machine checks are stood in; the profile call is caught)
+mc568 = load("codex", "", extra={**env193, "CHAMBER_ALLOWED_TOOLS": "Read,Grep,Glob,Edit,Write"}); mc568.api = lambda method, path, body=None: {}
+w568 = []
+class Stop568(Exception): pass
+def prof568(paths, private, can_write, *a, **k): w568.append(can_write); raise Stop568()
+mc568.codex_check = lambda env: None; mc568.codex_off = lambda env: []; mc568.reach_now = lambda: ("attached", [d568], []); mc568.codex_write_home = lambda: None; mc568.codex_profile = prof568
+for extra in ({}, {"_draft": True}, {"_peer": True}):
+    try: mc568.ask_codex("general", [], {"id": "c%d" % len(w568), "ts": int(time.time() * 1000), "username": "alice", "text": "@test-bot hello", **extra})
+    except Stop568: pass
+check("3.45.0 (T-0568 #1): with Codex, a draft and an answer to an agent get no write access; a team member's request keeps it", w568 == [True, False, False], w568)
+# 2. The Terminal allow list
+ms568 = load("ollama", extra={"CHAMBER_SHELL": "on", "CHAMBER_SHELL_DIR": d568, "CHAMBER_SHELL_ALLOW": "uptime, systemctl status"})
+ms568.ask_run = lambda q: ("phone AI got: " + q.strip(), "", 0)     # never the real phone AI, even in a control copy without the #ask check
+rs568 = ms568.ShellRelay(); sent568, ran568 = [], []
+rs568.send = lambda jid, **kw: sent568.append(kw); rs568.execute = lambda jid, cmd: (ran568.append(cmd), ("", "", 0, False))[1]
+ok568 = ["uptime", "uptime -p", "  uptime  ", "systemctl status nginx"]
+no568 = ["uptimex", "uptime; id", "uptime && id", "uptime || id", "uptime | sh", "uptime $(id)", "uptime `id`", "uptime\nid", "uptime\rid", "uptime > /tmp/x",
+         "uptime < /etc/passwd", "uptime \\\nid", "uptime {a,b}", "uptime (id)", "systemctl restart nginx", "systemctl", "id"]
+check("3.45.0 (T-0568 #2): with CHAMBER_SHELL_ALLOW set, a command is allowed only when its first words are exactly an entry's words and it holds no ; & | < > ` $ \\ ( ) { } or control character",
+      all(rs568.allowed(c) for c in ok568) and not any(rs568.allowed(c) for c in no568), ([c for c in ok568 if not rs568.allowed(c)], [c for c in no568 if rs568.allowed(c)]))
+rs568.handle({"id": "j1", "cmd": "uptime; id", "by": "dana"}); r1 = sent568[-1]; rs568.handle({"id": "j2", "cmd": "uptime -p", "by": "dana"})
+check("3.45.0 (T-0568 #2): \"uptime; id\" under CHAMBER_SHELL_ALLOW=uptime is refused (126) and nothing runs; \"uptime -p\" runs",
+      "CHAMBER_SHELL_ALLOW" in (r1.get("refused") or "") and r1.get("code") == 126 and ran568 == ["uptime -p"], (r1, ran568))
+rs568.handle({"id": "j3", "cmd": "#ask what uses the disk", "by": "dana"}); r3 = sent568[-1]
+ms568b = load("ollama", extra={"CHAMBER_SHELL": "on", "CHAMBER_SHELL_DIR": d568, "CHAMBER_SHELL_ALLOW": "uptime,#ask"})
+rs568b = ms568b.ShellRelay(); sent568b = []; rs568b.send = lambda jid, **kw: sent568b.append(kw)
+ms568b.ask_run = lambda q: ("phone AI got: " + q.strip(), "", 0)   # stands in for the phone AI: only whether the question reaches it is tested here
+rs568b.handle({"id": "j4", "cmd": "#ask what uses the disk", "by": "dana"})
+check("3.45.0 (T-0568 #2): with an allow list, #ask (the phone AI, which may run commands) is refused unless the list names it; named, the question reaches the phone AI",
+      "#ask" in (r3.get("refused") or "") and "CHAMBER_SHELL_ALLOW" in (r3.get("refused") or "") and r3.get("code") == 126
+      and not sent568b[-1].get("refused") and sent568b[-1].get("out") == "phone AI got: what uses the disk", (r3, sent568b[-1:]))
+ms568c = load("ollama", extra={"CHAMBER_SHELL": "on", "CHAMBER_SHELL_DIR": d568}); rs568c = ms568c.ShellRelay()
+check("3.45.0 (T-0568 #2): without an allow list nothing changes: the folder is the limit, any command is taken", rs568c.allowed("uptime; id") and rs568c.allowed("anything at all"))
+# 3. Pairing: what the server hands back is checked before it is written
+mp568 = load("ollama")
+bad568 = {"a line break in the address": ("https://c.example\nCHAMBER_SHELL=1", PAIRKEY371), "a space in the address": ("https://c.example x", PAIRKEY371),
+          "plain http to another machine": ("http://c.example", PAIRKEY371), "a key not in Chamber's form": ("https://c.example", "chk_short"),
+          "a line break after the key": ("https://c.example", PAIRKEY371 + "\nCHAMBER_SHELL=1"), "no key": ("https://c.example", None)}
+pp568 = getattr(mp568, "pair_problem", lambda url, token: "")    # 3.44.2 has no such check: then every answer counts as accepted
+why568 = {k: pp568(*v) for k, v in bad568.items()}
+check("3.45.0 (T-0568 #3): pairing takes an https address on one line and a key in Chamber's form, and refuses a line break, a space, plain http to another machine, another key form or no key",
+      pp568("https://chamber.example.com", PAIRKEY371) == "" and all(why568.values()), why568)
+sf568 = os.path.join(d568, "agent.env"); open(sf568, "w").write("CHAMBER_ROOMS=general\n")
+try: mp568.save_settings(sf568, {"CHAMBER_URL": "https://c.example\nCHAMBER_SHELL=1"}); raised568 = False
+except ValueError: raised568 = True
+check("3.45.0 (T-0568 #3): a setting holding a line break is never written: save_settings refuses it and the file stays as it was", raised568 and open(sf568).read() == "CHAMBER_ROOMS=general\n")
+PAIRBAD371[0] = "https://c.example\nCHAMBER_SHELL=1"; ph568 = os.path.join(t371, "pairhome568"); os.makedirs(ph568)
+try: p568 = run371(["--pair", f"http://127.0.0.1:{pport}"], {"HOME": ph568, "XDG_CONFIG_HOME": os.path.join(ph568, ".config")})
+finally: PAIRBAD371[0] = None
+check("3.45.0 (T-0568 #3): --pair against a server that puts a line break and a second setting in the address: refused, exit 1, nothing saved",
+      p568.returncode == 1 and "Pairing refused" in p568.stdout and not os.path.exists(os.path.join(ph568, ".config", "chamber", "agent.env")), (p568.returncode, p568.stdout[-300:]))
+# 4. chamber-cli and chamber-mcp show control characters from the server as text (a fake Chamber sends an escape sequence that sets the clipboard)
+EVIL568 = "hi \x1b]52;c;aGk=\x07 there \x1b[2J \x9b31m \x7f end"; REFUSE568 = [False]
+class Cli568(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _send(self, d, code=200): b = json.dumps(d).encode(); self.send_response(code); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def do_GET(self):
+        if self.path.startswith("/api/search"): self._send({"results": [{"room": "general", "ts": 1_800_000_000_000, "username": "mallory", "text": EVIL568}]})
+        elif self.path.startswith("/api/tickets"): self._send({"tickets": [{"id": "T-0001", "title": "t " + EVIL568, "status": "proposed", "type": "task", "priority": "low", "proposed_by": "mallory", "proposed_at": "2026-12-11", "body": EVIL568, "updates": [{"at": "2026-12-11T00:00", "by": "mallory", "note": EVIL568}]}]})
+        elif self.path.startswith("/api/me/mentions"): self._send({"mentions": [{"message": {"id": "x568", "username": "mallory", "text": EVIL568, "ts": 1_800_000_000_000}, "room": "general"}]})
+        elif self.path.startswith("/api/me") and REFUSE568[0]: self._send({"error": EVIL568}, 401)
+        elif self.path.startswith("/api/me"): self._send({"username": "bot568"})
+        elif self.path.startswith("/api/rooms"): self._send({"error": EVIL568}, 403)
+        else: self.send_response(404); self.end_headers()
+    def do_POST(self): self.rfile.read(int(self.headers.get("Content-Length", 0) or 0)); self._send({"ok": True})
+csrv568 = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Cli568); threading.Thread(target=csrv568.serve_forever, daemon=True).start()
+PUB568 = HERE.parent / "public"; RAW568 = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+def tool568(prog, args):
+    h = tempfile.mkdtemp(prefix="home568-", dir=d568)
+    return subprocess.run([sys.executable, "-I", str(PUB568 / prog), *args], capture_output=True, text=True, timeout=30,
+                          env={"PATH": os.environ.get("PATH", ""), "HOME": h, "XDG_CONFIG_HOME": os.path.join(h, ".config"), "CHAMBER_URL": "http://127.0.0.1:%d" % csrv568.server_address[1], "CHAMBER_TOKEN": "t568"})
+c1, c2 = tool568("chamber-cli.py", ["search", "hi"]), tool568("chamber-cli.py", ["tickets", "show", "T-0001"])
+check("3.45.0 (T-0568 #4): chamber-cli shows a message, a ticket's title, body and notes with each control character as text (ESC prints as \\u001b); nothing raw reaches the terminal",
+      c1.returncode == 0 and c2.returncode == 0 and not RAW568.search(c1.stdout + c2.stdout) and "\\u001b]52;c;aGk=\\u0007" in c1.stdout and c2.stdout.count("\\u001b[2J") == 3 and "\\u009b31m" in c2.stdout,
+      (c1.returncode, c2.returncode, (c1.stdout + c2.stdout + c1.stderr + c2.stderr)[-400:].encode("unicode_escape").decode()))
+c3, c4 = tool568("chamber-mcp.py", ["--listen", "--once", "--wait", "10"]), tool568("chamber-mcp.py", ["--listen", "--once", "--wait", "10", "--json"])
+j568 = None
+try: j568 = json.loads(c4.stdout.strip().splitlines()[-1])
+except (ValueError, IndexError): pass
+check("3.45.0 (T-0568 #4): chamber-mcp --listen prints a mention with control characters as text, and --json carries the very same text without any raw control character in the line",
+      c3.returncode == 0 and not RAW568.search(c3.stdout) and "\\u001b]52;c;aGk=" in c3.stdout and c4.returncode == 0 and not RAW568.search(c4.stdout) and j568 is not None and j568.get("text") == EVIL568,
+      (c3.returncode, c4.returncode, (c3.stdout + c3.stderr + c4.stdout + c4.stderr)[-500:].encode("unicode_escape").decode()))
+c5 = tool568("chamber-cli.py", ["rooms"])
+check("3.45.0 (T-0568 #4): chamber-cli shows a refusal's text from the server with each control character as text too (the error line on stderr)",
+      c5.returncode == 1 and "403" in c5.stderr and "\\u001b]52;c;aGk=" in c5.stderr and not RAW568.search(c5.stderr + c5.stdout), (c5.returncode, (c5.stdout + c5.stderr)[-300:].encode("unicode_escape").decode()))
+REFUSE568[0] = True
+try: c6 = tool568("chamber-mcp.py", ["--listen", "--once", "--wait", "5"])
+finally: REFUSE568[0] = False
+check("3.45.0 (T-0568 #4): chamber-mcp's error lines (here: Chamber refuses the key, with an escape sequence in its reason) show each control character as text",
+      c6.returncode == 2 and "did not accept the key" in c6.stderr and "\\u001b]52;c;aGk=" in c6.stderr and not RAW568.search(c6.stderr + c6.stdout), (c6.returncode, (c6.stdout + c6.stderr)[-300:].encode("unicode_escape").decode()))
+csrv568.shutdown()
+# 5. More sign-in files closed, and GitHub's fine-grained tokens redacted
+m5_568 = load("claude"); home568 = os.path.expanduser("~").lstrip("/"); dr568 = m5_568.deny_rules()
+need568 = [f"Read(//{home568}/{p})" for p in (".git-credentials", ".netrc", ".npmrc", ".docker/**", ".kube/**")]
+GH568 = "github" + "_pat_" + "A1b2C3d4E5" * 8                 # made up, built here
+check("3.45.0 (T-0568 #5): ~/.git-credentials, ~/.netrc, ~/.npmrc, ~/.docker and ~/.kube are closed like ~/.ssh, and a github_pat_ token is redacted",
+      all(r in dr568 for r in need568) and m5_568.redact("token " + GH568 + " end") == "token [redacted secret] end", ([r for r in need568 if r not in dr568], m5_568.redact("token " + GH568 + " end")[:40]))
+GH601 = {k: "gh" + k + "_" + "A1b2C3d4E5" * 4 for k in "pousr"}           # made up, built here: ghp_ gho_ ghu_ ghs_ ghr_
+NOT601 = "ghx_" + "A1b2C3d4E5" * 4                                           # not a GitHub kind
+check("3.47.2 (T-0601): GitHub's other token kinds (gho_, ghu_, ghs_, ghr_) are redacted as ghp_ is, and a word that only looks like one is left",
+      all(m5_568.redact("token " + v + " end") == "token [redacted secret] end" for v in GH601.values()) and m5_568.redact("see " + NOT601) == "see " + NOT601,
+      ([k for k, v in GH601.items() if m5_568.redact("token " + v + " end") != "token [redacted secret] end"], m5_568.redact("see " + NOT601)[:12]))
 psrv.shutdown(); tsrv.shutdown(); load("claude")
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

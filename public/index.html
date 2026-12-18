@@ -81,6 +81,7 @@
   .empty { color: var(--text-dim); font-size: 12px; padding: 14px; text-align: center; border: 1px dashed var(--line); border-radius: var(--r); }
   .empty b { color: var(--text); }
   .dim { color: var(--text-dim); } .small { font-size: 11px; }
+  .ask-item .ask-what { white-space: pre-wrap; }   /* T-0604: keep every space, so an edit of indentation alone shows */
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .skip-link { position: absolute; left: 8px; top: -40px; background: var(--accent); color: var(--accent-ink); padding: 6px 10px; border-radius: var(--r-sm); z-index: 100; font-size: 12px; } .skip-link:focus { top: 8px; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -112,7 +113,7 @@
   .modal-body .updates { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; } .modal-body .update { color: var(--text-dim); font-size: 12px; padding: 4px 0; } .modal-body .update b { color: var(--text); }
   .modal-body .section-title { display: block; color: var(--text-dim); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; margin: 12px 0 6px; }
   .modal .actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; align-items: center; padding: 12px 18px; border-top: 1px solid var(--line); }
-  .modal .actions .note { flex: 1; color: var(--text-dim); font-size: 12px; }
+  .modal .actions .note { flex: 1; color: var(--text-dim); font-size: 12px; } .modal .actions .note.fix-note { flex: 1 0 100%; color: var(--text); }   /* T-0550: who fixes it gets its own line, never a squeezed column */
   .aw-step { padding: 10px 0; border-top: 1px solid var(--line); font-size: 13px; } .aw-step:first-of-type { border-top: 0; } .aw-opt { display: block; margin: 6px 0 0 2px; } .aw-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; } .aw-grid label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--text-dim); } .aw-grid input, .aw-grid select { font-size: 14px; }
   .aw-cmd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r); padding: 8px 10px; margin: 6px 0; } .aw-row { display: flex; gap: 10px; align-items: center; margin-top: 6px; flex-wrap: wrap; } .aw-rules ul { margin: 6px 0 0 18px; padding: 0; } .aw-rules li { margin: 4px 0; }
   @media (max-width: 640px) { .aw-grid { grid-template-columns: 1fr; } }  /* T-0148 */
@@ -369,7 +370,9 @@
   .rv-pasted { margin-top: 8px; flex-shrink: 0; } .rv-pasted > summary { cursor: pointer; font-size: 12px; color: var(--text-dim); padding: 4px 2px; } .rv-pasted .toolbar { margin: 6px 0; flex-wrap: wrap; gap: 8px; }
   .rv-old { height: 30vh; flex: none; }
   .ck-name { font-size: 15px; color: var(--text); margin-bottom: 4px; overflow-wrap: anywhere; } .ck-text { max-height: 30vh; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--r); padding: 8px 10px; background: var(--bg); }
-  .ck-state { margin-top: 10px; font-size: 13px; color: var(--text); } .ck-state:empty { display: none; } #ck-reason { width: 100%; box-sizing: border-box; background: var(--bg); color: var(--text); border: 1px solid var(--line-strong); border-radius: var(--r); padding: 8px 10px; font: inherit; font-size: 13px; }
+  .ck-state { margin-top: 10px; font-size: 13px; color: var(--text); } .ck-state:empty { display: none; }
+  .ck-fix { border: 0; margin: 10px 0 0; padding: 0; min-width: 0; } .ck-fix label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0; font-size: 13px; }
+  .ck-fix select { max-width: 100%; min-width: 0; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; font: inherit; }   /* T-0550 */ #ck-reason { width: 100%; box-sizing: border-box; background: var(--bg); color: var(--text); border: 1px solid var(--line-strong); border-radius: var(--r); padding: 8px 10px; font: inherit; font-size: 13px; }
   #check-modal .modal-head { gap: 10px; } #check-modal .modal-head .close-x { margin-left: auto; }
   @media (max-width: 760px) {                                                  /* on a phone the whole tab scrolls and To check gets room first */
     #reviews-view .rv-bar > .dim.small { display: none; }   /* T-0309: on a phone the bar stays at the top, so it holds only the find box and Check next */
@@ -535,6 +538,7 @@
   .sidebar li.sec .cnt { color: var(--text-faint); } .sidebar li.sec.has-unread .cnt::after { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-left: 6px; vertical-align: middle; }
   .sidebar li .star { all: unset; cursor: pointer; color: var(--text-faint); font-size: 12px; line-height: 1; padding: 0 2px; display: none; } .sidebar li:hover .star, .sidebar li:focus-within .star, .sidebar li .star.on { display: inline-block; } .sidebar li .star.on { color: var(--warn); }
   .sidebar li.dragging { opacity: .5; } .sidebar li.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+  #ws-switch-wrap { padding: 12px 10px 2px; } #ws-switch-wrap label { display: block; color: var(--text-dim); font-size: 10px; letter-spacing: .12em; text-transform: uppercase; padding: 0 2px 6px; } #ws-switch { width: 100%; }   /* T-0545 part 3; the height is the one every select has (a fixed 32px cut the name off) */
   #room-filter { display: none; margin: 0 10px 6px; width: calc(100% - 20px); height: 28px; padding: 0 10px; font-size: 12px; } #room-filter.show { display: block; }
   .skel { height: 14px; border-radius: 4px; background: linear-gradient(90deg, var(--surface-2) 25%, var(--surface-3) 50%, var(--surface-2) 75%); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; margin: 10px 0 10px 38px; } .skel.w1 { width: 55%; } .skel.w2 { width: 80%; } .skel.w3 { width: 40%; }
   @keyframes shimmer { to { background-position: -200% 0; } }
@@ -742,6 +746,10 @@ header { height: calc(50px + var(--sa-t)); padding-top: var(--sa-t); }
 <div id="chat-view" class="view active" role="tabpanel">
   <div id="backdrop" onclick="closeSidebar()"></div>
   <aside class="sidebar" aria-label="Rooms and people">
+    <div id="ws-switch-wrap" hidden><!-- T-0545 part 3: only for a person in more than one workspace; each device keeps its own choice -->
+      <label for="ws-switch">Workspace</label>
+      <select id="ws-switch" onchange="openWorkspace(this.value)"></select>
+    </div>
     <h3 id="rooms-h">Rooms <button class="btn btn-ghost btn-sm btn-icon" id="new-room-btn" title="New room" aria-label="New room" onclick="toggleNewRoom()">+</button></h3>
     <form id="new-room" onsubmit="event.preventDefault();createRoom()">
       <input id="nr-name" maxlength="32" placeholder="Room name" aria-label="Room name" autocomplete="off">
@@ -1022,7 +1030,12 @@ header { height: calc(50px + var(--sa-t)); padding-top: var(--sa-t); }
       <span class="section-title">What was done</span><div class="body ck-text" id="ck-done"></div>
       <div class="dim small" style="margin-top:8px"><a href="#" onclick="event.preventDefault();ckOpenTicket()">Open the full ticket</a> for every step, the run log and files.</div>
       <div id="ck-state" class="ck-state"></div>
-      <div id="ck-back" hidden><label for="ck-reason" class="section-title">What is wrong or missing?</label><textarea id="ck-reason" rows="3" maxlength="4000" placeholder="Say it the way you would tell a person. It becomes a follow-up ticket for whoever did the work."></textarea>
+      <div id="ck-back" hidden><label for="ck-reason" class="section-title">What is wrong or missing?</label><textarea id="ck-reason" rows="3" maxlength="4000" placeholder="Say it the way you would tell a person. It becomes a follow-up ticket."></textarea>
+        <fieldset id="ck-fix" class="ck-fix"><legend class="section-title">Who fixes it?</legend>   <!-- T-0550 -->
+          <label><input type="radio" name="ck-who" value="same" checked> <span id="ck-same-label">The one who did the work</span></label>
+          <label><input type="radio" name="ck-who" value="agent" id="ck-who-agent"> Another agent <select id="ck-agent" aria-label="Which agent fixes it" onchange="ckPick('agent')"></select></label>
+          <label><input type="radio" name="ck-who" value="person" id="ck-who-person"> A person on the team <select id="ck-person" aria-label="Which person fixes it" onchange="ckPick('person')"></select></label>
+          <div class="dim small">Only the one you pick can take the follow-up. A person who fixes it never approves or checks their own fix: someone else does.</div></fieldset>
         <label class="dim small" style="display:block;margin-top:6px"><input type="checkbox" id="ck-start" checked> Start the follow-up right away (approve it)</label></div>
       <div id="ck-error" class="err"></div>
       <div class="actions ck-go" id="ck-actions"></div>   <!-- T-0309: after the close note and the checks, inside the opened ticket -->
@@ -1462,6 +1475,7 @@ async function checkLocked() {                                                 /
       document.getElementById('tab-billing').hidden = false; if (location.hash === '#billing') setTimeout(() => switchView('billing'), 0); }
     if (['owner', 'admin'].includes(currentWsRole)) { document.getElementById('menu-start').hidden = false; startRefresh(); }   // T-0160
     if (currentWsRole === 'owner') { document.getElementById('menu-terminal').hidden = false; document.getElementById('tab-terminal').hidden = false; }   // [changed] T-0108: braces -- without them the tab was revealed to every member, not just the owner
+    renderWsSwitch(me.workspaces);                                             // T-0545 part 3
     myPrefs = me.prefs || {}; updatePlainState();                                // T-0072                                              // T-0047
     enterChamber(me.username, me.role);
     showBilling(me.billing);                                                // T-0028
@@ -2154,7 +2168,8 @@ function ageStr(iso) {
 function ticketTagList(t) { return Array.isArray(t.tags) ? t.tags : Array.from(String(t.title || '').matchAll(/\[([A-Za-z][\w-]*)\]/g)).map(m => m[1].toLowerCase()); }
 function forOf(t) { return t.for === 'human' || t.for === 'agent' ? t.for : (ticketTagList(t).includes('agent') ? 'agent' : ticketTagList(t).includes('human') ? 'human' : null); }   // T-0155
 function shownTitle(t) { const s = String(t.title || '').replace(/\[(human|agent|request)\]\s*/ig, '').trim(); return s || String(t.title || ''); }   // T-0339: the who-does-it tag is the one source
-function forBadge(t) { const f = forOf(t); const label = f === 'human' ? 'PERSON' : f === 'agent' ? 'AGENT' : 'Not assigned'; const title = f === 'human' ? 'A person does this; agents never see or claim it' : f === 'agent' ? 'An AI worker may pick this up once approved' : 'Not set yet: open the ticket and choose a person or an agent'; return `<span class="forb forb-${f || 'unset'}" title="${title}">${label}</span>`; }
+function forBadge(t) { if (t.fixer) return `<span class="forb forb-${forOf(t) || 'unset'}" title="Only ${escA(t.fixer)} takes this fix (sent back after a check)">${forOf(t) === 'human' ? 'PERSON' : 'AGENT'}: ${esc(t.fixer)}</span>`;   // T-0550
+  const f = forOf(t); const label = f === 'human' ? 'PERSON' : f === 'agent' ? 'AGENT' : 'Not assigned'; const title = f === 'human' ? 'A person does this; agents never see or claim it' : f === 'agent' ? 'An AI worker may pick this up once approved' : 'Not set yet: open the ticket and choose a person or an agent'; return `<span class="forb forb-${f || 'unset'}" title="${title}">${label}</span>`; }
 function tagChips(t, inline) { const tg = ticketTagList(t).filter(x => x !== 'human' && x !== 'agent'); if (!tg.length) return ''; const chips = tg.map(x => `<span class="pill tag tag-${esc(x)}" title="${x === 'human' ? 'Only a person does this; agents never see or claim it' : x === 'agent' ? 'A worker may take this' : ''}">${esc(x)}</span>`).join(''); return inline ? ' ' + chips : `<div class="tags">${chips}</div>`; }
 function ticketCardHtml(t) {
   return `
@@ -2172,8 +2187,8 @@ function ticketCardHtml(t) {
 
 let ticketForFilter = ''; try { ticketForFilter = localStorage.getItem('ticketForFilter') || ''; } catch {}   // T-0155: All / People / Agents
 function setForFilter(v) { ticketForFilter = v; try { localStorage.setItem('ticketForFilter', v); } catch {} for (const b of document.querySelectorAll('#ticket-for-filter button')) b.classList.toggle('active', b.dataset.for === v); renderTickets(); }
-async function ticketSetFor(id, v) {   // T-0155: a person flips who does it (proposed/approved only; the CLI enforces)
-  const r = await fetch(`${API}/api/tickets/${id}/for`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: currentUser, for: v }) });
+async function ticketSetFor(id, v, extra) {   // T-0155: a person flips who does it (proposed/approved only; the CLI enforces); T-0550: extra = { anyone: true }
+  const r = await fetch(`${API}/api/tickets/${id}/for`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: currentUser, for: v, ...(extra || {}) }) });
   const d = await r.json().catch(() => ({})); if (!r.ok) { toast(d.error || 'Could not change who does it', 'err'); return; }
   toast(d.message || 'Changed'); try { await loadTickets(); } catch {} openTicketModal(id);
 }
@@ -2211,6 +2226,12 @@ function renderTickets() {
   else { badge.style.display = 'none'; }
 }
 
+function fixerNote(t) {   // T-0550: the one named sees that it is theirs; anyone else sees the name and may open it to anyone again (the one named may not: they would then approve their own fix)
+  if (!t.fixer) return '';
+  if (isFixer(t)) return `<span class="note fix-note">For you to fix: only you can take it. Someone else approves it, checks it, and can change who fixes it.</span>`;
+  return `<span class="note fix-note">For ${esc(t.fixer)} to fix: only ${esc(t.fixer)} can take it.</span><button onclick="ticketSetFor('${escJ(t.id)}','${forOf(t) === 'human' ? 'human' : 'agent'}',{anyone:true})" title="Any ${forOf(t) === 'human' ? 'person' : 'agent'} may take it then">Let anyone take it</button>`;
+}
+const isFixer = t => !!t.fixer && String(t.fixer).toLowerCase() === String(currentUser || '').toLowerCase();
 function forFlipBtn(t) { const f = forOf(t); const to = f === 'agent' ? 'human' : 'agent'; return `<button onclick="ticketSetFor('${escJ(t.id)}','${to}')" title="${f ? 'Change who does this ticket' : 'Not set yet: choose who does this'}">${f ? (to === 'human' ? 'For a person instead' : 'For an agent instead') : 'Who does this?'}</button>`; }   // T-0155
 function openTicketModal(id) {
   const t = ticketsCache.find(x => x.id === id);
@@ -2279,9 +2300,9 @@ function openTicketModal(id) {
     if (currentRole === 'human' && window.meCanApprove === false) html = `<span class="note">The owner's approval rules do not let you approve here.</span>` + html;
     else if (currentRole === 'human') {
       // Humans additionally get approve/reject on a proposed ticket.
-      html += forFlipBtn(t) + `
+      html += isFixer(t) ? `<span class="note fix-note">You fix this one, so someone else approves or rejects it and can change who fixes it.</span>` : fixerNote(t) + forFlipBtn(t) + `
       <button class="danger" onclick="ticketReject('${escJ(t.id)}')">Reject</button>
-      <button class="primary" onclick="ticketAction('${escJ(t.id)}','approve')">Approve</button>`;
+      <button class="primary" onclick="ticketAction('${escJ(t.id)}','approve')">Approve</button>`;   // T-0550; T-0553: the one named neither approves nor rejects it
       if (t.hasDiff && !t.changes) html += `<button onclick="askForChanges('${escJ(t.id)}')">Ask for changes</button>`;   // T-0189
       if (t.changes) html += `<button onclick="withdrawChanges('${escJ(t.id)}')">Withdraw request</button>`;
       if (t.hasDiff && currentWsRole !== 'viewer') html += `<button onclick="setReviewer('${escJ(t.id)}')">${t.reviewer ? 'Change reviewer' : 'Name a reviewer'}</button>`;
@@ -2290,8 +2311,8 @@ function openTicketModal(id) {
     }
     actions.innerHTML = html;
   } else if (t.status === 'approved') {
-    actions.innerHTML = (currentRole === 'human' ? forFlipBtn(t) + (mayManageTicket(t.proposed_by) ? `<button class="danger" onclick="ticketAction('${escJ(t.id)}','cancel')">Cancel</button>` : '') : '') +   // T-0143; T-0155 flip; T-0262 cancel: proposer, owner, admin
-      `<button class="primary" onclick="ticketAction('${escJ(t.id)}','claim')">Claim</button>`;
+    actions.innerHTML = (currentRole === 'human' ? fixerNote(t) + (isFixer(t) ? '' : forFlipBtn(t)) + (mayManageTicket(t.proposed_by) ? `<button class="danger" onclick="ticketAction('${escJ(t.id)}','cancel')">Cancel</button>` : '') : '') +   // T-0143; T-0155 flip; T-0262 cancel: proposer, owner, admin
+      (t.fixer && !isFixer(t) ? '' : `<button class="primary" onclick="ticketAction('${escJ(t.id)}','claim')">Claim</button>`);   // T-0550: only the one named takes a fix
   } else if (t.status === 'in_progress') {
     actions.innerHTML = (currentRole === 'human' ? (mayManageTicket(t.proposed_by) ? `
       <button class="danger" onclick="ticketAction('${escJ(t.id)}','cancel')">Cancel</button>` : '') + (mayManageTicket(t.assignee) ? `
@@ -2478,6 +2499,25 @@ function closeTicketModal() {
   document.getElementById('ticket-modal').classList.remove('show');
 }
 
+// T-0545 part 3: one person in several workspaces. Each device works in one at a time; switching asks the server (it checks the
+// membership) and then loads the app again, so rooms, people, rules and the live connection all belong to the new one.
+function renderWsSwitch(list) {
+  const wrap = document.getElementById('ws-switch-wrap'), sel = document.getElementById('ws-switch');
+  if (!wrap || !sel) return;
+  if (!Array.isArray(list) || list.length < 2) { wrap.hidden = true; return; }
+  sel.innerHTML = '';
+  for (const w of list) { const o = document.createElement('option'); o.value = w.id; o.textContent = w.role === 'owner' ? `${w.name} (yours)` : w.name; o.selected = !!w.open; sel.appendChild(o); }
+  wrap.hidden = false;
+}
+async function openWorkspace(id) {
+  const sel = document.getElementById('ws-switch'); sel.disabled = true;
+  try {
+    const r = await fetch(`${API}/account/open-workspace`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ws: id }) });
+    if (r.ok) { location.href = '/app'; return; }
+    const j = await r.json().catch(() => ({})); toast(j.error || 'That workspace could not be opened.', 'err');
+  } catch { toast('That workspace could not be opened. Check the connection and try again.', 'err'); }
+  sel.disabled = false; fetch(`${API}/api/me`).then(x => x.json()).then(m => renderWsSwitch(m.workspaces)).catch(() => {});
+}
 // T-0022: visible feedback for actions. toast() replaces alert(); withBusy() disables the clicked button and shows a spinner.
 function toast(text, kind = 'ok') {
   let t = document.getElementById('toast');
@@ -2844,6 +2884,11 @@ async function askLate(id, what) {                                           // 
   } catch { toast('Network error: nothing was sent.', 'err'); }
   loadAsks();
 }
+// T-0634: a command's question names its other fields in a fixed parenthesis before the command ("run this command (in the
+// background): ..."); Chamber builds those words itself, so they hold only small letters, digits, spaces and semicolons. The bar
+// shows them after "run this command" and the command alone in its block (a timed-out one shows the whole question there).
+function bashSplit(s) { s = String(s || ''); const m = /^run this command(?: \(([a-z0-9 ;]+)\))?: /.exec(s); return m ? { words: m[1] || '', command: s.slice(m[0].length) } : { words: '', command: s }; }
+function bashWords(a) { const w = bashSplit(a.summary).words; return w ? ` (${esc(w)})` : ''; }
 function askLateHtml() {
   if (currentRole !== 'human') return '';
   const late = asksCache.filter(a => a.status === 'expired' && a.canAgain);
@@ -2859,9 +2904,9 @@ function renderAsks() {
   bar.hidden = !list.length && !lateHtml;
   setTimeout(() => { askSeen(); placeJump(); }, 0);
   bar.innerHTML = lateHtml + list.map(a => `<div class="ask-item" data-ask="${esc(a.id)}">
-    <div><b>${esc(a.agent)}</b>${a.ticket ? ` (working on <a href="#" onclick="openTicketModal('${escJ(a.ticket)}');return false">${esc(a.ticket)}</a>)` : ''} asks to ${a.tool === 'Bash' ? 'run this command:' : esc(a.summary)}</div>${a.tool === 'Bash' ? `<pre>${esc(a.summary.replace(/^run this command: /, ''))}</pre>` : ''}
-    <div class="ask-btns">${a.canAnswer ? `<button class="btn btn-primary btn-sm" type="button" onclick="answerAsk('${escJ(a.id)}','allow')">Allow once</button>${a.canJob ? `<button class="btn btn-sm" type="button" title="Exactly this may run again without asking until this job ends, 30 minutes at most" onclick="answerAsk('${escJ(a.id)}','allow','job')">Allow for this job</button>` : ''}<button class="btn btn-sm" type="button" onclick="answerAsk('${escJ(a.id)}','deny')">Deny</button>` : '<span class="dim small">Waiting for someone who may approve.</span>'}
-    <span class="dim small">${esc(a.id)} · no answer in <span data-left="${esc(a.id)}">${askLeft(a)}</span> means no</span></div>${a.standingMiss ? `<div class="dim small ask-hint">Asked because ${esc(a.standingMiss)}.</div>` : ''}${a.canJob && a.canAnswer ? '<div class="dim small ask-hint">Allow for this job: exactly this may run again without asking until the job ends, 30 minutes at most. If it runs files the agent can change (tests, scripts), you are trusting those changes too.</div>' : ''}</div>`).join('');
+    <div><b>${esc(a.agent)}</b>${a.ticket ? ` (working on <a href="#" onclick="openTicketModal('${escJ(a.ticket)}');return false">${esc(a.ticket)}</a>)` : ''} asks to ${a.tool === 'Bash' ? `run this command${bashWords(a)}:` : `<span class="ask-what">${esc(a.summary)}</span>`}</div>${a.tool === 'Bash' ? `<pre>${esc(bashSplit(a.summary).command)}</pre>${a.coded ? '<div class="dim small ask-hint ask-coded">Some characters of this command are written as codes (\\u and four letters or digits) because they are hidden or not plain text. Hidden characters can make a command look different from what it runs; if you did not expect them, deny it.</div>' : ''}` : ''}
+    <div class="ask-btns">${a.canAnswer ? `${a.cut ? '' : `<button class="btn btn-primary btn-sm" type="button" onclick="answerAsk('${escJ(a.id)}','allow')">Allow once</button>`}${a.canJob && !a.cut ? `<button class="btn btn-sm" type="button" title="Exactly this may run again without asking until this job ends, 30 minutes at most" onclick="answerAsk('${escJ(a.id)}','allow','job')">Allow for this job</button>` : ''}<button class="btn btn-sm" type="button" onclick="answerAsk('${escJ(a.id)}','deny')">Deny</button>` : '<span class="dim small">Waiting for someone who may approve.</span>'}
+    <span class="dim small">${esc(a.id)} · no answer in <span data-left="${esc(a.id)}">${askLeft(a)}</span> means no</span></div>${a.standingMiss ? `<div class="dim small ask-hint">Asked because ${esc(a.standingMiss)}.</div>` : ''}${a.cut ? '<div class="dim small ask-hint ask-cut">This question was cut on the way here, so not all of it is shown and it cannot be allowed. Deny it, and ask the agent for smaller steps.</div>' : ''}${a.canJob && a.canAnswer && !a.cut ? '<div class="dim small ask-hint">Allow for this job: exactly this may run again without asking until the job ends, 30 minutes at most. If it runs files the agent can change (tests, scripts), you are trusting those changes too.</div>' : ''}</div>`).join('');
 }
 // ── T-0207: the agent's draft on a request ──
 async function sendClientQuestion(id, fromDraft) {                               // T-0216: a person sends one question to the requester (their own words, or the agent's drafted question)
@@ -3114,7 +3159,7 @@ const ckCan = () => window.meCanApprove !== false;
 function checkQueue() { return ticketsCache.filter(t => t.status === 'done' && !t.check && t.closed_by !== currentUser).sort((a, b) => (String(a.closed_at) < String(b.closed_at) ? -1 : 1)); }
 function checkCardHtml(t) {
   const c = t.check, f = c && c.followup ? ticketsCache.find(x => x.id === c.followup) : null;
-  const line = !c ? `done ${ageStr(t.closed_at)} · ${esc(t.closed_by || '?')}` : c.state === 'back' ? `sent back ${ageStr(c.at)} · ${esc(c.by)}${c.followup ? ` · ${esc(c.followup)}${f ? ' ' + esc(f.status.replace('_', ' ')) : ''}` : ''}` : `checked ${ageStr(c.at)} · ${esc(c.by)}${c.bulk ? ' · start fresh' : ''}`;
+  const line = !c ? `done ${ageStr(t.closed_at)} · ${esc(t.closed_by || '?')}` : c.state === 'back' ? `sent back ${ageStr(c.at)} · ${esc(c.by)}${c.followup ? ` · ${esc(c.followup)}${f ? ' ' + esc(f.status.replace('_', ' ')) : ''}${c.fixer ? ' · for ' + esc(c.fixer) : ''}` : ''}` : `checked ${ageStr(c.at)} · ${esc(c.by)}${c.bulk ? ' · start fresh' : ''}`;
   // T-0309: the same facts as the card on the Tickets tab (number, title, who does it, tags, priority, type, who asked, status), then where its check stands
   return `<div class="review-card check-card" data-check="${escA(t.id)}" onclick="openCheck('${escJ(t.id)}')"><div class="id">${esc(t.id)}</div><div class="title">${esc(shownTitle(t))}</div>${forBadge(t)}${tagChips(t)}<div class="meta"><span class="pri-${esc(t.priority)}">● ${esc(t.priority)}</span><span>${esc(t.type)}</span><span>asked by ${esc(t.proposed_by || '?')}</span><span class="rv-st">status: ${esc(String(t.status || '').replace('_', ' '))}</span></div><div class="meta"><span>${line}</span></div></div>`;
 }
@@ -3158,7 +3203,7 @@ function openCheck(id, line) {
   const state = document.getElementById('ck-state'), act = document.getElementById('ck-actions'), f = c && c.followup ? ticketsCache.find(x => x.id === c.followup) : null;
   let s = '', b = '';
   if (t.status !== 'done') s = `This ticket is not finished yet (${esc(t.status.replace('_', ' '))}), so there is nothing to check.`;
-  else if (c && c.state === 'back') s = `<b>Sent back</b> by ${esc(c.by)} ${ageStr(c.at)}: ${esc(c.note)}${c.followup ? ` The follow-up is <a href="#" onclick="event.preventDefault();openCheck('${escJ(c.followup)}')">${esc(c.followup)}</a>${f ? ` (${esc(f.status.replace('_', ' '))})` : ''}.` : ''}`;
+  else if (c && c.state === 'back') s = `<b>Sent back</b> by ${esc(c.by)} ${ageStr(c.at)}: ${esc(c.note)}${c.followup ? ` The follow-up is <a href="#" onclick="event.preventDefault();openCheck('${escJ(c.followup)}')">${esc(c.followup)}</a>${f ? ` (${esc(f.status.replace('_', ' '))})` : ''}${c.fixer ? `, for ${esc(c.fixer)} to fix` : ''}.` : ''}`;   // T-0550
   else if (c) { s = `<b>Checked</b> by ${esc(c.by)} ${ageStr(c.at)}${c.bulk ? ', marked without looking (start fresh)' : ''}${c.note ? ': ' + esc(c.note) : ''}.`; if (ckCan()) b = `<button onclick="checkSend('undo')">Take the check back</button>`; }
   else if (t.closed_by === currentUser) s = 'You finished this one yourself, so it needs no check from you.';
   else if (!ckCan()) s = 'Only people who may approve tickets here can check finished work.';
@@ -3171,7 +3216,23 @@ function openCheck(id, line) {
 }
 function closeCheck() { document.getElementById('check-modal').classList.remove('show'); checkId = null; checkLine = false; }
 function ckOpenTicket() { const id = checkId; closeCheck(); openTicketModal(id); }
+// T-0550: who fixes what is sent back. The one who did the work is the default; another agent or a person on the team can be picked instead.
+// Names come from who is in this workspace (presence); the reviewer is never offered (they would approve and check their own fix), nor the
+// names Chamber itself posts as. The server checks the choice again.
+const CK_SYSTEM_NAMES = ['chamber-reminder', 'github-issues'];
+function ckFixChoices(t) {
+  const lc = s => String(s || '').toLowerCase(), me = lc(currentUser), doer = t ? t.closed_by || t.assignee || '' : '', here = presenceCache.find(p => lc(p.username) === lc(doer));
+  const opt = (sel, names, none) => { sel.innerHTML = names.length ? names.map(n => `<option value="${escA(n)}">${esc(n)}</option>`).join('') : `<option value="">${none}</option>`; sel.disabled = !names.length; return names.length; };
+  const agents = presenceCache.filter(p => p.role === 'ai' && !CK_SYSTEM_NAMES.includes(lc(p.username)) && lc(p.username) !== lc(doer)).map(p => p.username).sort();
+  const people = presenceCache.filter(p => p.role === 'human' && p.takesTickets !== false && lc(p.username) !== me && lc(p.username) !== lc(doer)).map(p => p.username).sort();
+  document.getElementById('ck-same-label').textContent = doer && lc(doer) === me ? 'Whoever picks it up (not you: you did the work)' : here && here.takesTickets !== false ? `${doer}, who did the work` : here && here.takesTickets === false ? `Whoever picks it up (${doer} cannot take tickets now)` : doer ? `Whoever picks it up (${doer} is not here any more)` : 'Whoever picks it up';
+  document.getElementById('ck-who-agent').disabled = !opt(document.getElementById('ck-agent'), agents, 'no other agent here');
+  document.getElementById('ck-who-person').disabled = !opt(document.getElementById('ck-person'), people, 'nobody else here');
+  document.querySelector('input[name="ck-who"][value="same"]').checked = true;
+}
+function ckPick(who) { const r = document.querySelector(`input[name="ck-who"][value="${who}"]`); if (r && !r.disabled) r.checked = true; }
 function checkBack() {
+  ckFixChoices(ticketsCache.find(x => x.id === checkId));
   document.getElementById('ck-back').hidden = false; document.getElementById('ck-reason').focus();
   document.getElementById('ck-actions').innerHTML = `<button onclick="openCheck('${escJ(checkId)}', ${checkLine})">Cancel</button><button class="primary" id="ck-send" onclick="checkSend(false)">Send it back</button>`;
 }
@@ -3184,16 +3245,19 @@ function checkNext() {
 async function checkSend(what) {
   const id = checkId, line = checkLine, err = document.getElementById('ck-error'), note = what === false ? document.getElementById('ck-reason').value.trim() : '';
   if (what === false && note.length < 5) { err.textContent = 'Say what is wrong or missing, so whoever takes the follow-up knows what to do.'; return; }
+  const who = what === false ? ((document.querySelector('input[name="ck-who"]:checked') || {}).value || 'same') : null;   // T-0550
+  const fix = who && who !== 'same' ? { who, name: document.getElementById(who === 'agent' ? 'ck-agent' : 'ck-person').value } : { who: 'same' };
+  if (who && who !== 'same' && !fix.name) { err.textContent = 'Pick who fixes it, or leave it with the one who did the work.'; return; }
   const post = (path, body) => fetch(`${API}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const busy = on => document.querySelectorAll('#ck-actions button').forEach(b => { b.disabled = on; });   // one tap, one answer
   err.textContent = ''; busy(true);
   try {
-    const r = await post(`/api/tickets/${id}/check`, what === 'undo' ? { undo: true } : { ok: what, note }), d = await r.json().catch(() => ({}));
+    const r = await post(`/api/tickets/${id}/check`, what === 'undo' ? { undo: true } : what === false ? { ok: false, note, fix } : { ok: what, note }), d = await r.json().catch(() => ({}));
     if (!r.ok) { err.textContent = d.error || 'That did not work'; busy(false); return; }
     if (what === false && d.followup && document.getElementById('ck-start').checked) {
       const a = await post(`/api/tickets/${d.followup}/approve`, { by: currentUser }), ad = a.ok ? {} : await a.json().catch(() => ({}));
-      toast(a.ok ? `${id} sent back. ${d.followup} is approved and ready to be picked up.` : `${id} sent back. ${d.followup} waits for approval: ${ad.error || 'it could not be approved from here'}`);
-    } else toast(what === true ? `${id} checked ✓` : what === 'undo' ? `${id} is back in To check` : `${id} sent back. ${d.followup} waits for approval.`);
+      toast(a.ok ? `${id} sent back. ${d.followup} is approved${d.fixer ? `: only ${d.fixer} can take it.` : ' and ready to be picked up.'}` : `${id} sent back. ${d.followup} waits for approval: ${ad.error || 'it could not be approved from here'}`);
+    } else toast(what === true ? `${id} checked ✓` : what === 'undo' ? `${id} is back in To check` : `${id} sent back. ${d.followup} waits for approval${d.fixer ? ` (for ${d.fixer} to fix)` : ''}.`);
     await loadTickets();
     if (line && what !== 'undo') checkNext(); else closeCheck();
   } catch (e) { err.textContent = 'That did not work: ' + e.message; busy(false); }
@@ -3230,10 +3294,10 @@ function renderBillingTab() {
     if (d.founding) h += `<p class="dim small">Founding price, number ${d.founding.n} of the first 100: you keep ${esc(d.founding.label || 'this price')} for as long as you stay subscribed.</p>`;
     h += `<p class="dim small">${d.builders.n} of ${d.plan === 'company' ? d.builders.company : d.builders.team} builder seats used. Approvers, viewers and requesters use no seat.${d.isOwner ? '' : ` It is paid with ${esc(d.owner)}'s card, so only ${esc(d.owner)} can change the plan or the storage.`}</p>`;
   } else {
-    h += `<p>${d.comp ? `<span id="bl-comp">${name(d.comp.plan)} plan, free as a tester until ${new Date(d.comp.until).toLocaleDateString(undefined, { timeZone: 'UTC' })}. Nothing is charged. Afterwards nothing is deleted.</span>` : d.trial ? `Free trial${d.trialEndsAt ? ` until ${new Date(d.trialEndsAt).toLocaleDateString()}` : ''}: everything included.` : d.free ? 'Free plan: up to 3 people, no file storage.' : 'No plan yet.'}</p>`;
+    h += `<p>${d.comp ? `<span id="bl-comp">${d.comp.forever ? `${name(d.comp.plan)} plan, free with no end date, given by the site operator. Nothing is charged and no card is needed.` : `${name(d.comp.plan)} plan, free as a tester until ${new Date(d.comp.until).toLocaleDateString(undefined, { timeZone: 'UTC' })}. Nothing is charged. Afterwards nothing is deleted.`}</span>` : d.trial ? `Free trial${d.trialEndsAt ? ` until ${new Date(d.trialEndsAt).toLocaleDateString()}` : ''}: everything included.` : d.free ? 'Free plan: up to 3 people, no file storage.' : 'No plan yet.'}</p>`;
     if (d.canSubscribe) h += `<div class="bl-pick" role="radiogroup" aria-label="Pay monthly or yearly"><label><input type="radio" name="bl-sub-iv" value="month" checked> Monthly</label><label><input type="radio" name="bl-sub-iv" value="year"> Yearly (${yn})</label></div>`
       + `<div class="bl-row">${['team', 'company'].filter(p => pl[p]).map(p => `<button class="btn${p === 'team' ? ' btn-primary' : ''}" data-bl-sub="${p}"><span>${name(p)}: <span data-bl-iv="${p}">${esc(pl[p].month || pl[p].label)}</span>, up to ${pl[p].builders} builders</span></button>`).join('')}</div>`;
-    else h += `<p class="dim small">Only the owner, ${esc(d.owner)}, can subscribe: it is their card.</p>`;
+    else if (!d.comp?.forever) h += `<p class="dim small">Only the owner, ${esc(d.owner)}, can subscribe: it is their card.</p>`;   // T-0555: nothing to subscribe to
   }
   h += '</div>';
   if (d.canChange) h += `<div class="bl-card" id="bl-change"><h3>Change the plan</h3>`
@@ -3631,7 +3695,7 @@ function actEventHtml(e) {
     case 'ticket_closed':    text = `<b>${esc(e.actor || 'someone')}</b> finished <span class="ref">${esc(e.ref)}</span>${took ? ` <span class="ref">(${took} from request to done)</span>` : ''}`; break;
     case 'task_done':        text = `<b>${esc(e.actor || 'someone')}</b> ticked off a task: <span class="ref">${esc(e.title || '')}</span>`; break;
     case 'ticket_checked':   text = `<b>${esc(e.actor || 'someone')}</b> checked <span class="ref">${esc(e.ref)}</span>: looks good`; break;
-    case 'ticket_sent_back': text = `<b>${esc(e.actor || 'someone')}</b> sent <span class="ref">${esc(e.ref)}</span> back — ${esc(e.meta?.reason || '')}${e.meta?.followup ? ` <span class="ref">(follow-up ${esc(e.meta.followup)})</span>` : ''}`; break;
+    case 'ticket_sent_back': text = `<b>${esc(e.actor || 'someone')}</b> sent <span class="ref">${esc(e.ref)}</span> back — ${esc(e.meta?.reason || '')}${e.meta?.followup ? ` <span class="ref">(follow-up ${esc(e.meta.followup)}${e.meta.fixer ? ', for ' + esc(e.meta.fixer) + ' to fix' : ''})</span>` : ''}`; break;   // T-0550
     case 'review_submitted': text = `<b>${esc(e.actor)}</b> submitted review <span class="ref">${esc(e.ref)}</span> (${e.meta?.files} file${e.meta?.files === 1 ? '' : 's'}${e.meta?.ticket ? ', ' + esc(e.meta.ticket) : ''})`; break;
     case 'review_approved':  text = `<b>${esc(e.actor)}</b> approved review <span class="ref">${esc(e.ref)}</span>`; break;
     case 'review_rejected':  text = `<b>${esc(e.actor)}</b> rejected review <span class="ref">${esc(e.ref)}</span> — ${esc(e.meta?.reason || '')}`; break;
@@ -4845,11 +4909,11 @@ document.addEventListener('keydown', e => {
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
   if (e.key === 'Escape') {
     if (document.getElementById('lightbox').classList.contains('show')) return closeLightbox();
+    const open = [...document.querySelectorAll('.modal.show')].pop();          // T-0517: a window lies on top of the menu, a thread and the side list, so it goes first
+    if (open) { if (CLOSERS[open.id]) CLOSERS[open.id](); return; }
     if (document.getElementById('menu').classList.contains('open')) return toggleMenu(false);
     if (threadRoot) return closeThread();                                        // T-0070
     if (document.querySelector('.sidebar.open')) return closeSidebar();
-    const open = [...document.querySelectorAll('.modal.show')].pop();
-    if (open) { if (CLOSERS[open.id]) CLOSERS[open.id](); return; }
     if (document.getElementById('search-results').style.display === 'block') { document.getElementById('search-results').style.display = 'none'; return; }
     if (document.getElementById('new-room').classList.contains('open')) return toggleNewRoom(false);
     if (editingId) return cancelEdit(); if (replyingTo) return cancelReply();

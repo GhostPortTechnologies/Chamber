@@ -70,7 +70,7 @@ if [ -f "$DIR/chamber.pid" ]; then
 fi
 if [ -d "$DIR/app" ]; then rm -rf "$DIR/app.old"; mv "$DIR/app" "$DIR/app.old"; fi
 mv "$TMP/chamber" "$DIR/app"
-if command -v git >/dev/null 2>&1; then                                    # so this copy's own /source and /changelog work
+if command -v git >/dev/null 2>&1; then                                    # so this copy's own /source works (T-0688: /changelog no longer reads git)
   ( cd "$DIR/app" </dev/null && git init -q && git add -A && git -c user.name=chamber -c user.email=chamber@localhost commit -qm "Chamber from $FROM" ) >/dev/null 2>&1 || true
 fi
 

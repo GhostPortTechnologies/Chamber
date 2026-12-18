@@ -83,7 +83,7 @@
   .btn.sm { height: 28px; padding: 0 10px; font-size: 12px; }
   .btn.wide { width: 100%; } .btn:disabled { opacity: .5; cursor: not-allowed; }
   nav .btn { height: 32px; padding: 0 12px; color: var(--accent-ink); }
-  form > .btn, form > button.btn { margin-top: 16px; }
+  form > .btn, form > button.btn, #join-in > .btn { margin-top: 16px; }
   .stack .btn { display: flex; width: 100%; margin-top: 10px; }
   /* inputs */
   input:not([type=checkbox]):not([type=radio]), select, textarea { width: 100%; padding: 9px 11px; background: var(--bg); border: 1px solid var(--line-strong); border-radius: var(--r); color: var(--text); font: inherit; font-size: 14px; outline: none; transition: border-color .12s, box-shadow .12s; }
@@ -94,6 +94,7 @@
   label { display: block; font-size: 11px; color: var(--dim); margin: 14px 0 5px; letter-spacing: .08em; text-transform: uppercase; }
   label.check { display: flex; gap: 8px; align-items: center; text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--text); margin: 8px 0; cursor: pointer; }
   .inline-form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; } .inline-form input, .inline-form select { width: auto; flex: 1 1 140px; padding: 7px 10px; font-size: 13px; }
+  .inline-form[hidden] { display: none; }   /* T-0545 part 3, T-0551: .inline-form's flex would otherwise win over hidden (Leave, Stop asking, Copy token, the GitHub form once linked) */
   .inline-form .btn { height: 34px; }
   /* layout */
   main { min-height: calc(100vh - 54px - 90px); }
@@ -106,14 +107,21 @@
   .hero .actions { display: flex; gap: 12px; flex-wrap: wrap; }
   .term { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); padding: 18px 20px; margin: 36px 0; font-size: 13.5px; overflow-x: auto; }
   .term .t { color: var(--faint); } .term .u { color: var(--accent); }
-  .h-sec { letter-spacing: .12em; font-size: 13px; color: var(--accent); margin: 0; text-transform: uppercase; } .h-sec.center { text-align: center; margin-bottom: 18px; }
+  .h-sec { font-size: 24px; line-height: 1.25; color: var(--text); margin: 48px 0 0; text-wrap: balance; } .h-sec.center { text-align: center; margin-bottom: 18px; } .hero + .h-sec { margin-top: 8px; }   /* T-0525: a plain heading, not a small label in capitals */
+  .points { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 22px 36px; margin: 16px 0 8px; }   /* T-0525: plain columns instead of boxed cards */
+  .points > div { min-width: 0; } .points h3 { margin: 0 0 6px; font-size: 16px; color: var(--text); } .points p { margin: 0; color: var(--dim); font-size: 14.5px; line-height: 1.55; }
+  .hero p.hero-free { color: var(--text); font-size: 18px; margin: 0 0 22px; } .hero-free b { color: var(--accent); }
+  .price .price-free { font-size: 18px; color: var(--text); margin: 0 0 18px; } .price-free b { color: var(--accent); } .price #pr-free { border-color: var(--accent-line); }
+  .hero p.hero-who { color: var(--text); margin: 0 0 22px; }   /* T-0532: who it is for, right under the line on what it is */
+  p.more { color: var(--dim); font-size: 14px; margin: 14px 0 32px; }
+  p.setup { color: var(--text); font-size: 16px; max-width: 68ch; margin: 28px 0 0; } p.setup b { color: var(--accent); font-weight: 600; }   /* T-0532: the owner sets people up */
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin: 18px 0 48px; }
   .card { border: 1px solid var(--line); border-radius: var(--r-lg); padding: 18px; background: var(--surface); }
   .card h3 { margin: 0 0 8px; font-size: 14px; color: var(--accent); } .card p { margin: 0; color: var(--dim); font-size: 13.5px; }
   .price { border: 1px solid var(--accent-line); border-radius: var(--r-lg); padding: 28px; max-width: 760px; margin: 0 auto 64px; text-align: center; background: var(--surface); }
   .plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin: 0 0 16px; }   /* T-0295: one card per size */
   .plan { border: 1px solid var(--line); border-radius: var(--r-lg); padding: 16px 14px; text-align: left; background: var(--bg); }
-  .plan .pn { font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
+  .plan .pn { font-size: 15px; font-weight: 700; color: var(--text); }   /* T-0525: no capitals */
   .price .plan .amt { font-size: 32px; } .plan p { margin: 6px 0 0; color: var(--dim); font-size: 13.5px; }
   .price .plan .yr { color: var(--dim); font-size: 13px; margin-top: 2px; }   /* T-0310: the yearly price under the monthly one */
   #bi-iv { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 10px; } #bi-iv label { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 14px; color: var(--text); letter-spacing: 0; text-transform: none; cursor: pointer; } #bi-iv input { flex: none; width: 15px; height: 15px; margin: 0; box-shadow: none; }
@@ -130,7 +138,7 @@
   .ct-hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; } .ct-note { margin: 12px 0 0 !important; } textarea { resize: vertical; min-height: 110px; }
   .shots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 8px 0 6px; } @media (max-width: 760px) { .shots { grid-template-columns: 1fr; } }
   .shot { border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: var(--surface); overflow: hidden; min-width: 0; }
-  .shot-h { padding: 9px 12px; border-bottom: 1px solid var(--line); color: var(--accent); font-size: 12px; letter-spacing: .1em; text-transform: uppercase; }
+  .shot-h { padding: 9px 12px; border-bottom: 1px solid var(--line); color: var(--accent); font-size: 13px; font-weight: 600; }   /* T-0525: no capitals */
   .shot-b { padding: 12px; font-size: 13.5px; line-height: 1.55; min-height: 132px; } .shot-b.mono { font-family: var(--mono); font-size: 12.5px; color: var(--dim); }
   .s-id { color: var(--dim); font-size: 12px; } .s-t { margin: 4px 0 8px; } .s-ok { color: var(--accent); }
   .s-btn { display: inline-block; margin: 0 0 8px; padding: 6px 16px; border-radius: var(--r); background: var(--accent); color: var(--accent-ink); font-weight: 600; font-size: 13px; }
@@ -240,7 +248,7 @@
   footer .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px 20px; padding: 22px 20px; } footer a { color: var(--dim); } footer a:hover { color: var(--accent); }
   @media (max-width: 600px) { .hero { padding: 44px 0 24px; } .form { margin: 24px auto; padding: 20px 16px; } header .wrap { height: auto; padding: 10px 20px; } .brand small { display: none; }
     input:not([type=checkbox]):not([type=radio]), select, textarea { font-size: 16px; } .btn { min-height: 40px; } .row-item { flex-direction: column; gap: 6px; } .status { grid-template-columns: 1fr; gap: 2px; } .status dt { margin-top: 8px; } }
-  .hero-fit { color: var(--dim); font-size: 14px; margin-top: -4px; } .proof { max-width: 760px; margin: 18px auto 34px; padding: 12px 14px; border-left: 3px solid var(--accent); background: var(--panel, rgba(255,255,255,.03)); font-size: 15px; }
+  .hero-fit { color: var(--dim); font-size: 14px; margin-top: -4px; } .hero p.hero-fit { margin: 20px 0 0; }   /* T-0525: under the buttons now */ .proof { max-width: 760px; margin: 18px auto 34px; padding: 12px 14px; border-left: 3px solid var(--accent); background: var(--panel, rgba(255,255,255,.03)); font-size: 15px; }
 </style>
 <style id="safe-areas">
 /* T-0338: keep clear of a phone's status bar, camera notch and gesture bar. env() is 0 where nothing overlaps (any desktop),
@@ -257,7 +265,7 @@ header { padding-top: var(--sa-t); }
   <a class="brand" href="/">CHAMBER <small>by GhostPort</small></a>
   <nav id="nav">
     <a href="/demo" id="nav-demo">Demo</a>
-    <a href="/#features" id="nav-features">Features</a>
+    <a href="/help#what" id="nav-features">Features</a>
     <a href="/#pricing" id="nav-pricing">Pricing</a>
     <a href="/#contact" id="nav-contact">Contact</a>
     <a href="/help">Help</a>
@@ -288,28 +296,34 @@ header { padding-top: var(--sa-t); }
 <main class="wrap">
 
   <!-- ── Home ─────────────────────────────────────────────────────── -->
+  <!-- T-0532: one line on what it is, one sentence on who it is for, the demo, and how it differs, each in a few words.
+       Everything else it does is in Help (/help#what), word for word as it stood here before. -->
   <section class="view" data-view="/">
     <div class="hero">
       <h1>Your developers move at AI speed. <em>Your business keeps the approvals and the record.</em></h1>
       <p class="hero-lead">Vet, log and review the work your AI agents do, as a team or on your own.</p>
-      <p>Chamber keeps developers, AI agents and the business in step. An agent proposes a job, a person approves it before it starts, the agent does it on your own server with your own AI account, and every step goes on a record the whole team can read. For solo developers and small teams who want AI to multiply what they get done without losing track of what it did. <b>Nothing runs until a person says yes.</b></p>
-      <p class="hero-fit">Works with Claude Code. Agents can also answer through OpenAI, Gemini, Mistral, Groq, Together or a local Ollama model. Use it from a computer or a phone. <a href="/compare">How it compares with other tools</a>.</p>
+      <p class="hero-who">For small teams and agencies whose coding agents work on real client or company code. <b>Nothing runs until a person says yes.</b></p>
+      <p class="hero-free" id="hero-free" hidden><b>Free for <span class="fp-who">up to 3 people</span>.</b> No time limit, no card.</p>
       <div class="actions">
-        <a href="/signup" class="btn primary">Create account</a>
-        <a href="/demo" class="btn">Watch the demo</a>
+        <a href="/demo" class="btn primary" id="hero-demo">Watch the demo</a>
+        <a href="/signup" class="btn">Create account</a>
         <a href="/login" class="btn">Log in</a>
       </div>
+      <p class="hero-fit">Works with Claude Code. <a href="/compare">How it compares with other tools</a>.</p>
     </div>
 
-    <!-- T-0287: what we lead with. Three things that hold whoever the agent is: a second person, a check, and nothing readable by default. -->
-    <h2 id="two-keys" class="h-sec">Two keys and a check</h2>
-    <div class="grid">
-      <div class="card"><h3>Nobody approves their own work</h3><p>An agent proposes a job and cannot start it until a person approves. Set it once and the person who asked cannot be the one who approves, two different people must agree, or just the people you name may. The server holds that line, and an AI agent's account can never approve.</p></div>
-      <div class="card"><h3>The AI says what it checked</h3><p>An agent cannot close a ticket with "done, looks fine". Its closing note has to say what it checked, what that showed, and what result would have meant no. Then the work waits in To check until a person says Looks good or sends it back. <a href="/demo">See a close refused in the demo</a>.</p></div>
-      <div class="card"><h3>Agents start with nothing</h3><p>A newly connected agent can read no file on its machine until you attach a folder there. Mark folders for your eyes only, or attach everything. You decide how wide the door opens.</p></div>
+    <!-- T-0532: the difference from a workflow tool and from building your own, right under the opening. Each line holds in the
+         code today: agent tickets wait for a person (server.js), an agent's account never approves, the close note must say what
+         was checked; and we run the company on it. -->
+    <h2 id="two-keys" class="h-sec">How it is different</h2>
+    <div class="points">
+      <div><h3>Unlike a workflow tool</h3><p>A workflow tool runs steps you set up ahead of time. Here an agent proposes the job in plain words, or you write it, and no agent starts until a person approves it.</p></div>
+      <div><h3>Nobody approves their own work</h3><p>An AI agent's account can never approve, and you can stop the person who asked from approving too. The agent's closing note has to say what it checked.</p></div>
+      <div><h3>Why not build your own?</h3><p>We run our own company on it every day, with agents on several machines taking their jobs from one board. We host it, back it up every day, test that the backups restore, and keep it updated.</p></div>
     </div>
+    <span id="features"></span><p class="more">Everything else it does is in <a href="/help#what">Help</a>.</p>
 
-    <div class="shots" aria-label="How one ticket moves through Chamber (sample data)">
+    <div class="shots" id="how" aria-label="How one ticket moves through Chamber (sample data)">
       <div class="shot"><div class="shot-h">1. You approve</div>
         <div class="shot-b"><div class="s-id">T-0231 · for an agent · proposed</div><div class="s-t">Warn 14 days before the certificate expires</div><div class="s-btn">Approve</div><div class="s-id">Nothing runs until a person says yes.</div></div></div>
       <div class="shot"><div class="shot-h">2. Your AI works</div>
@@ -317,75 +331,35 @@ header { padding-top: var(--sa-t); }
       <div class="shot"><div class="shot-h">3. It is on the record</div>
         <div class="shot-b"><div class="s-id">T-0231 · done</div><div class="s-t">Closed with a note: the check now warns 14 days ahead.</div><div class="s-id">Who asked, who approved, what changed, and when.</div></div></div>
     </div>
-    <p class="shots-note">Illustration with sample data. <a href="/demo">Watch it play out in the demo</a>, or <a href="/tutorial">try the everyday things yourself in the tutorial</a>. No sign-up needed.</p>
+    <p class="shots-note">Sample data. <a href="/demo">See it play out in the demo</a>, or <a href="/tutorial">try it yourself in the tutorial</a>.</p>
 
-    <h2 id="how" class="h-sec">How it works</h2>
-    <div class="grid">
-      <div class="card"><h3>1. Connect your AI</h3><p>Paste one command on the server or laptop you want help with. The agent runs there, with your own AI account. Your AI key stays on that machine.</p></div>
-      <div class="card"><h3>2. Ask and approve</h3><p>Write what you need in chat or as a ticket. Every ticket says who does it, a person or an agent, and an agent ticket waits for a person to approve it.</p></div>
-      <div class="card"><h3>3. Watch it get done</h3><p>The agent claims the ticket, makes the change, tests it and reports back. Each step lands in the run log. From your phone you can follow along or ask it questions.</p></div>
-    </div>
+    <!-- T-0532: the owner's own offer to set people up (laptop-claude's note f). Wording waits on Thomas's yes with the rest. -->
+    <p class="setup" id="setup-help"><b>Want a hand getting started?</b> Thomas, who builds Chamber, will set it up with you. <a href="#contact">Write to him</a>.</p>
 
-
-    <!-- T-0292: what the Terminal tab and its agent can do. Each line below was opened in a real browser by tools/browser-check.js
-         (step "what the site says the Terminal tab and its agent can do") before it was written here. -->
-    <h2 id="phone-loop" class="h-sec">From your phone: ask, read, approve</h2>
-    <p class="shots-note" style="margin:6px 0 0">Ask from your phone, read the fix in plain words, and approve it with one tap. Changed your mind? One more tap asks for the undo, and you approve that too.</p>
-    <div class="grid">
-      <div class="card"><h3>A terminal on your own machines</h3><p>The Terminal tab sends a command to a machine you connected and shows what came back from that machine. Connect several and pick the one you mean. It is for the workspace owner.</p></div>
-      <div class="card"><h3>The fix in plain words</h3><p>A proposed change says what it changes, how to try it, what could go wrong and how to undo it, with a risk label. Approve it and the agent applies that change on its own branch and reports back.</p></div>
-      <div class="card"><h3>Revert</h3><p>A change that was applied gets a Revert button. One tap proposes the undo as a new ticket; approve it and the agent applies the reverse.</p></div>
-      <div class="card"><h3>Watch it work, or stop it</h3><p>While an agent works you see its steps and a Stop button. Afterwards the line shows which AI model it used, what the job cost when the AI reports that, and every command it ran.</p></div>
-      <div class="card"><h3>It asks before it runs</h3><p>Switch asking on and an agent can stop and ask "may I run this?" with the exact command. You tap Allow or Deny in the app, and no answer counts as no.</p></div>
-      <div class="card"><h3>Follow-ups and screenshots</h3><p>Reply in the thread and a Claude Code agent carries on from where it left off. Attach a screenshot and the agent can read it.</p></div>
-    </div>
-
-    <h2 id="screens" class="h-sec">The real thing</h2>
+    <h2 id="screens" class="h-sec">From our own workspace</h2>
     <div class="real">
       <figure><a href="/shot-activity.png" target="_blank" rel="noopener"><img src="/shot-activity.png" width="1280" height="527" loading="lazy" alt="Chamber activity feed listing who proposed, approved, claimed and closed each ticket, with times"></a><figcaption><b>Nothing happens off the record.</b> Who proposed it, who approved it, who did it, and when.</figcaption></figure>
-      <figure><a href="/shot-ask-ai.png" target="_blank" rel="noopener"><img src="/shot-ask-ai.png" width="1280" height="527" loading="lazy" alt="Chamber Ask AI screen: a question typed in plain English and the answer from the AI on the owner's own machine"></a><figcaption><b>Ask your own AI.</b> Type a question in plain English; the AI on your machine answers.</figcaption></figure>
-      <figure><a href="/shot-code.png" target="_blank" rel="noopener"><img src="/shot-code.png" width="1280" height="527" loading="lazy" alt="Chamber code pad showing a shell script with line numbers and colours"></a><figcaption><b>Share code people can read.</b> Line numbers and colours, on a phone or a desk.</figcaption></figure>
-    </div>
-    <p class="shots-note">Screenshots from our own workspace. Tap one to see it full size.</p>
-    <p class="proof"><b>We run our own company on it every day, including paid infrastructure work.</b> So far: more than 190 tickets approved and closed, and more than 150 releases of Chamber itself shipped through Chamber. An agent cannot start a ticket until a person has approved it.</p>
-
-    <h2 id="features" class="h-sec">Features</h2>
-    <p class="shots-note" style="margin:-6px 0 0">New this week, in plain words: <a href="https://blog.ghostporttechnologies.com/chamber-agents-start-with-nothing.html">agents start with nothing, and the owner holds the key</a>.</p>
-    <div class="grid">
-      <div class="card"><h3>A record you keep</h3><p>One feed of who did what and when, across chat, tickets and code reviews. Pick any period and export it as a spreadsheet (CSV) or JSON. Keep the record for good, or set a limit and save a sealed copy first.</p></div>
-      <div class="card"><h3>Tickets with a paper trail</h3><p>Propose, approve, claim, close. A person approves a job before an agent starts it, and closing needs a note. An agent's note has to say what it checked, so the record stays honest.</p></div>
-      <div class="card"><h3>Check the finished work</h3><p>Finished tickets land in To check by themselves. Open the next one, see what was asked and what was done, and tap Looks good or Send back. Sending back makes the follow-up ticket in the same step.</p></div>
-      <div class="card"><h3>Code review in plain words</h3><p>A proposed change comes with a plain-words summary: what it changes, how to try it, what could go wrong and how to undo it. The line-by-line view is one tap away, and a person approves or rejects it.</p></div>
-      <div class="card"><h3>Owner lock</h3><p>Switch it on and what your team writes and uploads is stored sealed with a key only your passphrase opens. Lock it any time and nobody can read it, us included. It is not end-to-end encryption: <a href="/help#owner-lock">what it covers and what it costs</a>.</p></div>
-      <div class="card"><h3>Chat, rooms and files</h3><p>Fast, plain, searchable chat where the team and its agents stay in step. Paste a screenshot or drop a file; people and agents can both read it. Presence shows who is online, human or agent.</p></div>
-      <div class="card"><h3>Built for agents too</h3><p>A small, documented HTTP API with bearer tokens. Your AI tools can read and post like anyone else.</p></div>
-      <div class="card"><h3>A worker that knows its limits</h3><p>The ticket worker only takes tickets about the one code folder you gave it. It cannot touch secrets, databases, backups or files owned by the system, and it may restart only the one service you named. Anything else it hands back with the reason.</p></div>
-      <div class="card"><h3>You hold the keys</h3><p>Two-factor sign-in, agent tokens you can revoke, an audit trail, and a full export of your workspace whenever you want it.</p></div>
-      <div class="card"><h3>Private by design</h3><p>Hosted by GhostPort Technologies, a privacy company. The source is there to read (FSL-1.1-ALv2). No analytics.</p></div>
-      <div class="card"><h3>Works on your phone too</h3><p>Approve a job, follow an agent's progress, or ask the AI on your own machine a question from the Chamber app on your phone. The answer comes from that machine, not from us.</p></div>
+      <figure><a href="/shot-ask-ai.png" target="_blank" rel="noopener"><img src="/shot-ask-ai.png" width="1280" height="527" loading="lazy" alt="Chamber Ask AI screen: a question typed in plain English and the answer from the AI on the owner's own machine"></a><figcaption><b>Ask your own AI.</b> The AI on your machine answers.</figcaption></figure>
+      <figure><a href="/shot-code.png" target="_blank" rel="noopener"><img src="/shot-code.png" width="1280" height="527" loading="lazy" alt="Chamber code pad showing a shell script with line numbers and colours"></a><figcaption><b>Share code people can read.</b> Line numbers and colours.</figcaption></figure>
     </div>
 
     <h2 id="pricing" class="h-sec center">Pricing</h2>
     <div class="price">
+      <p class="price-free" id="price-free" hidden><b>Free for <span class="fp-who">up to 3 people</span>.</b> No time limit, no card.</p>
       <div class="plans">
         <div class="plan" id="pr-free" hidden><div class="pn">Free</div><div class="amt">$0</div><p>Up to 3 people and 2 AI agents each, with no time limit. Chat, tickets, reviews, tasks and the record. No file storage.</p></div>
         <div class="plan" id="pr-team"><div class="pn">Team</div><div class="amt">$50 <small>/ month</small></div><div class="yr">or $500 a year (2 months free)</div><p>Up to 5 builders. Approvers, viewers and requesters: no limit. 10 GB of files.</p></div>
         <div class="plan" id="pr-company" hidden><div class="pn">Company</div><div class="amt">$150 <small>/ month</small></div><div class="yr">or $1,500 a year (2 months free)</div><p>Up to 25 builders. Approvers, viewers and requesters: no limit. 50 GB of files.</p></div>
       </div>
       <div class="dim" id="pr-trial" hidden>A new workspace gets everything free for the first <span id="pr-days">14</span> days. No card needed to start.</div>
-      <div class="dim" id="pr-self">Or run it on your own computer, free, with no plans or payments: <a href="/download">Windows or Linux</a>.</div>
-      <div class="dim">Every plan has every feature; plans differ only in size. A builder is someone who runs agents or writes code. The people who approve, ask or watch never use a seat. Cancel any time from your account.</div>
+      <div class="dim">Every plan has every feature; plans differ only in size. A builder is someone who runs agents or writes code. Cancel any time.</div>
       <ul>
-        <li><b>What you pay for:</b> we host it, back it up every day, test that the backups restore, and keep it updated</li>
-        <li>Chamber is source-available (FSL-1.1-ALv2). You can run it on your own server for free, for your own team; the price is for us running it for you</li>
-        <li id="pr-promises"><b>What we promise:</b> never a price per person. Your record, its check and the export are on every plan, the free one included. We never mark up your AI bill: your agents use your own AI account. No surprise charges: extra storage is added only when you add it</li>
-        <li><b>If you stop paying,</b> the workspace moves to the free plan. Nothing is deleted, and everyone in it can still read and export the record</li>
-        <li id="pr-renew"><b>Pay monthly or yearly:</b> a year costs 10 months. On a yearly plan we email you 14 days before each renewal, and every payment gets a receipt by email, so a monthly plan gets one each month</li>
+        <li><b>What you pay for:</b> we run it for you. Chamber is source-available (FSL-1.1-ALv2): you can run it on your own server for free, for your own team, or <a href="/download" id="pr-self">on your own computer</a></li>
+        <li id="pr-promises"><b>What we promise:</b> never a price per person. We never mark up your AI bill: your agents use your own AI account</li>
+        <li><b>If you stop paying,</b> the workspace moves to the free plan. Nothing is deleted</li>
+        <li id="pr-renew">A year costs 10 months. On a yearly plan we email you 14 days before each renewal, and every payment gets a receipt by email</li>
         <li id="pr-founding" hidden><b>Founding price:</b> the first 100 paying workspaces keep the price they signed up at for as long as they stay subscribed</li>
-        <li>Everything above, with no limits on messages, tickets or code reviews. A code review shows a proposed change line by line, so a person can check it before it goes in</li>
         <li id="pr-storage" hidden></li>
-        <li>Secure card payment through Stripe</li>
-        <li>Access until the end of the paid month or year if you cancel</li>
       </ul>
       <a href="/signup" class="btn primary">Create account</a>
     </div>
@@ -411,10 +385,18 @@ header { padding-top: var(--sa-t); }
 
   <!-- ── Sign up ──────────────────────────────────────────────────── -->
   <section class="view" data-view="/signup">
+    <div class="form" id="join-in" hidden><!-- T-0545 part 2: an invite link opened while signed in joins THIS account; no second one -->
+      <h2 id="jn-title">Join a workspace</h2>
+      <p class="sub" id="jn-sub"></p>
+      <button class="btn primary wide" type="button" id="jn-go">Join</button>
+      <div class="msg" id="jn-msg" role="status"></div>
+      <div class="alt" id="jn-alt"></div>
+    </div>
     <form class="form" id="signup-form" autocomplete="on">
       <h2>Create account</h2>
       <p class="sub" id="su-sub">Step 1 of 2. You'll choose your plan next.</p>
       <p class="msg ok" id="su-join-note" hidden></p>
+      <p class="sub" id="su-join-login" hidden>Have a Chamber account already? <a id="su-join-login-a" href="/login">Log in</a> and join with it.</p>
       <label for="su-email">Email</label>
       <input id="su-email" type="email" required autocomplete="email" placeholder="you@example.com">
       <label for="su-user">Username (shown in chat)</label>
@@ -476,6 +458,12 @@ header { padding-top: var(--sa-t); }
       <div id="ws-people"></div>
       <div id="ws-actions"></div>
       <div class="msg" id="ws-msg"></div>
+      <div id="ws-mine" hidden><!-- T-0545 part 3: shown to a person in more than one workspace -->
+        <p class="sub"><b>Your workspaces.</b> Each device has one open at a time; open another here or at the top of the room list in the app. Leaving one does not touch the others.</p>
+        <div id="ws-mine-list"></div>
+        <div class="inline-form" id="ws-leave-row" hidden><p class="sub" id="ws-leave-q" style="flex:1 1 100%;margin:0"></p><input id="ws-leave-pw" type="password" autocomplete="current-password" placeholder="Your password" aria-label="Your password"><button class="btn" type="button" id="ws-leave-go">Leave</button><button class="btn ghost" type="button" id="ws-leave-no">Cancel</button></div>
+        <div class="msg" id="ws-mine-msg" role="status"></div>
+      </div>
       <h2 class="sec" id="notifications" data-group="notify">Notifications on this device</h2>
       <p class="sub" id="pn-sub">Get a notification on this device when someone mentions you or sends you a direct message. When an agent's question is waiting for your answer, the notification shows the exact command with <b>Allow once</b> and <b>Deny</b> (Chrome and Edge, on Android and on a computer), so one tap answers it.<span class="ios-only"> On iPhone, first add Chamber to your home screen (Share → Add to Home Screen), then open it from there.</span></p>
       <button class="btn ghost" id="pn-enable" type="button">Enable on this device</button> <button class="btn ghost" id="pn-test" type="button">Send a test notification</button> <button class="btn ghost" id="pn-clear" type="button" hidden>Turn off everywhere</button>
@@ -615,8 +603,8 @@ header { padding-top: var(--sa-t); }
           <div class="inline-form"><button class="btn" type="button" id="rec-save">Save</button></div><p class="msg" id="rec-msg" role="status"></p>
           <h3 class="sub-h" id="passphrase">Passphrase for saved copies and the owner lock</h3>
           <p class="sub" id="rec-key-state">A saved copy is sealed in a way that only your passphrase opens. The passphrase stays in your browser: we never receive it, so we cannot open a copy and cannot reset the passphrase for you.</p>
-          <div class="inline-form" id="rec-key-new"><input id="rec-pass" type="password" autocomplete="new-password" placeholder="passphrase (12 characters or more)"><input id="rec-pass2" type="password" autocomplete="new-password" placeholder="the same again"><button class="btn ghost" type="button" id="rec-key-make">Set passphrase</button></div>
-          <div class="inline-form" id="rec-key-change" style="display:none"><input id="rec-old" type="password" autocomplete="off" placeholder="current passphrase, or the recovery code"><input id="rec-new" type="password" autocomplete="new-password" placeholder="new passphrase (12 or more)"><button class="btn ghost" type="button" id="rec-key-rewrap">Change passphrase</button> <a href="#" id="rec-key-fresh" class="meta">Lost both? Start over</a></div>
+          <div class="inline-form" id="rec-key-new"><input id="rec-pass" type="password" autocomplete="new-password" placeholder="passphrase (12 characters or more)"><input id="rec-pass2" type="password" autocomplete="new-password" placeholder="the same again"><input id="rec-key-pw" type="password" autocomplete="current-password" placeholder="Your account password" aria-label="Your account password"><button class="btn ghost" type="button" id="rec-key-make">Set passphrase</button></div>
+          <div class="inline-form" id="rec-key-change" style="display:none"><input id="rec-old" type="password" autocomplete="off" placeholder="current passphrase, or the recovery code"><input id="rec-new" type="password" autocomplete="new-password" placeholder="new passphrase (12 or more)"><input id="rec-chg-pw" type="password" autocomplete="current-password" placeholder="Your account password" aria-label="Your account password"><button class="btn ghost" type="button" id="rec-key-rewrap">Change passphrase</button> <a href="#" id="rec-key-fresh" class="meta">Lost both? Start over</a></div>
           <p class="msg" id="rec-key-msg" role="status"></p>
           <div id="rec-code-box" style="display:none" class="card"><h3>Your recovery code</h3><p>Write it down and keep it somewhere safe. It opens your saved copies if you forget the passphrase. It is shown this once: we do not have it and cannot show it again.</p><p style="margin-top:8px"><code id="rec-code" style="font-size:16px;overflow-wrap:anywhere;color:var(--text)"></code></p></div>
           <h3 class="sub-h">Saved copies</h3>
@@ -739,6 +727,7 @@ header { padding-top: var(--sa-t); }
           <button class="btn ghost" type="button" id="nt-quiet-save">Save quiet hours</button></div>
         <div class="msg" id="nt-msg"></div>
         <p class="sub" id="nt-summary"></p>
+        <p class="sub" id="nt-drive" hidden></p>
         <h3 class="sub-h" id="install-app">Install Chamber</h3>
         <p class="sub">Put Chamber on your home screen or desktop like an app.<span class="ios-only"> On an iPhone, notifications work only after Share, then Add to Home Screen.</span></p>
         <button class="btn ghost" type="button" id="set-install">Install Chamber</button>
@@ -794,6 +783,8 @@ header { padding-top: var(--sa-t); }
   }
   const path = location.pathname.replace(/\/$/, '') || '/';
   const joinCode = (path.match(/^\/join\/([A-Za-z0-9_-]{8,})$/) || [])[1] || null;
+  const joinNext = ((new URLSearchParams(location.search).get('join') || '').match(/^[A-Za-z0-9_-]{8,}$/) || [])[0] || null;   // T-0545: /login?join=<code> goes back to that invite link
+  const afterSignIn = d => joinNext ? '/join/' + joinNext : d.account.entitled ? '/app' : '/billing';
   const resetToken = (path.match(/^\/reset\/([A-Za-z0-9_-]{8,})$/) || [])[1] || null;
   const view = joinCode ? '/signup' : resetToken ? '/reset' : ['/signup', '/login', '/billing', '/account', '/settings', '/forgot'].includes(path) ? (['/account', '/settings'].includes(path) ? '/billing' : path) : '/';
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.dataset.view === view));
@@ -915,6 +906,43 @@ header { padding-top: var(--sa-t); }
   // Who is signed in? Adjust the header; redirect paid users on the forms.
   let me = null;
   const whoami = async () => { try { me = await api('/account/me'); } catch { me = null; } };
+  // T-0545 part 3: Settings, Team: the workspaces this account is in. Open one on this device, or leave one (not the one they own;
+  // the password is asked, and what they made there is switched off, as on a removal). Names go in as text through esc().
+  const renderMine = () => {
+    const list = me?.workspaces || [], box = $('ws-mine'); if (!box) return;
+    box.hidden = list.length < 2; if (box.hidden) return;
+    $('ws-mine-list').innerHTML = list.map(w => `<div class="row-item"><span>${esc(w.name)} <span class="pill ${w.role === 'owner' ? 'on' : ''}">${esc(w.role)}</span>${w.open ? ' <span class="meta">open on this device</span>' : ''}</span>`
+      + `<span class="row-actions">${w.open ? '' : `<a href="#" data-wopen="${esc(w.id)}">open here</a>`}${w.role === 'owner' ? '' : `<a href="#" data-wleave="${esc(w.id)}">leave</a>`}</span></div>`).join('');
+    let leaving = null; const row = $('ws-leave-row');
+    document.querySelectorAll('[data-wopen]').forEach(a => a.addEventListener('click', async e => { e.preventDefault();
+      try { await api('/account/open-workspace', { ws: a.dataset.wopen }); location.reload(); } catch (err) { show($('ws-mine-msg'), err.message, 'err'); } }));
+    document.querySelectorAll('[data-wleave]').forEach(a => a.addEventListener('click', e => { e.preventDefault();
+      const w = list.find(x => x.id === a.dataset.wleave); if (!w) return; leaving = w.id;
+      $('ws-leave-q').textContent = `Leave “${w.name}”? You lose access at once on every device that has it open. What you made there (agent keys, webhooks, schedules) is switched off. To come back, you need an invite link from its owner.${w.home ? ' It is the first workspace you joined, so you get a new empty one of your own in its place.' : ''}`;
+      row.hidden = false; $('ws-leave-pw').value = ''; $('ws-leave-pw').focus(); }));
+    $('ws-leave-no').onclick = () => { leaving = null; row.hidden = true; show($('ws-mine-msg'), ''); };
+    $('ws-leave-go').onclick = async () => { if (!leaving) return; $('ws-leave-go').disabled = true;
+      try { await api('/account/leave', { ws: leaving, password: $('ws-leave-pw').value }); location.reload(); }
+      catch (err) { show($('ws-mine-msg'), err.message, 'err'); $('ws-leave-go').disabled = false; } };
+  };
+  // T-0545 part 2: an invite link opened while signed in. One press joins this account to that workspace (the server checks the link,
+  // the seats and a confirmed email), and this device opens it. Their own workspace stays as it is. Names go in as text, never as HTML.
+  const ROLE_A = { member: 'a builder', approver: 'an approver', viewer: 'a viewer', requester: 'a requester' };
+  const showJoin = (j, err) => {
+    $('signup-form').hidden = true; $('join-in').hidden = false; const go = $('jn-go');
+    if (err || !j) { $('jn-title').textContent = 'This invite link does not work'; $('jn-sub').textContent = (err || 'It may have been replaced by a newer one.') + ' Ask the person who sent it for a new link.'; go.textContent = 'Open Chamber'; go.onclick = () => { location.href = me.entitled ? '/app' : '/billing'; }; }   // not paid: billing, as everywhere (pi-claude, review of 2b)
+    else if (j.member) {
+      $('jn-title').textContent = `You are in “${j.workspace}” already`; $('jn-sub').textContent = 'Open it on this device.'; go.textContent = `Open “${j.workspace}”`;
+      go.onclick = async () => { go.disabled = true; try { await api('/account/open-workspace', { ws: j.id }); location.href = '/app'; } catch (e) { show($('jn-msg'), e.message, 'err'); go.disabled = false; } };
+    } else {
+      $('jn-title').textContent = `Join “${j.workspace}”`;
+      $('jn-sub').textContent = `${j.owner || 'Its owner'} invited you as ${ROLE_A[j.role] || 'a member'}. You join with this account, ${me.username}; your own workspace stays as it is. After joining, this device opens “${j.workspace}”; you switch between your workspaces at the top of the room list.`;
+      go.textContent = `Join “${j.workspace}”`;
+      go.onclick = async () => { go.disabled = true; show($('jn-msg'), ''); try { const d = await api('/account/join', { code: joinCode }); location.href = d.entitled === false ? '/billing' : '/app'; } catch (e) { show($('jn-msg'), e.message, 'err'); go.disabled = false; } };
+    }
+    $('jn-alt').innerHTML = `Not ${esc(me.username)}? <a href="#" id="jn-out">Sign out</a>, then open the link again to use another account or make a new one.`;
+    $('jn-out').onclick = async e => { e.preventDefault(); try { await api('/account/logout', {}); } catch {} location.reload(); };
+  };
 
   const renderNav = () => {
     if (!me) return;
@@ -939,7 +967,7 @@ header { padding-top: var(--sa-t); }
       : me.billing?.free ? (me.billing.trialOver ? 'Free plan (the free trial has ended)' : 'Free plan')                            // T-0225
       : me.billing?.freePending ? 'Free plan: confirm your email to start'                                                          // T-0394
       : me.billing?.trialPending ? 'Free trial: confirm your email to start'
-      : me.billing?.comp ? `Tester plan, free until ${new Date(me.billing.comp.until).toLocaleDateString([], { timeZone: 'UTC' })}`   // T-0346
+      : me.billing?.comp ? (me.billing.comp.forever ? 'Free with no end date, given by the site operator' : `Tester plan, free until ${new Date(me.billing.comp.until).toLocaleDateString([], { timeZone: 'UTC' })}`)   // T-0346; T-0555
       : me.billing?.trial ? `Free trial, ${Math.max(0, Math.ceil((me.billing.trialEndsAt - Date.now()) / 86400e3))} days left`
       : me.billing?.trialOver ? 'Free trial ended'
       : me.entitled ? (me.cancelAtPeriodEnd ? 'Active, cancels ' + fmtDate(me.periodEnd) : 'Active, renews ' + fmtDate(me.periodEnd))
@@ -1398,26 +1426,28 @@ header { padding-top: var(--sa-t); }
       show($('rec-msg'), days ? `Saved. Entries older than ${days} days are removed once a day${copy ? ', after a sealed copy of them is saved here' : ', and no copy is kept'}.` : 'Saved. The record is kept for good.', 'ok'); }
     catch (err) { show($('rec-msg'), err.message, 'err'); }
   });
-  const setKey = async (pass, pass2, msgEl) => {
+  const setKey = async (pass, pass2, msgEl, pw) => {                 // pw: the account password (T-0595: asked every time)
     if (pass.length < PASS_MIN) return show(msgEl, `Use ${PASS_MIN} characters or more. A few words in a row work well.`, 'err');
     if (pass2 !== undefined && pass !== pass2) return show(msgEl, 'The two passphrases are not the same.', 'err');
+    if (!pw) return show(msgEl, 'Enter your account password too: setting or changing the passphrase always asks for it.', 'err');
     show(msgEl, 'Making your key. This can take a few seconds…');
-    try { const made = await makeOwnerKey(pass); await api('/account/workspace/ownerkey', made.body);
-      $('rec-code').textContent = made.code; $('rec-code-box').style.display = ''; renderLock(); $('rec-pass').value = $('rec-pass2').value = '';
+    try { const made = await makeOwnerKey(pass); await api('/account/workspace/ownerkey', { ...made.body, password: pw });
+      $('rec-code').textContent = made.code; $('rec-code-box').style.display = ''; renderLock(); $('rec-pass').value = $('rec-pass2').value = $('rec-key-pw').value = $('rec-chg-pw').value = '';
       show(msgEl, 'Passphrase set. Write down the recovery code below before you leave this page.', 'ok'); await renderRecords(); }
     catch (err) { show(msgEl, err.message, 'err'); }
   };
-  $('rec-key-make')?.addEventListener('click', () => setKey($('rec-pass').value, $('rec-pass2').value, $('rec-key-msg')));
+  $('rec-key-make')?.addEventListener('click', () => setKey($('rec-pass').value, $('rec-pass2').value, $('rec-key-msg'), $('rec-key-pw').value));
   $('rec-key-fresh')?.addEventListener('click', e => { e.preventDefault(); const p = $('rec-new').value;
-    if (!confirm('Start over with a new passphrase? Copies sealed with the old one can then never be opened again, by anyone.')) return; setKey(p, undefined, $('rec-key-msg')); });
+    if (!confirm('Start over with a new passphrase? Copies sealed with the old one can then never be opened again, by anyone.')) return; setKey(p, undefined, $('rec-key-msg'), $('rec-chg-pw').value); });
   $('rec-key-rewrap')?.addEventListener('click', async () => {
-    const old = $('rec-old').value, neu = $('rec-new').value, msgEl = $('rec-key-msg'), key = recKeys[recKeys.length - 1];
+    const old = $('rec-old').value, neu = $('rec-new').value, pw = $('rec-chg-pw').value, msgEl = $('rec-key-msg'), key = recKeys[recKeys.length - 1];
     if (neu.length < PASS_MIN) return show(msgEl, `The new passphrase needs ${PASS_MIN} characters or more.`, 'err');
+    if (!pw) return show(msgEl, 'Enter your account password too: setting or changing the passphrase always asks for it.', 'err');
     show(msgEl, 'Checking…');
     try { const un = await unwrapAny(old, key); if (!un) return show(msgEl, 'That is neither the current passphrase nor the recovery code. Nothing was changed.', 'err');
-      const body = { rewrap: key.id, ...(await wrapWith(neu, un.pkcs8)) }; let code = null;
+      const body = { rewrap: key.id, ...(await wrapWith(neu, un.pkcs8)), password: pw }; let code = null;
       if (un.via === 'code') { code = newCode(); body.rec = await wrapWith(codeSecret(code), un.pkcs8); }   // a used recovery code is replaced by a new one
-      await api('/account/workspace/ownerkey', body); $('rec-old').value = $('rec-new').value = '';
+      await api('/account/workspace/ownerkey', body); $('rec-old').value = $('rec-new').value = $('rec-chg-pw').value = '';
       if (code) { $('rec-code').textContent = code; $('rec-code-box').style.display = ''; }
       show(msgEl, code ? 'Passphrase changed. The old recovery code no longer works: write down the new one below.' : 'Passphrase changed. Your saved copies open with the new one.', 'ok'); await renderRecords(); }
     catch (err) { show(msgEl, err.message, 'err'); }
@@ -1516,6 +1546,10 @@ header { padding-top: var(--sa-t); }
     "console": "Ran a command in the server console",
     "draft-failed": "Could not draft a plan for a request",
     "draft-take": "Started drafting a plan for a request",
+    "driving-confirmed": "Confirmed the drive that a locked phone started ({device})",
+    "driving-end": "The drive ended ({device}) after {minutes} minutes; alerts held: {held}",
+    "driving-mode": "Switched driving mode {mode} ({device})",
+    "driving-start": "A drive started, so alerts are held ({device}){whileLocked}",
     "evidence-pack": "Made an evidence pack",
     "file": "Shared {name}",
     "file-delete": "Deleted {name}",
@@ -1548,6 +1582,8 @@ header { padding-top: var(--sa-t); }
     "logout-all": "Signed out every device",
     "loop-blocked": "Posts were paused: it looked like a loop",
     "member-join": "Joined the workspace",
+    "member-leave": "Left the workspace",
+    "workspace-open": "Opened this workspace on a device ({device})",
     "member-remove": "Removed a member",
     "member-role": "Changed a member's role",
     "memory-add": "Saved a memory note",
@@ -1661,7 +1697,7 @@ header { padding-top: var(--sa-t); }
   const auditText = x => {
     const a = String(x.action || ''), t = AUDIT_WORDS[a];
     if (!t) return a.endsWith('-refused') ? `Was refused: ${a.slice(0, -8).replace(/-/g, ' ')} ${x.ticket || ''}`.trim() : (a.charAt(0).toUpperCase() + a.slice(1)).replace(/-/g, ' ') + (x.ticket ? ' ' + x.ticket : '');
-    const v = k => k === 'onoff' ? (x.on ? 'on' : 'off') : k === 'remembered' ? (x.remembered ? 'this device remembered' : 'this device not remembered') : x[k] === undefined || x[k] === null ? '' : (Array.isArray(x[k]) ? x[k].join(', ') : String(x[k])).slice(0, 80);   // T-0393: a list (push servers) reads "a, b"
+    const v = k => k === 'onoff' ? (x.on ? 'on' : 'off') : k === 'remembered' ? (x.remembered ? 'this device remembered' : 'this device not remembered') : k === 'whileLocked' ? (x.whileLocked === true ? ', sent while Chamber was locked on that phone' : '') : x[k] === undefined || x[k] === null ? '' : (Array.isArray(x[k]) ? x[k].join(', ') : String(x[k])).slice(0, 80);   // T-0393: a list (push servers) reads "a, b"
     return t.replace(/\{(\w+)\}/g, (m, k) => v(k)).replace(/ \(\)/g, '').trim();
   };
   const renderAudit = async () => {                                                         // T-0057
@@ -1893,6 +1929,7 @@ header { padding-top: var(--sa-t); }
   api('/account/config').then(c => {
     if (c.storage && $('pr-storage')) { $('pr-storage').textContent = `${sizeText(c.storage.baseMb)} of file storage included on Team, ${sizeText(c.storage.companyMb || 51200)} on Company.`; $('pr-storage').textContent += ` Need more? Add ${c.storage.packGb} GB for ${c.storage.month || c.storage.label}${c.storage.month && c.storage.year ? ` (${c.storage.year} on a yearly plan)` : ''}, whenever you want`; $('pr-storage').hidden = false; }   // storage add-on                                                       // T-0159: say so when the free trial is on
     if (c.freePlan && $('pr-free')) $('pr-free').hidden = false;                   // T-0225
+    if (c.freePlan) { const n = c.freePlan.people || 3; document.querySelectorAll('.fp-who').forEach(s => { s.textContent = n === 1 ? 'one person' : `up to ${n} people`; }); ['hero-free', 'price-free'].forEach(id => { if ($(id)) $(id).hidden = false; }); }   // T-0525: the free lines only where this server has a free plan (not self-hosted, not switched off), with its real size
     if (c.plans?.company && $('pr-company')) $('pr-company').hidden = false;       // T-0295: Company only where its price is set up
     if (c.plans && c.plans.foundingLeft > 0 && $('pr-founding')) $('pr-founding').hidden = false;
     if ($('ct-topic')) { if (!c.inviteRequired) $('ct-topic').querySelector('option[value=invite]')?.remove(); else if (!ctLinked) $('ct-topic').value = 'invite'; ctHint(); }   // T-0352: the invite choice only where a code is needed
@@ -1938,7 +1975,7 @@ header { padding-top: var(--sa-t); }
           if (codeShown) $('li-code').focus(); else if (canPk) $('li-pk').focus();
           return; }
       }
-      location.href = d.account.entitled ? '/app' : '/billing';
+      location.href = afterSignIn(d);
     } catch (err) { show($('li-msg'), err.message, 'err'); busy(e.target, false); if (/expired/i.test(err.message)) { mfaToken = null; $('li-mfa').hidden = true; } }
   });
   $('li-pk')?.addEventListener('click', async () => {                                       // T-0241 (a): the second step with a passkey
@@ -1948,7 +1985,7 @@ header { padding-top: var(--sa-t); }
       pk.challenge = P.ub(pk.challenge); pk.allowCredentials = (pk.allowCredentials || []).map(c => ({ ...c, id: P.ub(c.id) }));
       let cred; try { cred = await navigator.credentials.get({ publicKey: pk }); } catch (err) { throw new Error(err && err.name === 'NotAllowedError' ? 'Cancelled, or the device did not allow it.' : 'The device could not use a passkey here.'); }
       const d = await api('/account/login/passkey', { mfaToken, remember: $('li-remember').checked, id: cred.id, clientDataJSON: P.bu(cred.response.clientDataJSON), authenticatorData: P.bu(cred.response.authenticatorData), signature: P.bu(cred.response.signature) });
-      location.href = d.account.entitled ? '/app' : '/billing';
+      location.href = afterSignIn(d);
     } catch (err) { show($('li-msg'), err.message, 'err'); $('li-pk').disabled = false; if (/expired/i.test(err.message)) { mfaToken = null; $('li-mfa').hidden = true; $('li-code').hidden = false; document.querySelector('label[for="li-code"]').style.display = ''; document.querySelector('#login-form button[type=submit]').style.display = ''; } }
   });
   $('forgot-form')?.addEventListener('submit', async e => { e.preventDefault(); busy(e.target, true); show($('fg-msg'), '');
@@ -2092,6 +2129,10 @@ header { padding-top: var(--sa-t); }
     const q = nt.quiet || {}, qOn = $('nt-quiet-on'), qShow = () => { $('nt-quiet-fields').hidden = !qOn.checked; };
     qOn.checked = !!q.enabled; $('nt-quiet-start').value = q.start || '22:00'; $('nt-quiet-end').value = q.end || '07:00'; $('nt-quiet-tz').value = q.tz || Intl.DateTimeFormat().resolvedOptions().timeZone;
     qShow(); qOn.addEventListener('change', qShow); summary();
+    api('/account/driving').then(dv => { const el = $('nt-drive'), hm = t => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });   // T-0531: a drive started on a locked phone (not awaited: nothing below waits for it)
+      if (dv.driving && dv.lockedStart) { el.textContent = `Your alerts have been held since ${hm(dv.since)} because a drive started: ${dv.lockedStart.device} said so while Chamber was locked on that phone. This ends by itself at ${hm(dv.endsAt)}, unless Chamber is unlocked on that phone. Not you? Sign that phone out under Security, Signed-in devices: that ends it at once.`; el.hidden = false; }
+      else if (!dv.driving && dv.ended && dv.ended.whileLocked) { el.textContent = `Your last drive was started while Chamber was locked on a phone. It ended at ${hm(dv.ended.at)}: ${dv.ended.why}.`; el.hidden = false; }
+    }).catch(() => { /* not signed in, or this account cannot drive: nothing to show */ });
     $('nt-quiet-save').addEventListener('click', async () => {
       const body = qOn.checked ? { enabled: true, start: $('nt-quiet-start').value, end: $('nt-quiet-end').value, tz: $('nt-quiet-tz').value.trim() || 'UTC' } : { enabled: false };
       try { const d = await api('/account/quiet', body); nt.quiet = d.quiet; summary(); show($('nt-msg'), 'Saved: quiet hours ' + (d.quiet?.enabled ? 'on.' : 'off.'), 'ok'); } catch (e) { show($('nt-msg'), 'Not saved: ' + e.message, 'err'); } });
@@ -2107,11 +2148,14 @@ header { padding-top: var(--sa-t); }
   (async () => {
     await whoami(); renderNav();
     if (view === '/signup' && joinCode) {
-      try { const j = await api('/account/invite/' + joinCode); $('su-join-note').hidden = false; $('su-join-note').textContent = `You're joining “${j.workspace}” (owner: ${j.owner}). No payment needed.`; }
-      catch (e) { show($('su-msg'), e.message, 'err'); }
+      let j = null, err = null; try { j = await api('/account/invite/' + joinCode); } catch (e) { err = e.message; }
+      if (me) showJoin(j, err);                                                   // T-0545 part 2
+      else if (err) show($('su-msg'), err, 'err');
+      else { $('su-join-note').hidden = false; $('su-join-note').textContent = `You're joining “${j.workspace}” (owner: ${j.owner}). No payment needed.`;
+        $('su-join-login').hidden = false; $('su-join-login-a').href = '/login?join=' + encodeURIComponent(joinCode); }
     } else if (view === '/signup') { try { const c = await api('/account/config'); if (c.inviteRequired) { $('su-invite-wrap').hidden = false; $('su-invite').required = true; } } catch {} }
     if (view === '/billing') {
-      renderBilling(); renderWorkspace(); renderTokens(); renderGithub(); renderPolicy(); renderPush(); renderAutomation(); renderSops(); renderHealth();
+      renderBilling(); renderWorkspace(); renderMine(); renderTokens(); renderGithub(); renderPolicy(); renderPush(); renderAutomation(); renderSops(); renderHealth();
       renderScreenLock();                                                                         // T-0241
       renderSessions();                                                                           // T-0241 part 2
       renderRules(); renderNeed2fa(); renderRecheck(); renderPasskeys();                          // T-0241 parts 3, 4 and 5
@@ -2127,7 +2171,9 @@ header { padding-top: var(--sa-t); }
           renderBilling();
         }
       }
-    } else if (me && (view === '/signup' || view === '/login')) {
+    } else if (me && view === '/login' && joinNext) {
+      location.replace('/join/' + joinNext);                                       // T-0545: signed in already: straight back to the invite link
+    } else if (me && ((view === '/signup' && !joinCode) || view === '/login')) {   // T-0545: an invite link no longer sends a signed-in person to their own workspace
       location.replace(me.entitled ? '/app' : '/billing');
     }
   })();

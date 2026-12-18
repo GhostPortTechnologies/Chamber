@@ -19,10 +19,20 @@ Sign in:  chamber login https://chamber.ghostporttechnologies.com        (asks f
 Config lives in ~/.config/chamber/config.json (mode 600). Exit code 0 on success, 1 on an error, 2 on usage.
 SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 """
-import json, os, sys, time, getpass, urllib.request, urllib.error, urllib.parse, mimetypes
+import json, os, re, sys, time, getpass, urllib.request, urllib.error, urllib.parse, mimetypes
+
+_CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+def printable(s):
+    """1.0.1 (T-0568 #4): text from the server (messages, ticket bodies and notes, names, error answers) is shown without control
+    characters: each one prints as \\u00XX instead, so an escape sequence in a message cannot move the cursor, retitle the
+    window or set the clipboard. Line breaks and tabs stay."""
+    return _CTRL.sub(lambda m: "\\u%04x" % ord(m.group()), s)
+_print = print
+def print(*a, **k):                                                 # every line this program prints goes through printable()
+    _print(*(printable(x) if isinstance(x, str) else x for x in a), **k)
 
 CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "chamber", "config.json")
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 def load_config():
     cfg = {}

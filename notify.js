@@ -52,7 +52,12 @@ function decide(acct, { room, isDmRecipient, mentioned } = {}, now = new Date())
   return inQuietHours(acct && acct.quiet, now) || isDriving(acct, now) ? 'hold' : 'send';   // T-0381: a trip holds alerts like quiet hours do
 }
 // T-0381: a person is driving from the moment their own session said so until it says stop, and never longer than 12 hours.
-const DRIVING_MAX_MS = 12 * 3600e3;
-function isDriving(acct, now = new Date()) { const d = acct && acct.driving, t = now instanceof Date ? now.getTime() : Number(now); return !!d && typeof d.since === 'number' && t >= d.since && t - d.since < DRIVING_MAX_MS; }
+// T-0531: a trip the Chamber app started while Chamber was locked on that phone (driving.locked) lasts at most 3 hours, unless
+// the person unlocks Chamber on that phone or says so from a session that is not locked; both remove driving.locked.
+const DRIVING_MAX_MS = 12 * 3600e3, DRIVING_LOCKED_MS = 3 * 3600e3;
+function isDriving(acct, now = new Date()) {
+  const d = acct && acct.driving, t = now instanceof Date ? now.getTime() : Number(now);
+  return !!d && typeof d.since === 'number' && t >= d.since && t - d.since < DRIVING_MAX_MS && !(d.locked && !(t < d.locked.until));   // a locked start without a number for its end counts as over
+}
 
-module.exports = { LEVELS, levelFor, wantsPush, inQuietHours, decide, parseHM, minutesOfDay, isDriving, DRIVING_MAX_MS };
+module.exports = { LEVELS, levelFor, wantsPush, inQuietHours, decide, parseHM, minutesOfDay, isDriving, DRIVING_MAX_MS, DRIVING_LOCKED_MS };

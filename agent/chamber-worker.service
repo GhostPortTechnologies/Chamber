@@ -1,4 +1,6 @@
 # chamber-worker: acts on human-approved [agent] tickets (branch, test, deploy, roll back). Installed by /install.sh --role worker.
+# T-0515: the AI session and the tests do not run here. They run as chamber-ai and chamber-job through the sockets of
+# chamber-worker-ai.socket and chamber-worker-test.socket (the installer writes those units); this account keeps the keys.
 [Unit]
 Description=Chamber worker (acts on approved [agent] tickets)
 After=network-online.target
@@ -19,7 +21,7 @@ MemoryMax=600M
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
-ReadWritePaths=/var/lib/chamber-worker __REPO__
+ReadWritePaths=/var/lib/chamber-worker __REPO__ -/var/lib/chamber-worker-jobs
 NoNewPrivileges=no
 
 [Install]

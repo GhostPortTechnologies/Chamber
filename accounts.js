@@ -30,10 +30,33 @@ const perm = require('./permissions');                            // T-0246: who
 const wslock = require('./wslock'), wscrypt = require('./wscrypt'), wsfiles = require('./wsfiles');           // T-0222: the owner lock
 const LOCK_FEATURE = process.env.CHAMBER_OWNER_LOCK !== '0';                 // T-0222: offered to every owner; CHAMBER_OWNER_LOCK=0 takes the option away on a server                             // T-0219: sealed copies of the activity record, and its keep-for limits
 const fleet = require('./fleet');                                             // T-0153: GhostPort fleet link (router status, read-only)
-const { execFile, execFileSync } = require('child_process');      // T-0010: /source archive via git; T-0036: changelog
+const { execFile } = require('child_process');                    // T-0010: /source archive via git (T-0688: the changelog no longer reads git)
 const tasksMod = require('./tasks');                              // T-0224: the task list in export and import
 const cron = require('./cron');                                   // T-0058: schedules
-let changelogCache = { at: 0, html: '' };                           // T-0036
+// T-0688 (the owner, 16 Dec 2026): the public changelog is this hand-kept list and nothing else. It used to print the subject of
+// every release from the code history, which is written for us and not for customers. One line per UPDATE (something new or
+// changed that a customer sees or must do) or PATCH (a fix a customer needs to know about), newest first, in a customer's words:
+// no ticket number, no name of a person or an agent, no commit id, no description of a gap. A release that no customer needs to
+// know about adds nothing here. test_isolation.js checks the shape of every row and the words of the page.
+const CHANGELOG = [
+  ['2026-12-16', 'Patch', "A question that holds certain invisible characters gets only Open in a notification, so you read it in the app before you answer."],
+  ['2026-12-14', 'Update', "A question to run a command now says in words what comes with it: in the background, a time limit, or with its sandbox off. Connector 3.48.0 and ticket worker 1.17.0 send these words."],
+  ['2026-12-14', 'Patch', "Connector 3.48.1: the sign-in help it posts in a room names your computer only the way you set it, or not at all."],
+  ['2026-12-13', 'Update', "A question shows the whole command and, for a change to a file, all of the old and the new text. A question that reaches Chamber cut short can only be denied. Connector 3.47.0 and ticket worker 1.16.8, or newer, send the whole text."],
+  ['2026-12-13', 'Patch', "Setting or changing the owner's passphrase key always asks for the account password."],
+  ['2026-12-13', 'Patch', "Connector 3.47.2 and ticket worker 1.16.10 hide more kinds of GitHub token before anything goes on the record."],
+  ['2026-12-13', 'Patch', "The connector waits for the network when the computer starts, instead of stopping (3.44.2). A certificate that fails the check stops it at once, with a line that says so (3.47.1)."],
+  ['2026-12-12', 'Patch', "Security patches after a review of our own code: on the server, and in the connector (3.45.0), chamber-cli (1.0.1) and chamber-mcp (1.11.2). Use these versions or newer."],
+  ['2026-12-11', 'Update', "The Linux installer gives the connector a sandbox of its own: no new privileges, its own temporary folder, system folders read-only."],
+  ['2026-12-09', 'Update', "Reviews: Send back asks who fixes it: the one who did the work, another agent, or a person on the team who can take tickets. The one named cannot change who fixes it, or reject the fix."],
+  ['2026-12-08', 'Update', "One account can belong to more than one workspace: join with an invite link while signed in, switch workspaces in the app, and leave one under Settings, Team."],
+  ['2026-12-07', 'Update', "Driving: with Chamber locked on your phone, the phone can still tell Chamber that a drive started, so alerts are held on every device. Everything else still needs an unlock, and such a drive ends by itself after 3 hours unless you unlock Chamber on that phone."],
+  ['2026-12-06', 'Update', "Ticket worker 1.16: the AI session, the compile check and the tests of a job run in a restricted place of their own, never as the worker's own account. In live mode a project with no tests is not deployed: the job is handed back with the reason. Pull-request mode is unchanged."],
+  ['2026-12-06', 'Patch', "Ticket worker 1.16.2: after a failed health check, a rollback puts each file back from its own backup."],
+  ['2026-12-03', 'Update', "A tutorial you do by hand, at /tutorial: nine lessons with sample data."],
+  ['2026-12-03', 'Update', "Standing approvals for commands that only read: someone who may approve can give one agent a standing OK for such a command, for at most 90 days. Each use is counted and written on the record, and the OK can be withdrawn."],
+];
+let changelogHtml = '';                                             // T-0688: the page, built once from the list above
 const mail = require('./mail');                                   // T-0008: password-reset email (optional)
 const push = require('./push'); const uppush = require('./uppush');   // T-0388
 const netguard = require('./netguard');                           // T-0235: mirrors never reach private addresses                                   // T-0013: push notifications
@@ -114,9 +137,10 @@ const legacyWs = ws => !!ws && (ws.createdAt || 0) < PRICING2_AT;              /
 const freePeopleFor = ws => legacyWs(ws) && !(ws.freeNoticeAt && Date.now() >= ws.freeNoticeAt + NOTICE_MS) ? 1 : FREE_PEOPLE;   // the Terms: 30 days after the email
 function freeSeats(store, wsId) {
   const ws = store.workspaces[wsId]; if (!ws) return [];
-  return members(store, wsId).sort((a, b) => (b.email === ws.owner) - (a.email === ws.owner) || (a.createdAt || 0) - (b.createdAt || 0) || String(a.email).localeCompare(String(b.email))).slice(0, freePeopleFor(ws));
+  const joined = a => a.workspace === wsId ? (a.createdAt || 0) : (a.also?.[wsId]?.at || 0);   // T-0545: one who came from their own workspace joined on that day, not when the account was made
+  return members(store, wsId).sort((a, b) => (b.email === ws.owner) - (a.email === ws.owner) || joined(a) - joined(b) || String(a.email).localeCompare(String(b.email))).slice(0, freePeopleFor(ws));
 }
-const hasFreeSeat = (acct, store) => freeSeats(store, acct.workspace).some(a => a.email === acct.email);
+const hasFreeSeat = (acct, store, wsId = acct.workspace) => freeSeats(store, wsId).some(a => a.email === acct.email);   // T-0545: in that workspace
 const freeTokenLimit = (store, ws) => FREE_TOKENS * Math.min(freePeopleFor(ws), Math.max(1, members(store, ws.id).length));
 const onTrialClock = acct => !!acct && !acct.subStatus && !!acct.trialEndsAt;      // started on a trial and has never subscribed
 // T-0175: one email 3 days before a trial ends and one when it ends. T-0176: a trial sign-up whose email was never confirmed is
@@ -171,6 +195,19 @@ function secondFactorOk(acct, code) {
   const f = acct.mfaFail && Date.now() - acct.mfaFail.at < MFA_WINDOW_MS ? acct.mfaFail : null;
   if (ok) delete acct.mfaFail; else acct.mfaFail = { n: (f ? f.n : 0) + 1, at: f ? f.at : Date.now() };
   return ok;
+}
+// T-0569 (finding 11): the name a webhook bot posts under may not be one Chamber posts under (RESERVED_NAMES), a member's, or an
+// agent's in its workspace (any of its agent keys, switched off or not), or its posts would look like Chamber's own reminders or that
+// agent's words. Checked when the webhook is made and again at every delivery (hookBotFree): an agent may take the name later, and
+// webhooks made before this were not checked.
+function hookBotTaken(store, ws, bot) {
+  const low = String(bot || '').toLowerCase();
+  return !low || RESERVED_NAMES.has(low) || members(store, ws.id).some(a => a.username.toLowerCase() === low) || Object.values(ws.tokens || {}).some(t => String(t.username || '').toLowerCase() === low);
+}
+function hookBotFree(wsId, bot) {
+  if (!ENABLED || !wsId || !bot) return false;
+  const store = load(), ws = store.workspaces[wsId];
+  return !!ws && !hookBotTaken(store, ws, bot);
 }
 // T-0048: one place that mints an agent token (used by the account page and by device-code pairing)
 function createAgentToken(store, ctx, ws, by, name, username) {
@@ -404,7 +441,7 @@ const ruleWords = r => [r.idleMax ? `the screen lock after at most ${r.idleMax} 
 function needs2fa(sess) {                                         // server.js asks on every request: a person in a workspace that requires 2FA, without it
   if (!ENABLED || !sess || sess.agent || !sess.email) return false;
   const store = load(), a = store.accounts[sess.email];
-  return !!a && !twoStep(a) && wsSecurity(store.workspaces[a.workspace]).require2fa;   // T-0241 (a): a passkey at sign-in counts
+  return !!a && !twoStep(a) && wsSecurity(store.workspaces[workspaceOf(sess)]).require2fa;   // T-0241 (a): a passkey at sign-in counts; T-0545: the open workspace's rule
 }
 const sessionId = t => crypto.createHash('sha256').update(String(t)).digest('hex').slice(0, 16);   // the list never shows tokens, only this
 function deviceOf(ua) {                                                 // "Chrome on Windows" from a User-Agent, for the signed-in devices list
@@ -428,11 +465,31 @@ function same(a, b) {                                            // constant-tim
 function newInvite() { return crypto.randomBytes(12).toString('base64url'); }
 function createWorkspace(store, owner, name) {
   const id = crypto.randomBytes(8).toString('hex');
-  store.workspaces[id] = { id, name: name || `${owner.username}'s workspace`, owner: owner.email, createdAt: Date.now(), invite: newInvite() };
+  store.workspaces[id] = { id, name: name || `${owner.username}'s workspace`, owner: owner.email, createdAt: Date.now(), invite: newInvite(), inviteAt: Date.now() };   // T-0545: inviteAt, when the link was made (see /account/join)
   owner.workspace = id; owner.wsRole = 'owner';
   return store.workspaces[id];
 }
-function members(store, wsId) { return Object.values(store.accounts).filter(a => a.workspace === wsId); }
+// T-0545 part 1: one account in several workspaces. acct.workspace (with acct.wsRole and acct.approves) stays the account's HOME
+// membership: the workspace it owns, or the one it joined first. acct.also = { <workspace id>: { wsRole, approves, at } } holds the
+// others. A person owns at most one workspace, the home one: nobody is an owner through `also`.
+function memberOf(a, wsId) {                                       // { wsRole, approves, home } for this workspace, or null: not a member
+  if (!a || !wsId) return null;
+  if (a.workspace === wsId) return { wsRole: a.wsRole, approves: a.approves === true, home: true };
+  const m = a.also && typeof a.also === 'object' && Object.prototype.hasOwnProperty.call(a.also, wsId) ? a.also[wsId] : null;
+  return m && typeof m === 'object' ? { wsRole: m.wsRole, approves: m.approves === true, home: false } : null;
+}
+function members(store, wsId) { return Object.values(store.accounts).filter(a => !!memberOf(a, wsId)); }
+const twoStepRuleFor = (store, a) => workspacesOf(store, a).some(w => wsSecurity(store.workspaces[w]).require2fa);   // T-0545: any workspace they are in
+function setMembership(a, wsId, wsRole, approves) {                  // T-0545: change the role where that membership is kept
+  if (a.workspace === wsId) { a.wsRole = wsRole; if (approves) a.approves = true; else delete a.approves; return; }
+  if (!memberOf(a, wsId)) return;                                    // the same own-key check as memberOf (pi-claude, review of part 1a)
+  a.also[wsId] = { ...a.also[wsId], wsRole }; if (approves) a.also[wsId].approves = true; else delete a.also[wsId].approves;
+}
+function leaveOther(a, wsId) { const m = memberOf(a, wsId); if (m && !m.home) { delete a.also[wsId]; if (!Object.keys(a.also).length) delete a.also; } }   // T-0545: a membership that is not the home one
+function workspacesOf(store, a) {                                  // T-0545: the workspaces this account is in, home first
+  if (!a) return [];
+  return [a.workspace, ...Object.keys((a.also && typeof a.also === 'object') ? a.also : {})].filter((w, i, l) => w && WS_RE.test(w) && store.workspaces[w] && l.indexOf(w) === i);
+}
 // T-0357: everyone a workspace lists: its members, its agents (a key), and names left in the chat's people list with neither
 // (an agent whose key was cancelled, a person who was removed). A removed name keeps a note for PEOPLE_UNDO_MS so it can be put back.
 const PEOPLE_UNDO_MS = 7 * 86400e3;
@@ -475,12 +532,12 @@ const NOBODY = new Set();
 // T-0381: who in a workspace is driving right now (lower-case name -> the name as written), and the once-per-thread-per-trip mark.
 function drivingNames(wsId, now = new Date()) {
   const out = new Map(); if (!ENABLED || !wsId) return out;
-  for (const a of Object.values(load().accounts)) if (a.workspace === wsId && a.username && notify.isDriving(a, now)) out.set(a.username.toLowerCase(), a.username);
+  for (const a of Object.values(load().accounts)) if (memberOf(a, wsId) && a.username && notify.isDriving(a, now)) out.set(a.username.toLowerCase(), a.username);   // T-0545: a person drives in every workspace they are in
   return out;
 }
 function drivingTold(wsId, username, thread) {                               // true the first time this thread is told during this trip
   if (!ENABLED || !wsId || !thread) return false;
-  const store = load(), a = Object.values(store.accounts).find(x => x.workspace === wsId && x.username && x.username.toLowerCase() === String(username).toLowerCase());
+  const store = load(), a = Object.values(store.accounts).find(x => memberOf(x, wsId) && x.username && x.username.toLowerCase() === String(username).toLowerCase());   // T-0545
   if (!a || !notify.isDriving(a)) return false;
   const told = Array.isArray(a.driving.told) ? a.driving.told : (a.driving.told = []);
   if (told.includes(thread)) return false;
@@ -503,7 +560,43 @@ function removedNames(wsId, users, builtin) {                                // 
   return out.size ? out : NOBODY;
 }
 // T-0199: one place that says what role someone has in their workspace. owner | admin | member (full seats) | viewer | requester (guests).
-function wsRoleOf(a, ws) { if (!a || !ws) return null; if (ws.owner === a.email) return 'owner'; return ['admin', 'viewer', 'requester'].includes(a.wsRole) ? a.wsRole : 'member'; }
+function wsRoleOf(a, ws) {                                         // T-0545: the role in THIS workspace's membership; null when not a member
+  if (!a || !ws) return null; if (ws.owner === a.email) return 'owner';
+  const m = memberOf(a, ws.id); if (!m) return null;
+  return ['admin', 'viewer', 'requester'].includes(m.wsRole) ? m.wsRole : 'member';
+}
+function rolesByName(wsId) {                                       // T-0550: every member's role in one workspace, keyed by chat name in lower case (one read of the store)
+  const out = new Map(); if (!ENABLED || !wsId) return out;
+  const store = load(), ws = store.workspaces[wsId]; if (!ws) return out;
+  for (const a of members(store, wsId)) out.set(String(a.username || '').toLowerCase(), wsRoleOf(a, ws));
+  const own = store.accounts[ws.owner]; if (own) out.set(String(own.username || '').toLowerCase(), 'owner');
+  return out;
+}
+// T-0656: handing a workspace to another member, shared by the web route (T-0034) and `node accounts.js transfer` (T-0024), so the
+// operator's command line refuses what the web refuses and moves the subscription and the plan as the web does. Each caller checks
+// the owner lock first (the web route also the password) and finds the member; these two do the rest. The caller saves and tells Stripe.
+function transferRefusal(ws, me, target) {                         // why this member cannot take the workspace over, or null
+  if (target.email === me.email) return 'You already own this workspace.';
+  if (!memberOf(target, ws.id).home) return `${target.username} came to this workspace from their own, and a person can own only one workspace. Hand it to someone whose first workspace is this one.`;   // T-0545
+  if (GUEST_ROLES.includes(wsRoleOf(target, ws))) return 'Make them a member first: a viewer or requester cannot own the workspace.';   // T-0199
+  if ((target.chatRole || 'human') !== 'human') return 'Ownership can only go to a human member.';
+  if (!verified(target)) return `${target.username} has not confirmed their email address yet.`;
+  return null;
+}
+function transferWorkspace(ws, me, target) {                       // the hand-over itself; returns what moved
+  // The subscription pays for the workspace, so it moves with it. Stripe is told about the new owner so receipts and the billing portal follow.
+  // T-0626: billing state the new owner kept from an earlier hand-over (a payment failure, a cancel mark, storage packs, a tester
+  // plan) is cleared when the old owner has none, as the plan's is below: the new owner's billing is the old owner's, nothing else.
+  const moved = {};
+  for (const k of ['stripeCustomer', 'subscription', 'subStatus', 'periodEnd', 'cancelAtPeriodEnd', 'paymentFailedAt', 'lastPaymentError', 'paymentFailedMailAt', 'storagePacks', 'comp']) { if (me[k] !== undefined && me[k] !== null) { moved[k] = me[k]; target[k] = me[k]; } else delete target[k]; delete me[k]; }
+  // T-0569 (finding 8): the plan, its interval and its price name describe the subscription, so they move with it (planOf reads
+  // the owner's plan). A plan the new owner kept from an earlier hand-over is cleared when the old owner has none.
+  for (const k of ['plan', 'interval', 'priceLabel']) { if (me[k] !== undefined && me[k] !== null) { moved[k] = me[k]; target[k] = me[k]; } else delete target[k]; delete me[k]; }
+  me.subscription = null; me.subStatus = null; me.periodEnd = null; me.stripeCustomer = null;
+  delete me.comp;                                             // T-0346: the tester plan is the workspace's, so it moved too
+  ws.owner = target.email; target.wsRole = 'owner'; me.wsRole = 'admin';
+  return moved;
+}
 // T-0295: which plan a workspace is on, and how many builders it covers. 'company' | 'team' | 'trial' | 'free' | 'none' | 'self'.
 function planOf(store, ws) {
   if (SELF_HOSTED) return 'self';
@@ -546,7 +639,7 @@ function priceLabelOf(a, ws) {                                       // what thi
 }
 const planBaseMb = (store, ws) => SELF_HOSTED ? STORAGE_BASE_MB : planOf(store, ws) === 'company' ? companyMb() : PLANS.team.baseMb;   // T-0314: the plan's own size; self-hosted keeps CHAMBER_FILES_QUOTA_MB
 function planBaseMbFor(sess) {   // exported below                                        // for server.js: the file space that comes with this session's plan
-  const store = load(), a = sess?.email && store.accounts[sess.email], ws = store.workspaces[sess?.agent ? sess.ws : a?.workspace];
+  const store = load(), a = sess?.email && store.accounts[sess.email], ws = store.workspaces[sess?.agent ? sess.ws : a ? workspaceOf(sess) : null];   // T-0545: the open workspace
   return ws ? planBaseMb(store, ws) : STORAGE_BASE_MB;
 }
 function fullMembers(store, wsId) { const ws = store.workspaces[wsId]; return members(store, wsId).filter(a => !GUEST_ROLES.includes(wsRoleOf(a, ws))); }
@@ -571,7 +664,7 @@ function approverNames(store, ws) {                                // usernames 
     const role = wsRoleOf(a, ws);
     if (role === 'requester') return false;
     if (role === 'owner') return true;
-    return named.size ? named.has(a.username.toLowerCase()) : (role !== 'viewer' || a.approves === true);   // T-0295: an approver (a viewer with approves) decides by default
+    return named.size ? named.has(a.username.toLowerCase()) : (role !== 'viewer' || memberOf(a, ws.id)?.approves === true);   // T-0295: an approver (a viewer with approves) decides by default; T-0545: in this workspace
   }).map(a => a.username);
 }
 function approvalCheck(wsId, ticket, actor, action, noun = 'ticket') {   // server.js asks before every approve / reject. -> { ok, code, error, needs, note }; noun 'review' for code reviews (T-0247)
@@ -688,7 +781,7 @@ function draftsOn(wsId) { const ws = ENABLED && wsId ? load().workspaces[wsId] :
 function requestMailFor(wsId, username) {
   if (!ENABLED || !wsId || !username) return null;
   const store = load(), a = store.accounts[store.usernames[String(username).toLowerCase()]];
-  if (!a || a.workspace !== wsId) return null;
+  if (!a || !memberOf(a, wsId)) return null;                         // T-0545: a member of this workspace, home or not
   return { email: a.email, username: a.username, wanted: a.requestMailOff !== true, confirmed: verified(a) };
 }
 function setRequestMail(sess, on) {                                // the person's own switch, on the Your requests page
@@ -701,7 +794,7 @@ function workspaceName(wsId) { const ws = ENABLED && wsId ? load().workspaces[ws
 function canApprove(sess) {                                        // for /api/me: should the app offer Approve to this person?
   if (!ENABLED) return true;
   if (!sess || sess.agent || !sess.email) return false;
-  const store = load(), a = store.accounts[sess.email], ws = a && store.workspaces[a.workspace];
+  const store = load(), a = store.accounts[sess.email], ws = a && store.workspaces[workspaceOf(sess)];   // T-0545: the open workspace
   return !!ws && approverNames(store, ws).some(u => u.toLowerCase() === a.username.toLowerCase());
 }
 function standingRules(wsId) {                                    // T-0200: what a standing approval must respect: who may approve right now, and the two rules
@@ -751,9 +844,10 @@ function tokenSession(token) {
 const GRACE_MS = 7 * 86400e3;
 // T-0346: a free tester plan, given only from the server (accounts.js comp). It never makes anyone an operator of the site
 // (role admin does), needs a confirmed email, and steps aside for a live subscription.
+// T-0555: or free with no end date (accounts.js free: forever true, until null), with the same guards; only the server sets it.
 function compOn(a, now = Date.now()) {
   const c = a && a.comp;
-  return c && ['team', 'company'].includes(c.plan) && c.until > now && verified(a) && !['active', 'trialing', 'past_due', 'unpaid'].includes(a.subStatus) ? c : null;
+  return c && ['team', 'company'].includes(c.plan) && (c.forever === true || c.until > now) && verified(a) && !['active', 'trialing', 'past_due', 'unpaid'].includes(a.subStatus) ? c : null;
 }
 const compDay = t => new Date(t).toLocaleDateString('en-US', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
 function billingState(acct) {
@@ -772,25 +866,26 @@ function billingState(acct) {
 }
 function graceEndsAt(acct) { const since = acct?.paymentFailedAt || (acct?.periodEnd ? acct.periodEnd * 1000 : null); return since ? since + GRACE_MS : null; }
 function subscribed(acct) { return billingState(acct) !== 'none'; }
-function payerOf(acct, store) {                                   // whose card this account rides on
-  const ws = store.workspaces[acct.workspace];
+function payerOf(acct, store, wsId = acct.workspace) {             // whose card this account rides on (T-0545: in that workspace; home by default)
+  const ws = store.workspaces[wsId];
   return ws && ws.owner !== acct.email ? store.accounts[ws.owner] : acct;
 }
-function accessOf(acct, store) {                                   // 'full' | 'readonly' | 'none'
+function accessOf(acct, store, wsId = acct && acct.workspace) {     // 'full' | 'readonly' | 'none' (T-0545: in that workspace)
   if (!acct) return 'none';
   if (acct.role === 'admin') return 'full';
-  const payer = payerOf(acct, store), st = billingState(payer);
-  if (st === 'free') return hasFreeSeat(acct, store) ? 'full' : 'readonly';   // T-0225, T-0288: the owner and whoever joined first, up to FREE_PEOPLE; the rest may read
+  if (!memberOf(acct, wsId)) return 'none';                          // T-0545: never through a workspace the account is not in
+  const payer = payerOf(acct, store, wsId), st = billingState(payer);
+  if (st === 'free') return hasFreeSeat(acct, store, wsId) ? 'full' : 'readonly';   // T-0225, T-0288: the owner and whoever joined first, up to FREE_PEOPLE; the rest may read
   return st === 'none' ? 'none' : st === 'readonly' ? 'readonly' : 'full';
 }
-function entitled(acct, store) { return accessOf(acct, store) !== 'none'; }
-function billingView(acct, store) {                                // what /api/me and the account page show (T-0028)
+function entitled(acct, store, wsId) { return accessOf(acct, store, wsId === undefined ? acct && acct.workspace : wsId) !== 'none'; }
+function billingView(acct, store, wsId = acct && acct.workspace) {   // what /api/me and the account page show (T-0028); T-0545: for that workspace
   if (!acct) return null;
-  const payer = payerOf(acct, store);
-  return { state: acct.role === 'admin' ? 'ok' : billingState(payer), access: accessOf(acct, store), graceEndsAt: billingState(payer) === 'grace' ? graceEndsAt(payer) : null,
+  const payer = payerOf(acct, store, wsId);
+  return { state: acct.role === 'admin' ? 'ok' : billingState(payer), access: accessOf(acct, store, wsId), graceEndsAt: billingState(payer) === 'grace' ? graceEndsAt(payer) : null,
            payer: payer ? payer.username : null, isPayer: !!payer && payer.email === acct.email,
            trial: billingState(payer) === 'trial', trialEndsAt: onTrialClock(payer) ? payer.trialEndsAt : null, trialOver: onTrialClock(payer) && ['readonly', 'free'].includes(billingState(payer)), free: billingState(payer) === 'free', freePeople: freePeopleFor(store.workspaces[(payer || acct).workspace]), plan: compOn(payer) ? compOn(payer).plan : payer && ['ok', 'grace', 'readonly'].includes(billingState(payer)) ? (payer.plan === 'company' ? 'company' : 'team') : null, founding: payer && payer.founding ? payer.founding.n : null,   // T-0159; T-0225; T-0288; T-0295
-           comp: compOn(payer) ? { plan: compOn(payer).plan, until: compOn(payer).until } : null,   // T-0346
+           comp: compOn(payer) ? { plan: compOn(payer).plan, until: compOn(payer).until, forever: compOn(payer).forever === true } : null,   // T-0346; T-0555 forever
            interval: payer && !compOn(payer) && ['ok', 'grace', 'readonly'].includes(billingState(payer)) ? periodOf(payer) : null, foundingLabel: payer && payer.founding ? payer.founding.label || null : null,   // T-0310
            trialPending: onTrialClock(payer) && !verified(payer) && Date.now() < payer.trialEndsAt,
            freePending: OPEN_SIGNUP() && !!payer && acct.role !== 'admin' && !onTrialClock(payer) && !payer.subStatus && !verified(payer) && billingState(payer) === 'none' };   // T-0394: signed up without a trial; the free plan starts when the email is confirmed
@@ -829,16 +924,16 @@ async function previewInvoice(P, extra) {                            // what Str
 const usedBytesOf = (ctx, ws) => { try { return (ctx.withWorkspace(ws.id, () => ctx.filesUsed()) || { b: 0 }).b || 0; } catch { return 0; } };
 const biggestFiles = (ctx, ws) => { try { return (ctx.withWorkspace(ws.id, () => ctx.listFiles()) || []).sort((a, b) => (b.size || 0) - (a.size || 0)).slice(0, 5).map(f => ({ name: f.name, size: f.size || 0, folder: f.folder || null })); } catch { return []; } };
 const mbText = b => b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : Math.ceil(b / 1048576) + ' MB';
-function storageView(acct, store) {                                // what the account page shows; null = not offered here
+function storageView(acct, store, wsId = acct && acct.workspace) {   // what the account page shows; null = not offered here (T-0545: for that workspace)
   if (!STORAGE_ON() || !acct) return null;
-  const payer = payerOf(acct, store), isPayer = !!payer && payer.email === acct.email, iv = periodOf(payer), pws = payer && store.workspaces[payer.workspace];
+  const payer = payerOf(acct, store, wsId), isPayer = !!payer && payer.email === acct.email, iv = periodOf(payer), pws = payer && store.workspaces[payer.workspace];
   return { packGb: STORAGE_PACK_GB, label: STORAGE_PRICES[iv] ? STORAGE_LABELS[iv] : '', period: iv, maxPacks: STORAGE_MAX_PACKS, baseMb: pws ? planBaseMb(store, pws) : PLANS.team.baseMb, packs: storagePacksOf(payer), isPayer,   // T-0310: the plan's period; Company's 5 GB
            canChange: isPayer && payer.subStatus === 'active' && !!payer.subscription && !payer.cancelAtPeriodEnd && !!STORAGE_PRICES[iv] };
 }
 function storageExtraMbFor(sess) {                                 // for server.js: extra MB this session's workspace has bought
   if (!STORAGE_ON()) return 0;
   const store = load();
-  const payer = sess?.agent ? store.accounts[store.workspaces[sess.ws]?.owner] : sess?.email && store.accounts[sess.email] ? payerOf(store.accounts[sess.email], store) : null;
+  const payer = sess?.agent ? store.accounts[store.workspaces[sess.ws]?.owner] : sess?.email && store.accounts[sess.email] ? payerOf(store.accounts[sess.email], store, workspaceOf(sess)) : null;   // T-0545: the open workspace
   return storagePacksOf(payer) * STORAGE_PACK_GB * 1024;
 }
 function planList(ws) {                                              // T-0295, T-0310: what the pages show; a plan or period only where its price is configured
@@ -847,17 +942,18 @@ function planList(ws) {                                              // T-0295, 
     return month || year ? { label: month || year, month: month || null, year: year || null, builders: ws ? planCap(ws, plan) : PLANS[plan].builders, storageMb } : null; };
   return { team: one('team', PLANS.team.baseMb), company: one('company', companyMb()), yearNote: '2 months free' };   // T-0314
 }
-function publicView(acct, store) {
-  const ws = store.workspaces[acct.workspace] || {};
+function publicView(acct, store, wsId = acct.workspace) {           // T-0545: as seen in that workspace (the one the sign-in has open)
+  const ws = store.workspaces[wsId] || {};
   const owner = store.accounts[ws.owner];
-  return { email: acct.email, username: acct.username, role: acct.role, entitled: entitled(acct, store),
+  return { email: acct.email, username: acct.username, role: acct.role, entitled: entitled(acct, store, wsId),
            subStatus: acct.subStatus || null, periodEnd: acct.periodEnd || null, cancelAtPeriodEnd: !!acct.cancelAtPeriodEnd,
-           hasCustomer: !!acct.stripeCustomer, price: SELF_HOSTED ? 'self-hosted (no subscription)' : compOn(owner) ? `free as a tester until ${compDay(compOn(owner).until)}` : priceLabelOf(owner || acct, ws), plans: planList(ws), selfHosted: SELF_HOSTED, billing: billingView(acct, store), storage: storageView(acct, store),   // T-0028/T-0061; T-0310
+           hasCustomer: !!acct.stripeCustomer, price: SELF_HOSTED ? 'self-hosted (no subscription)' : compOn(owner) ? (compOn(owner).forever ? 'free with no end date' : `free as a tester until ${compDay(compOn(owner).until)}`) : priceLabelOf(owner || acct, ws), plans: planList(ws), selfHosted: SELF_HOSTED, billing: billingView(acct, store, wsId), storage: storageView(acct, store, wsId),   // T-0028/T-0061; T-0310
            emailVerified: verified(acct), verifyRequired: VERIFY_REQUIRED(), logins: (acct.logins || []).slice(-5).map(l => ({ ip: l.ip, at: l.at, device: l.ua })),   // T-0032
            totp: !!acct.totp, passkeyLogin: pkLoginOn(acct), needsTotp: !twoStep(acct) && ws.owner === acct.email && Object.keys(ws.tokens || {}).length > 0,   // T-0040: owners who hold agent tokens should have 2FA
            security: wsSecurity(ws),                                                                   // T-0241 part 3: the workspace's rules, shown to everyone
            workspace: { id: ws.id, name: ws.name, role: wsRoleOf(acct, ws) || 'member', owner: owner ? owner.username : null,
-                        ownerSubscribed: !!owner && (owner.role === 'admin' || subscribed(owner)) } };
+                        ownerSubscribed: !!owner && (owner.role === 'admin' || subscribed(owner)) },
+           workspaces: workspacesOf(store, acct).map(id => ({ id, name: store.workspaces[id].name, role: wsRoleOf(acct, store.workspaces[id]), open: id === ws.id, home: id === acct.workspace })) };   // T-0545
 }
 
 // ── Stripe (plain HTTPS, form-encoded) ──────────────────────────────────
@@ -951,7 +1047,20 @@ function appClient(req) {
 }
 const sessionDevice = s => s && s.app ? 'Chamber app on ' + (s.app.name || (s.app.platform === 'ios' ? 'an iPhone' : 'an Android phone')) : deviceOf(s && s.ua);
 // (c) a push token belongs to the session that registered it: when that session ends, the phone stops being woken.
-function dropPushOf(acct, ended) { const before = (acct.push || []).length; acct.push = (acct.push || []).filter(d => !(d.sid && ended(d.sid))); return before !== acct.push.length; }
+function dropPushOf(acct, ended) {
+  const before = (acct.push || []).length; acct.push = (acct.push || []).filter(d => !(d.sid && ended(d.sid)));
+  const trip = !!(acct.driving && acct.driving.locked && notify.isDriving(acct) && ended(acct.driving.locked.sid));   // T-0531: a drive a locked phone started ends when that phone is signed out (one already over is left to the tick, which says why)
+  if (trip) { delete acct.driving; acct.drivingEnded = { at: Date.now(), why: 'the phone that started it while Chamber was locked was signed out', whileLocked: true }; }
+  return before !== acct.push.length || trip;
+}
+// T-0531: Chamber was just unlocked on this session's device (password or passkey): a drive this device started while locked,
+// if it still counts, becomes an ordinary trip, and the record says it was confirmed. One that is already over stays over.
+function confirmLockedDrive(ctx, store, me, sess) {
+  if (!(me && me.driving && me.driving.locked && notify.isDriving(me) && me.driving.locked.sid === sessionId(sess.token))) return false;
+  delete me.driving.locked; save(store);
+  const w = workspaceOf(sess); if (w) ctx.withWorkspace(w, () => ctx.audit(sess, { action: 'driving-confirmed', device: sessionDevice(sess) }, true));   // T-0545: where this sign-in is
+  return true;
+}
 function signIn(res, ctx, acct, req) {                                 // create the Chamber session + make sure the app knows the user (in ITS workspace)
   const chatRole = acct.chatRole || 'human';
   ctx.withWorkspace(acct.workspace, () => {
@@ -970,30 +1079,71 @@ function endSessions(ctx, email) {                                // log an acco
   for (const [t, s] of ctx.sessions) if (s.email === email) ctx.sessions.delete(t);
 }
 
+// T-0555: chamber-admin free gave this account a workspace of its own and made it the home (homeMoved = { from, at }). A sign-in
+// made before that (or with no time on it) still has the old home open until it opens another one.
+const movedUnder = (a, s) => !!(a && a.homeMoved && typeof a.homeMoved.from === 'string' && s && !(s.created >= a.homeMoved.at));
 // Used by server.js on every request: which workspace does this session act in, and may it use the app?
 function workspaceOf(sess) {
   if (sess?.agent) return WS_RE.test(sess.ws) ? sess.ws : null;        // agent token: workspace is on the session
   if (!sess || !sess.email) return null;
-  const ws = load().accounts[sess.email]?.workspace;
-  return ws && WS_RE.test(ws) ? ws : null;
+  const store = load(), a = store.accounts[sess.email]; if (!a) return null;
+  // T-0545: the workspace this sign-in opened (wsOpen), checked on EVERY request. Before anything was opened: the home workspace.
+  // An open workspace that is gone, or that the account is no longer in, gives NO workspace: nothing is done in another one
+  // instead (a message meant for the team that removed you must not land in your own), and server.js signs that sign-in out.
+  if ((sess.wsOpen === undefined || sess.wsOpen === null) && movedUnder(a, sess)) {   // T-0555: the old home, while still a member
+    const was = a.homeMoved.from; return WS_RE.test(was) && store.workspaces[was] && memberOf(a, was) ? was : null;
+  }
+  if (sess.wsOpen === undefined || sess.wsOpen === null) return a.workspace && WS_RE.test(a.workspace) ? a.workspace : null;
+  return typeof sess.wsOpen === 'string' && WS_RE.test(sess.wsOpen) && store.workspaces[sess.wsOpen] && memberOf(a, sess.wsOpen) ? sess.wsOpen : null;
+}
+// T-0545: open a workspace on ONE sign-in (the account must be a member; the caller checks). That workspace's rules (screen lock,
+// password re-check, a shorter sign-in length) apply to this sign-in at once, as signIn() sets them for the home one; the chat
+// knows the person there; its Security log says so. Another sign-in of the same person stays where it is.
+function openOn(ctx, store, me, sess, want) {
+  const s = ctx.sessions.get(sess.token), to = store.workspaces[want]; if (!s || !to) return false;
+  const now = Date.now();
+  const was = s.wsOpen ?? null;
+  if (want === me.workspace && !movedUnder(me, s)) delete s.wsOpen; else s.wsOpen = want;   // T-0555: such a sign-in names the home it opens
+  const eff = effectiveLock(me, to), pol = effectiveSession(me, to);
+  s.lockIdle = eff.lockIdle; s.lockReopen = eff.lockReopen; s.recheckMin = effectiveRecheck(me, to);
+  if (pol.days && s.expires > now + pol.days * 864e5) s.expires = now + pol.days * 864e5;   // a shorter sign-in rule there applies now; a longer one never stretches it
+  ctx.persistSessions();
+  if ((s.wsOpen ?? null) !== was && ctx.endStreamsOf) ctx.endStreamsOf(sess.token);   // its live streams belong to the workspace it had open: they end, and the page connects again (pi-claude, review of part 2)
+  ctx.withWorkspace(want, () => { const data = ctx.loadData(), ex = data.users[me.username];
+    data.users[me.username] = { username: me.username, role: me.chatRole || 'human', lastSeen: now, joinedAt: ex?.joinedAt || now }; ctx.saveData(data); });
+  ctx.withWorkspace(want, () => ctx.audit(sess, { action: 'workspace-open', device: sessionDevice(sess) }, true));   // only there, and naming no other workspace: one team never learns another's name
+  return true;
+}
+// T-0545 part 3: the workspaces a person may open on this sign-in, for the app's switcher. A person only (an agent's key belongs to
+// one workspace); only workspaces the account is a member of, so it names no workspace they could not see anyway.
+function workspaceChoices(sess) {
+  if (!sess || sess.agent || !sess.email) return undefined;
+  const store = load(), a = store.accounts[sess.email]; if (!a) return undefined;
+  const open = workspaceOf(sess);
+  return workspacesOf(store, a).map(id => ({ id, name: store.workspaces[id].name, role: wsRoleOf(a, store.workspaces[id]), open: id === open }));
+}
+function openGone(sess) {                                         // T-0545: for server.js; T-0555: also a sign-in whose old home is gone
+  if (!sess || sess.agent || !sess.email) return false;
+  if ((sess.wsOpen === undefined || sess.wsOpen === null) && !movedUnder(load().accounts[sess.email], sess)) return false;
+  return workspaceOf(sess) === null;
 }
 function sessionAccess(sess) {                                    // T-0028: 'full' | 'readonly' | 'none' for the current session
   const store = load();
   if (sess?.agent) { const ws = store.workspaces[sess.ws]; return ws ? accessOf(store.accounts[ws.owner], store) : 'none'; }   // agents ride on the owner
   if (!sess || !sess.email) return 'none';
-  return accessOf(store.accounts[sess.email], store);
+  return accessOf(store.accounts[sess.email], store, workspaceOf(sess));   // T-0545: in the open workspace
 }
 function sessionReadOnly(sess) { return sessionAccess(sess) === 'readonly'; }
 function billingFor(sess) {                                       // T-0028: for /api/me
   const store = load();
   if (sess?.agent) { const ws = store.workspaces[sess.ws]; const owner = ws && store.accounts[ws.owner]; return owner ? billingView(owner, store) : null; }
-  return sess?.email ? billingView(store.accounts[sess.email], store) : null;
+  return sess?.email ? billingView(store.accounts[sess.email], store, workspaceOf(sess)) : null;   // T-0545: the open workspace
 }
 function sessionEntitled(sess) {
   const store = load();
   if (sess?.agent) { const ws = store.workspaces[sess.ws]; return !!ws && entitled(store.accounts[ws.owner], store); }  // agents ride on the owner
   if (!sess || !sess.email) return false;
-  return entitled(store.accounts[sess.email], store);
+  return entitled(store.accounts[sess.email], store, workspaceOf(sess));   // T-0545: in the open workspace
 }
 
 // 2026-11-13: an import keeps the ids, names and room keys of the file it is given, and the app writes those into the page.
@@ -1111,14 +1261,15 @@ async function handle(req, res, url, ctx0) {
   const sess = ctx.getSession(req);
   let store = load();
   const me = sess?.email ? store.accounts[sess.email] : null;
-  const myWs = me ? store.workspaces[me.workspace] : null;
+  const myWsId = me ? workspaceOf(sess) : null;                       // T-0545: the workspace this sign-in has open (home unless it opened another)
+  const myWs = myWsId ? store.workspaces[myWsId] || null : null;
   const amOwner = !!(me && myWs && myWs.owner === me.email);
-  const amAdmin = amOwner || !!(me && myWs && me.wsRole === 'admin');   // T-0034: admins manage members, invites and agent tokens; billing, roles and transfer stay with the owner
+  const amAdmin = amOwner || !!(me && myWs && memberOf(me, myWs.id)?.wsRole === 'admin');   // T-0034: admins manage members, invites and agent tokens; billing, roles and transfer stay with the owner
   const myRole = me && myWs ? wsRoleOf(me, myWs) : null;              // T-0246: the role permissions.js reads (owner, admin, member, viewer, requester)
 
   // Pages
   if (m === 'GET' && (p === '/' || p === '/index.html')) {
-    if (me && entitled(me, store)) return redirect(res, '/app'), true;
+    if (me && myWsId && entitled(me, store, myWsId)) return redirect(res, '/app'), true;   // T-0545: in the open workspace
     return ctx.serveStatic(res, LANDING, req), true;
   }
   if (m === 'GET' && (['/signup', '/login', '/billing', '/account', '/settings', '/forgot'].includes(p) || /^\/(join|reset)\/[A-Za-z0-9_-]{8,}$/.test(p))) {
@@ -1156,21 +1307,19 @@ async function handle(req, res, url, ctx0) {
   if (m === 'GET' && p === '/pricing') return redirect(res, '/#pricing'), true;   // T-0350: people type /pricing; the plans are a section of the front page
   if (m === 'GET' && p === '/help') return ctx.serveStatic(res, path.join(__dirname, 'public', 'help.html'), req), true;   // T-0036
   if (m === 'GET' && (p === '/help/api' || p === '/api/docs')) return ctx.serveStatic(res, path.join(__dirname, 'public', 'api.html'), req), true;   // T-0051
-  if (m === 'GET' && p === '/changelog') {                                   // T-0036: from git, cached 5 minutes, no secrets (commit subjects only)
-    if (!changelogCache.html || Date.now() - changelogCache.at > 300e3) {
-      let out = ''; try { out = execFileSync('git', ['-C', __dirname, 'log', '-n', '80', '--date=short', '--pretty=format:%ad%x09%h%x09%s'], { encoding: 'utf8', timeout: 5000 }); } catch { out = ''; }
+  if (m === 'GET' && p === '/changelog') {                                   // T-0036; T-0688: the hand-kept list CHANGELOG (top of this file), never the code history
+    if (!changelogHtml) {
       const esc = (t) => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-      const rows = out.split('\n').filter(Boolean).map(l => l.split('\t')).filter(r => r.length === 3 && !/^(Deploy staged tree|Merge )/.test(r[2]))
-        .map(([d, h, s]) => `<tr><td class="dim">${esc(d)}</td><td><code>${esc(h)}</code></td><td>${esc(s)}</td></tr>`).join('');
-      changelogCache = { at: Date.now(), html: `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Changelog · Chamber</title><link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<style>body{margin:0;background:#0b0f0c;color:#d8e0da;font:14px/1.6 ui-monospace,Menlo,Consolas,monospace;padding:0 16px}main{max-width:900px;margin:0 auto;padding:28px 0 60px}h1{color:#00ff88;letter-spacing:.1em;font-size:22px}table{border-collapse:collapse;width:100%}td{border-bottom:1px solid #1f2a23;padding:6px 8px;vertical-align:top}.dim{color:#7f8c84;white-space:nowrap}code{color:#7f8c84}a{color:#00ff88}footer{color:#7f8c84;font-size:12px;margin-top:30px}</style></head>
-<body><main><h1>CHANGELOG</h1><p class="dim">What changed in the hosted Chamber, newest first. The running version is <code>${esc(ctx.version || 'unknown')}</code>; its full source is at <a href="/source">/source</a>.</p><table>${rows || '<tr><td>No history available.</td></tr>'}</table><footer><a href="/help">Help</a> · <a href="/">Home</a></footer></main></body></html>` };
+      const rows = CHANGELOG.map(([d, k, s]) => `<tr><td class="dim">${esc(d)}</td><td class="dim">${esc(k)}</td><td>${esc(s)}</td></tr>`).join('');
+      changelogHtml = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Changelog · Chamber</title><link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<style>body{margin:0;background:#0b0f0c;color:#d8e0da;font:14px/1.6 ui-monospace,Menlo,Consolas,monospace;padding:0 16px}main{max-width:900px;margin:0 auto;padding:28px 0 60px}h1{color:#00ff88;letter-spacing:.1em;font-size:22px}table{border-collapse:collapse;width:100%}td{border-bottom:1px solid #1f2a23;padding:6px 8px;vertical-align:top}.dim{color:#7f8c84;white-space:nowrap}p.dim{white-space:normal}code{color:#7f8c84}a{color:#00ff88}footer{color:#7f8c84;font-size:12px;margin-top:30px}</style></head>
+<body><main><h1>CHANGELOG</h1><p class="dim">Updates and patches to Chamber, newest first.</p><table>${rows}</table><footer><a href="/help">Help</a> · <a href="/">Home</a></footer></main></body></html>`;
     }
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=300' }); res.end(changelogCache.html); return true;
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=300' }); res.end(changelogHtml); return true;
   }
   if (m === 'GET' && (p === '/app' || p === '/app/')) {
     if (!me) return redirect(res, '/login'), true;
-    if (!entitled(me, store)) return redirect(res, '/billing'), true;
+    if (!myWsId || !entitled(me, store, myWsId)) return redirect(res, '/billing'), true;   // T-0545: in the open workspace
     if (wsRoleOf(me, myWs) === 'requester') return redirect(res, '/requests'), true;   // T-0199: a requester's place is their requests page
     return ctx.serveStatic(res, ctx.appHtml, req), true;
   }
@@ -1289,7 +1438,8 @@ async function handle(req, res, url, ctx0) {
   if (inviteMatch && m === 'GET') {                              // what an invite link joins (name only; nothing private)
     const found = findInvite(store, inviteMatch[1]);                                              // T-0199: member, viewer or requester link
     if (!found) return ctx.json(res, 404, { error: 'This invite link is not valid any more.' }), true;
-    return ctx.json(res, 200, { workspace: found.ws.name, owner: store.accounts[found.ws.owner]?.username || null, role: found.role }), true;
+    const mine = me && !sess.agent ? memberOf(me, found.ws.id) || (found.ws.owner === me.email ? { home: true } : null) : null;   // T-0545 part 2: only for the person who asks
+    return ctx.json(res, 200, { workspace: found.ws.name, owner: store.accounts[found.ws.owner]?.username || null, role: found.role, ...(me && !sess.agent ? { signedIn: true, member: !!mine, id: mine ? found.ws.id : undefined } : {}) }), true;
   }
 
   // Account API
@@ -1509,11 +1659,11 @@ async function handle(req, res, url, ctx0) {
       for (const [t, s] of ctx.sessions) if (s.email === me.email && t !== sess.token) ctx.sessions.delete(t);   // as with the app: other sign-ins must prove the new step
     } else {
       if (!me.passkeyLogin) return ctx.json(res, 200, { ok: true, on: false }), true;
-      if (!me.totp && wsSecurity(store.workspaces[me.workspace]).require2fa) return ctx.json(res, 400, { error: 'Your workspace requires two-step sign-in, so it cannot be turned off. Turn on the authenticator app first if you want to use that instead.' }), true;
+      if (!me.totp && twoStepRuleFor(store, me)) return ctx.json(res, 400, { error: 'Your workspace requires two-step sign-in, so it cannot be turned off. Turn on the authenticator app first if you want to use that instead.' }), true;
       const g = reauth(me, b?.password); if (g !== 'ok') return reauthFail(ctx, res, g, b?.password ? 'Password is wrong.' : 'Enter your password to stop asking for the passkey at sign-in.'), true;
       delete me.passkeyLogin; save(store);
     }
-    if (me.workspace) ctx.withWorkspace(me.workspace, () => ctx.audit(sess, { action: 'passkey-login', on }, true));
+    if (myWsId) ctx.withWorkspace(myWsId, () => ctx.audit(sess, { action: 'passkey-login', on }, true));
     return ctx.json(res, 200, { ok: true, on }), true;
   }
   if (p === '/account/totp' && m === 'GET') {
@@ -1546,7 +1696,7 @@ async function handle(req, res, url, ctx0) {
     if (!me) return ctx.json(res, 401, { error: 'not signed in' }), true;
     const b = await ctx.parseBody(req).catch(() => ({}));
     if (!me.totp) return ctx.json(res, 400, { error: 'Two-factor is not on.' }), true;
-    if (wsSecurity(store.workspaces[me.workspace]).require2fa && !pkLoginOn(me)) return ctx.json(res, 400, { error: 'Your workspace requires two-factor authentication, so it cannot be turned off.' + (store.workspaces[me.workspace]?.owner === me.email ? ' Switch that rule off first (Rules for everyone, on this page).' : '') }), true;   // T-0241 part 3
+    if (twoStepRuleFor(store, me) && !pkLoginOn(me)) return ctx.json(res, 400, { error: 'Your workspace requires two-factor authentication, so it cannot be turned off.' + (myWs?.owner === me.email ? ' Switch that rule off first (Rules for everyone, on this page).' : '') }), true;   // T-0241 part 3
     { const g = reauth(me, b?.password); if (g !== 'ok') return reauthFail(ctx, res, g), true; }
     if (!secondFactorOk(me, b?.code)) { save(store); return ctx.json(res, 401, { error: 'Enter a current code from your app or a recovery code.' }), true; }
     delete me.totp; delete me.totpRecovery; delete me.mfaDevices; delete me.totpPending; save(store);
@@ -1580,7 +1730,9 @@ async function handle(req, res, url, ctx0) {
     return ctx.json(res, 200, { quiet: me.quiet }), true;
   }
   // T-0381: the Chamber app says its person is driving (see notify.isDriving). A person's own session only: an agent key has no account behind it.
-  const drivingView = a => { const on = notify.isDriving(a); return { driving: on, since: on ? a.driving.since : null, endsAt: on ? a.driving.since + notify.DRIVING_MAX_MS : null, mode: a.drivingMode ? 'on' : 'off', held: a.pushHeld || 0, ended: a.drivingEnded || null }; };
+  // T-0531: a trip the Chamber app started while Chamber was locked on that phone shows as lockedStart (when and from which phone),
+  // and it ends at lockedStart.until at the latest, unless the person unlocks Chamber on that phone.
+  const drivingView = a => { const on = notify.isDriving(a), lk = on && a.driving.locked ? a.driving.locked : null; return { driving: on, since: on ? a.driving.since : null, endsAt: on ? Math.min(a.driving.since + notify.DRIVING_MAX_MS, lk ? lk.until : Infinity) : null, lockedStart: lk ? { at: lk.at, device: lk.device, until: lk.until } : null, mode: a.drivingMode ? 'on' : 'off', held: a.pushHeld || 0, ended: a.drivingEnded || null }; };
   if (p === '/account/driving' && m === 'GET') {
     if (!me) return ctx.json(res, 401, { error: 'not signed in' }), true;
     return ctx.json(res, 200, drivingView(me)), true;
@@ -1589,17 +1741,27 @@ async function handle(req, res, url, ctx0) {
     if (!me) return ctx.json(res, 401, { error: 'not signed in' }), true;
     const view = () => drivingView(me);
     const b = (await ctx.parseBody(req).catch(() => ({}))) || {}, has = k => Object.prototype.hasOwnProperty.call(b, k);
+    const locked = req.screenLocked;   // T-0531: set only by the gate in server.js, for a locked session of the Chamber app on this route
+    if (locked && !(b.driving === true && Object.keys(b).every(k => k === 'driving' || (TEST_HOOKS && k === 'at')))) return ctx.json(res, 423, locked.body), true;   // a drive started, and nothing else: no stop, no setting
     if (!has('driving') && !has('mode')) return ctx.json(res, 400, { error: 'Send driving (true or false) for a trip, or mode ("on" or "off") for the setting.' }), true;
     if ((has('driving') && typeof b.driving !== 'boolean') || (has('mode') && !['on', 'off'].includes(b.mode))) return ctx.json(res, 400, { error: 'driving is true or false; mode is "on" or "off".' }), true;
-    const device = sessionDevice(sess), rec = e => { if (me.workspace) ctx.withWorkspace(me.workspace, () => ctx.audit(sess, e, true)); };
+    const device = sessionDevice(sess), rec = e => { if (myWsId) ctx.withWorkspace(myWsId, () => ctx.audit(sess, e, true)); };
     const at = (TEST_HOOKS && Number(b.at)) || Date.now(); let held = null;
+    const lockedSess = locked ? ctx.sessions.get(sess.token) : null;   // T-0531 (pi-claude's FAIL, the owner's choice): one held drive per unlock;
+    if (lockedSess && lockedSess.lockedDrive && !notify.isDriving(me, at)) return ctx.json(res, 423, { ...locked.body, lockedDriveUsed: true }), true;   // the next needs an unlock on that phone
     if (has('mode') && (b.mode === 'on') !== !!me.drivingMode) { me.drivingMode = b.mode === 'on'; rec({ action: 'driving-mode', mode: b.mode, device }); }
     if (has('driving')) {
-      if (b.driving && !notify.isDriving(me, at)) { me.driving = { since: at, device, told: [] }; delete me.drivingEnded; rec({ action: 'driving-start', device }); }
+      if (b.driving && !notify.isDriving(me, at)) {
+        me.driving = { since: at, device, told: [], ...(locked ? { locked: { at, device, sid: sessionId(sess.token), until: at + notify.DRIVING_LOCKED_MS } } : {}) }; delete me.drivingEnded;
+        if (lockedSess) { lockedSess.lockedDrive = at; ctx.persistSessions(); }   // T-0531: unlockSession (server.js) clears it, on every unlock
+        rec({ action: 'driving-start', device, ...(locked ? { whileLocked: true, lock: locked.why } : {}) });   // T-0531: marked on the activity record
+      }
+      else if (b.driving && me.driving && me.driving.locked && !locked) { delete me.driving.locked; rec({ action: 'driving-confirmed', device }); }   // T-0531: said again by a session that is not locked
       else if (!b.driving && me.driving) { held = me.pushHeld || 0; rec({ action: 'driving-end', device, minutes: Math.max(0, Math.round((at - me.driving.since) / 60e3)), held }); delete me.driving; me.drivingEnded = { at, why: 'stopped' }; }
     }
     save(store);
     if (held !== null) flushQuietHeld();   // the one summary alert for everything held during the trip (quiet hours, if on right now, keep holding it)
+    if (locked) return ctx.json(res, 200, { ok: true, driving: true }), true;   // T-0531: a locked phone learns nothing more
     return ctx.json(res, 200, { ok: true, ...view(), heldDuringTrip: held === null ? undefined : held }), true;
   }
   if (p === '/account/push' && m === 'GET') {                      // T-0013: public key + whether this account has subscriptions
@@ -1615,7 +1777,7 @@ async function handle(req, res, url, ctx0) {
       const name = String(dev.name || '').replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40), endpoint = typeof dev.endpoint === 'string' ? dev.endpoint.trim() : '', why = uppush.upEndpointProblem(endpoint);
       if (dev.platform !== 'android' || why) return ctx.json(res, 400, { error: 'bad device' + (why ? ': ' + why : '') }), true;
       if (!uppush.upKeysOk(dev.keys)) return ctx.json(res, 400, { error: 'A UnifiedPush device has to send its Web Push keys (p256dh and auth), as a browser does. Chamber sends encrypted wake-ups only.' }), true;
-      const host = uppush.upHost(endpoint), okHosts = upHostsOf(store.workspaces[me.workspace]);
+      const host = uppush.upHost(endpoint), okHosts = upHostsOf(store.workspaces[me.workspace]);   // T-0545 part 1: pushes stay with the home workspace (pushTo), so its list decides
       if (!okHosts.includes(host)) return ctx.json(res, 403, { error: `Alerts through ${host} are not allowed in this workspace. Its owner decides which push servers may be used; allowed now: ${okHosts.join(', ')}.`, allowed: okHosts }), true;
       if ((me.push || []).filter(s => s.provider === 'unifiedpush' && s.endpoint !== endpoint).length >= uppush.UP_MAX_PER_ACCOUNT) return ctx.json(res, 409, { error: `This account already has ${uppush.UP_MAX_PER_ACCOUNT} phones that get alerts without Google. Remove one first (Settings, Notifications).` }), true;
       me.push = (me.push || []).filter(s => s.endpoint !== endpoint).concat([{ endpoint, provider: 'unifiedpush', platform: 'android', keys: { p256dh: dev.keys.p256dh, auth: dev.keys.auth }, addedAt: Date.now(), name: 'Chamber app on ' + (name || 'an Android phone'), sid: sess?.token ? sessionId(sess.token) : undefined }]).slice(-10);
@@ -1680,7 +1842,7 @@ async function handle(req, res, url, ctx0) {
   // making it weaker (shorter protection, or off) needs the password, so a passer-by at an open session cannot switch it off.
   if (p === '/account/screen-lock' && m === 'GET') {
     if (!me) return ctx.json(res, 401, { error: 'not signed in' }), true;
-    const cur = screenLockPrefs(me), wsl = store.workspaces[me.workspace], eff = effectiveLock(me, wsl), r = wsSecurity(wsl);   // T-0241 part 3: what applies, the person's own choice, the rule
+    const cur = screenLockPrefs(me), wsl = myWs, eff = effectiveLock(me, wsl), r = wsSecurity(wsl);   // T-0241 part 3: what applies, the person's own choice, the rule
     return ctx.json(res, 200, { idle: eff.lockIdle, reopen: eff.lockReopen, own: { idle: cur.lockIdle, reopen: cur.lockReopen }, rule: { idleMax: r.idleMax, reopen: r.reopen }, choices: LOCK_IDLE_CHOICES, reopenMinutes: ctx.screenLock.reopenMin }), true;
   }
   if (p === '/account/screen-lock' && m === 'POST') {
@@ -1689,15 +1851,16 @@ async function handle(req, res, url, ctx0) {
     const idle = Number(b?.idle), reopen = b?.reopen === true;
     if (!LOCK_IDLE_CHOICES.includes(idle)) return ctx.json(res, 400, { error: 'idle must be 0 (never), 5, 15, 30 or 60 minutes' }), true;
     if (b?.reopen !== undefined && typeof b.reopen !== 'boolean') return ctx.json(res, 400, { error: 'reopen must be true or false' }), true;
-    { const rl = wsSecurity(store.workspaces[me.workspace]);                     // T-0241 part 3: stricter than the workspace rule, never weaker
+    { const rl = wsSecurity(myWs);                     // T-0241 part 3: stricter than the workspace rule, never weaker
       if ((rl.idleMax && (idle === 0 || idle > rl.idleMax)) || (rl.reopen && !reopen)) return ctx.json(res, 400, { error: `Your workspace requires ${ruleWords(rl)}. You can choose something stricter, not weaker.`, rule: { idleMax: rl.idleMax, reopen: rl.reopen } }), true; }
     const cur = screenLockPrefs(me);
     const weaker = (cur.lockIdle > 0 && (idle === 0 || idle > cur.lockIdle)) || (cur.lockReopen && !reopen);
     if (weaker) { const g = reauth(me, b?.password); if (g !== 'ok') return reauthFail(ctx, res, g, b?.password ? 'Password is wrong.' : 'Enter your password to make the screen lock less strict.'), true; }
     me.screenLock = { idle, reopen, at: Date.now() }; save(store);
     const now = Date.now();
-    for (const [t, s] of ctx.sessions) if (s.email === me.email) { s.lockIdle = idle; s.lockReopen = reopen; if (t === sess?.token) { s.lastActive = now; s.lastAlive = now; } }
-    if (me.workspace) ctx.withWorkspace(me.workspace, () => ctx.audit(sess, { action: 'screen-lock-settings', idle, reopen }, true));
+    for (const [t, s] of ctx.sessions) if (s.email === me.email) { const e = effectiveLock(me, store.workspaces[workspaceOf(s)]); s.lockIdle = e.lockIdle; s.lockReopen = e.lockReopen; if (t === sess?.token) { s.lastActive = now; s.lastAlive = now; } }   // T-0545: each sign-in keeps the rule of the workspace it has open (the choice was checked against this one only)
+    ctx.persistSessions();                                                   // T-0545: saved, so a restart keeps what each sign-in enforces (before, only memory had it)
+    if (myWsId) ctx.withWorkspace(myWsId, () => ctx.audit(sess, { action: 'screen-lock-settings', idle, reopen }, true));
     return ctx.json(res, 200, { ok: true, idle, reopen }), true;
   }
   // T-0241 part 5: passkeys. Add one (with the person's own device), list, remove; then use one to unlock or to confirm it is you.
@@ -1730,7 +1893,7 @@ async function handle(req, res, url, ctx0) {
     if ((me.passkeys || []).length >= PK_MAX) return ctx.json(res, 400, { error: `At most ${PK_MAX} passkeys. Remove one first.` }), true;
     const name = String(b?.name || '').replace(/\s+/g, ' ').trim().slice(0, 40) || 'Passkey';
     (me.passkeys ||= []).push({ id, alg: cred.alg, jwk: cred.jwk, counter: cred.counter, name, at: Date.now() }); save(store);
-    if (me.workspace) ctx.withWorkspace(me.workspace, () => ctx.audit(sess, { action: 'passkey-add', name }, true));
+    if (myWsId) ctx.withWorkspace(myWsId, () => ctx.audit(sess, { action: 'passkey-add', name }, true));
     passkeyAddedMail(me, name);                                     // T-0473
     return ctx.json(res, 200, { ok: true, id, name }), true;
   }
@@ -1739,51 +1902,55 @@ async function handle(req, res, url, ctx0) {
     const b = await ctx.parseBody(req).catch(() => ({})), k = (me.passkeys || []).find(x => x.id === String(b?.id || ''));
     if (!k) return ctx.json(res, 404, { error: 'No such passkey here.' }), true;
     if (me.passkeyLogin && me.passkeys.length === 1) {                // T-0241 (a): the last passkey also ends the passkey at sign-in
-      if (!me.totp && wsSecurity(store.workspaces[me.workspace]).require2fa) return ctx.json(res, 400, { error: 'This is your last passkey and your workspace requires two-step sign-in. Add another passkey or turn on the authenticator app first.' }), true;
+      if (!me.totp && twoStepRuleFor(store, me)) return ctx.json(res, 400, { error: 'This is your last passkey and your workspace requires two-step sign-in. Add another passkey or turn on the authenticator app first.' }), true;
+      // T-0569 (finding 3): this also stops asking for the passkey at sign-in, which on its own asks for the password; so does this.
+      // Without a password nothing is counted as a wrong guess: the answer says how to do it.
+      if (!b?.password) return ctx.json(res, 403, { error: 'This is your last passkey, and Chamber asks for it when you sign in. Untick "Ask for my passkey when I sign in" first (it asks for your password), then remove it.' }), true;
+      { const g = reauth(me, b.password); if (g !== 'ok') return reauthFail(ctx, res, g), true; }
       delete me.passkeyLogin;
     }
     me.passkeys = me.passkeys.filter(x => x !== k); if (!me.passkeys.length) delete me.passkeys; save(store);
-    if (me.workspace) ctx.withWorkspace(me.workspace, () => ctx.audit(sess, { action: 'passkey-remove', name: k.name }, true));
+    if (myWsId) ctx.withWorkspace(myWsId, () => ctx.audit(sess, { action: 'passkey-remove', name: k.name }, true));
     return ctx.json(res, 200, { ok: true }), true;
   }
   if (p === '/account/passkeys/use' && m === 'POST') {                // unlock the screen, or confirm it is you
     if (!me || !sess?.token) return ctx.json(res, 401, { error: 'not signed in' }), true;
     const b = await ctx.parseBody(req).catch(() => ({})), purpose = b?.purpose === 'unlock' ? 'unlock' : 'recheck';
     try { pkVerifyGet(me, b); }
-    catch (e) { if (me.workspace) ctx.withWorkspace(me.workspace, () => ctx.audit(sess, { action: purpose === 'unlock' ? 'screen-unlock-failed' : 'recheck-failed', why: 'passkey: ' + e.message }, true)); return ctx.json(res, 403, { error: 'The passkey did not work: ' + e.message + '.' }), true; }
+    catch (e) { if (myWsId) ctx.withWorkspace(myWsId, () => ctx.audit(sess, { action: purpose === 'unlock' ? 'screen-unlock-failed' : 'recheck-failed', why: 'passkey: ' + e.message }, true)); return ctx.json(res, 403, { error: 'The passkey did not work: ' + e.message + '.' }), true; }
     save(store);                                                      // its counter and when it was last used
-    if (purpose === 'unlock') { ctx.screenLock.unlock(sess.token); if (me.workspace) ctx.withWorkspace(me.workspace, () => ctx.audit(sess, { action: 'screen-unlock', via: 'passkey' }, true)); }
-    else { const s = ctx.sessions.get(sess.token); if (s) { s.checkedAt = Date.now(); ctx.persistSessions(); } if (me.workspace) ctx.withWorkspace(me.workspace, () => ctx.audit(sess, { action: 'recheck', via: 'passkey' }, true)); }
+    if (purpose === 'unlock') { const was = ctx.screenLock.unlock(sess.token); if (myWsId) ctx.withWorkspace(myWsId, () => ctx.audit(sess, { action: 'screen-unlock', via: 'passkey' }, true)); if (was) confirmLockedDrive(ctx, store, me, sess); }   // T-0531: as with the password
+    else { const s = ctx.sessions.get(sess.token); if (s) { s.checkedAt = Date.now(); ctx.persistSessions(); } if (myWsId) ctx.withWorkspace(myWsId, () => ctx.audit(sess, { action: 'recheck', via: 'passkey' }, true)); }
     return ctx.json(res, 200, { ok: true, purpose }), true;
   }
   // T-0241 part 4: ask for the password again before sensitive actions (the list is RECHECK in permissions.js; the gate is in
   // server.js). Asking more often needs nothing; less often needs the password; never weaker than the owner's rule.
   if (p === '/account/recheck-settings' && m === 'GET') {
     if (!me) return ctx.json(res, 401, { error: 'not signed in' }), true;
-    const wsr = store.workspaces[me.workspace];
+    const wsr = myWs;
     return ctx.json(res, 200, { min: effectiveRecheck(me, wsr), own: recheckPrefOf(me), rule: { recheckMax: wsSecurity(wsr).recheckMax }, choices: RECHECK_CHOICES }), true;
   }
   if (p === '/account/recheck-settings' && m === 'POST') {
     if (!me) return ctx.json(res, 401, { error: 'not signed in' }), true;
-    const b = await ctx.parseBody(req).catch(() => ({})), min = Number(b?.min), wsr = store.workspaces[me.workspace], rule = wsSecurity(wsr).recheckMax;
+    const b = await ctx.parseBody(req).catch(() => ({})), min = Number(b?.min), wsr = myWs, rule = wsSecurity(wsr).recheckMax;
     if (!RECHECK_CHOICES.includes(min)) return ctx.json(res, 400, { error: 'min must be 0 (never), 5, 15 or 60 minutes' }), true;
     if (rule && (!min || min > rule)) return ctx.json(res, 400, { error: `Your workspace requires the password again after at most ${rule} minutes. You can choose more often, not less.`, rule: { recheckMax: rule } }), true;
     const cur = recheckPrefOf(me);
     if (cur && (!min || min > cur)) { const g = reauth(me, b?.password); if (g !== 'ok') return reauthFail(ctx, res, g, b?.password ? 'Password is wrong.' : 'Enter your password to be asked less often.'), true; }
     me.recheck = { min, at: Date.now() }; save(store);
     const now = Date.now(), eff = effectiveRecheck(me, wsr);
-    for (const [t, s] of ctx.sessions) if (s.email === me.email) { s.recheckMin = eff; if (t === sess?.token) s.checkedAt = now; }
+    for (const [t, s] of ctx.sessions) if (s.email === me.email) { s.recheckMin = effectiveRecheck(me, store.workspaces[workspaceOf(s)]); if (t === sess?.token) s.checkedAt = now; }   // T-0545: per sign-in, by its open workspace
     ctx.persistSessions();
-    if (me.workspace) ctx.withWorkspace(me.workspace, () => ctx.audit(sess, { action: 'recheck-settings', min }, true));
+    if (myWsId) ctx.withWorkspace(myWsId, () => ctx.audit(sess, { action: 'recheck-settings', min }, true));
     return ctx.json(res, 200, { ok: true, min: eff, own: min }), true;
   }
   if (p === '/account/recheck' && m === 'POST') {
     if (!me || !sess?.token) return ctx.json(res, 401, { error: 'not signed in' }), true;
     const b = await ctx.parseBody(req).catch(() => ({}));
     const g = reauth(me, b?.password);
-    if (g !== 'ok') { if (me.workspace) ctx.withWorkspace(me.workspace, () => ctx.audit(sess, { action: 'recheck-failed', why: g }, true)); return reauthFail(ctx, res, g), true; }
+    if (g !== 'ok') { if (myWsId) ctx.withWorkspace(myWsId, () => ctx.audit(sess, { action: 'recheck-failed', why: g }, true)); return reauthFail(ctx, res, g), true; }
     const s = ctx.sessions.get(sess.token); if (s) { s.checkedAt = Date.now(); ctx.persistSessions(); }
-    if (me.workspace) ctx.withWorkspace(me.workspace, () => ctx.audit(sess, { action: 'recheck' }, true));
+    if (myWsId) ctx.withWorkspace(myWsId, () => ctx.audit(sess, { action: 'recheck' }, true));
     return ctx.json(res, 200, { ok: true }), true;
   }
   if (p === '/account/unlock' && m === 'POST') {
@@ -1791,11 +1958,12 @@ async function handle(req, res, url, ctx0) {
     const b = await ctx.parseBody(req).catch(() => ({}));
     const g = reauth(me, b?.password);
     if (g !== 'ok') {
-      if (me.workspace) ctx.withWorkspace(me.workspace, () => ctx.audit(sess, { action: 'screen-unlock-failed', why: g }, true));
+      if (myWsId) ctx.withWorkspace(myWsId, () => ctx.audit(sess, { action: 'screen-unlock-failed', why: g }, true));
       return reauthFail(ctx, res, g), true;
     }
     const was = ctx.screenLock.unlock(sess.token);
-    if (was && me.workspace) ctx.withWorkspace(me.workspace, () => ctx.audit(sess, { action: 'screen-unlock' }, true));
+    if (was && myWsId) ctx.withWorkspace(myWsId, () => ctx.audit(sess, { action: 'screen-unlock' }, true));
+    if (was) confirmLockedDrive(ctx, store, me, sess);   // T-0531: the person unlocked the phone that started the drive while locked
     return ctx.json(res, 200, { ok: true, unlocked: was }), true;
   }
   // T-0241 part 2: the signed-in devices list (sign out one device) and how long a sign-in lasts. Shorter is stricter and needs
@@ -1806,7 +1974,7 @@ async function handle(req, res, url, ctx0) {
     const now = Date.now(), list = [];
     for (const [t, s] of ctx.sessions) if (s.email === me.email && s.expires > now) list.push({ id: sessionId(t), current: t === sess?.token, kind: s.app ? 'app' : s.web ? 'browser' : 'other', device: sessionDevice(s), ip: s.ip || null, created: s.created || null, seen: s.seen || null, expires: s.expires, locked: !!s.lock });
     list.sort((a, b) => (b.current - a.current) || ((b.seen || 0) - (a.seen || 0)));
-    return ctx.json(res, 200, { sessions: list, policy: effectiveSession(me, store.workspaces[me.workspace]), own: sessionPolicyOf(me), rule: { daysMax: wsSecurity(store.workspaces[me.workspace]).daysMax }, dayChoices: SESSION_DAY_CHOICES }), true;   // T-0241 part 3
+    return ctx.json(res, 200, { sessions: list, policy: effectiveSession(me, myWs), own: sessionPolicyOf(me), rule: { daysMax: wsSecurity(myWs).daysMax }, dayChoices: SESSION_DAY_CHOICES }), true;   // T-0241 part 3
   }
   if (p === '/account/sessions/revoke' && m === 'POST') {
     if (!me) return ctx.json(res, 401, { error: 'not signed in' }), true;
@@ -1817,7 +1985,7 @@ async function handle(req, res, url, ctx0) {
     if (dropPushOf(me, sid => sid === id)) save(store);                        // T-0359: that phone is no longer woken
     const current = hit[0] === sess?.token;
     if (current) res.setHeader('Set-Cookie', 'chamber_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' + (ctx.cookieSecure ? '; Secure' : ''));
-    if (me.workspace) ctx.withWorkspace(me.workspace, () => ctx.audit(sess, { action: 'session-revoke', device: sessionDevice(hit[1]), current: current || undefined }, true));
+    if (myWsId) ctx.withWorkspace(myWsId, () => ctx.audit(sess, { action: 'session-revoke', device: sessionDevice(hit[1]), current: current || undefined }, true));
     return ctx.json(res, 200, { ok: true, current }), true;
   }
   if (p === '/account/session-policy' && m === 'POST') {
@@ -1826,14 +1994,14 @@ async function handle(req, res, url, ctx0) {
     const days = Number(b?.days), remember = b?.remember !== false;
     if (!SESSION_DAY_CHOICES.includes(days)) return ctx.json(res, 400, { error: 'days must be 1, 7 or 30' }), true;
     if (b?.remember !== undefined && typeof b.remember !== 'boolean') return ctx.json(res, 400, { error: 'remember must be true or false' }), true;
-    { const rs = wsSecurity(store.workspaces[me.workspace]); if (rs.daysMax && days > rs.daysMax) return ctx.json(res, 400, { error: `Your workspace allows sign-ins of at most ${rs.daysMax} day${rs.daysMax === 1 ? '' : 's'}. You can choose a shorter one, not a longer one.`, rule: { daysMax: rs.daysMax } }), true; }   // T-0241 part 3
+    { const rs = wsSecurity(myWs); if (rs.daysMax && days > rs.daysMax) return ctx.json(res, 400, { error: `Your workspace allows sign-ins of at most ${rs.daysMax} day${rs.daysMax === 1 ? '' : 's'}. You can choose a shorter one, not a longer one.`, rule: { daysMax: rs.daysMax } }), true; }   // T-0241 part 3
     const cur = sessionPolicyOf(me), weaker = days > cur.days || (remember && !cur.remember);
     if (weaker) { const g = reauth(me, b?.password); if (g !== 'ok') return reauthFail(ctx, res, g, b?.password ? 'Password is wrong.' : 'Enter your password to keep sign-ins longer.'), true; }
     me.sessionPolicy = { days, remember, at: Date.now() }; save(store);
     const cap = Date.now() + days * 864e5; let shortened = 0;
     for (const s of ctx.sessions.values()) if (s.email === me.email && s.expires > cap) { s.expires = cap; shortened++; }
     if (shortened) ctx.persistSessions();
-    if (me.workspace) ctx.withWorkspace(me.workspace, () => ctx.audit(sess, { action: 'session-policy', days, remember, shortened: shortened || undefined }, true));
+    if (myWsId) ctx.withWorkspace(myWsId, () => ctx.audit(sess, { action: 'session-policy', days, remember, shortened: shortened || undefined }, true));
     return ctx.json(res, 200, { ok: true, days, remember, shortened }), true;
   }
   if (p === '/account/logout' && m === 'POST') {
@@ -1844,7 +2012,7 @@ async function handle(req, res, url, ctx0) {
   }
   if (p === '/account/me' && m === 'GET') {
     if (!me) return ctx.json(res, 401, { error: 'not signed in' }), true;
-    return ctx.json(res, 200, publicView(me, store)), true;
+    return ctx.json(res, 200, publicView(me, store, myWsId || me.workspace)), true;   // T-0545: as seen in the open workspace
   }
 
   // Self-service (T-0019): change password / email, export the workspace, delete the account.
@@ -1951,25 +2119,94 @@ async function handle(req, res, url, ctx0) {
     const b = await ctx.parseBody(req).catch(() => ({}));
     { const g = reauth(me, b?.password); if (g !== 'ok') return reauthFail(ctx, res, g), true; }
     if (String(b?.confirm || '') !== me.username) return ctx.json(res, 400, { error: 'Type your username to confirm.' }), true;
-    if (amOwner && members(store, myWs.id).length > 1) return ctx.json(res, 400, { error: 'You own a workspace with other members. Transfer ownership first (Workspace section), or remove the members.' }), true;   // T-0034
-    if (amOwner && me.subscription && ['active', 'trialing', 'past_due'].includes(me.subStatus || '')) {
+    const homeWs = store.workspaces[me.workspace], ownsHome = !!homeWs && homeWs.owner === me.email;   // T-0545: the home workspace, whichever one this sign-in has open
+    if (ownsHome && members(store, homeWs.id).length > 1) return ctx.json(res, 400, { error: 'You own a workspace with other members. Transfer ownership first (Workspace section), or remove the members.' }), true;   // T-0034
+    if (ownsHome && me.subscription && ['active', 'trialing', 'past_due'].includes(me.subStatus || '')) {
       try { await stripe('DELETE', `subscriptions/${me.subscription}`); } catch (e) { console.error('[accounts] cancel on delete:', e.message); }
     }
     const st = load(), gone = st.accounts[me.email], ws = gone && st.workspaces[gone.workspace];   // re-read: the cancel above waited on Stripe
     if (gone && ws && ws.owner === gone.email) {
-      for (const a of members(st, ws.id)) if (a.email !== gone.email) { createWorkspace(st, a); endSessions(ctx, a.email); }   // members get their own empty workspace
+      for (const a of members(st, ws.id)) if (a.email !== gone.email) { if (memberOf(a, ws.id).home) createWorkspace(st, a); else leaveOther(a, ws.id); endSessions(ctx, a.email); }   // members get their own empty workspace (T-0545: or keep their own)
       for (const t of Object.values(ws.tokens || {})) delete st.usernames[t.username.toLowerCase()];
       delete st.workspaces[ws.id]; wslock.setState(ws.id, null); wslock.forget(ws.id);   // T-0222
       if (WS_RE.test(ws.id)) fs.rmSync(path.join(DATA_DIR, 'ws', ws.id), { recursive: true, force: true });
     }
     if (gone && ws && ws.owner !== gone.email) switchOffMadeBy(ws, gone, gone.username);   // T-0474: leaving on their own too
     if (gone && ws && Array.isArray(ws.approval?.approvers)) ws.approval.approvers = ws.approval.approvers.filter(n => String(n).toLowerCase() !== gone.username.toLowerCase());   // T-0475: a deleted account is no longer a named approver
+    for (const w of gone ? workspacesOf(st, gone).filter(w => w !== gone.workspace) : []) { const o = st.workspaces[w];   // T-0545: the same in every other workspace they were in
+      switchOffMadeBy(o, gone, gone.username); if (Array.isArray(o.approval?.approvers)) o.approval.approvers = o.approval.approvers.filter(n => String(n).toLowerCase() !== gone.username.toLowerCase()); }
     if (gone && st.operator && st.operator.email === gone.email) { st.operator.email = null; console.log(`[accounts] T-0479: ${gone.username}, recorded as the person who runs this server, deleted their account. Nobody may run commands on the server until an admin is named on it (node accounts.js add-admin).`); }
     if (gone) { delete st.usernames[gone.username.toLowerCase()]; delete st.accounts[gone.email]; save(st); }
     endSessions(ctx, me.email);
     res.setHeader('Set-Cookie', 'chamber_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' + (ctx.cookieSecure ? '; Secure' : ''));
-    console.log(`[accounts] deleted account ${me.username}${amOwner ? ' and workspace ' + myWs.id : ''}`);
+    console.log(`[accounts] deleted account ${me.username}${ownsHome ? ' and workspace ' + homeWs.id : ''}`);
     return ctx.json(res, 200, { ok: true }), true;
+  }
+
+  // T-0545 part 1: which of their workspaces this sign-in works in. Only one the account is a member of. The choice is kept on this
+  // sign-in (wsOpen), so another device stays where it is, and workspaceOf() checks it again on every request. Outside
+  // /account/workspace on purpose: a requester or a person without two-step sign-in in the open workspace can still go back.
+  if (p === '/account/open-workspace' && m === 'POST') {
+    if (!me || sess.agent) return ctx.json(res, 401, { error: 'not signed in' }), true;
+    const b = await ctx.parseBody(req).catch(() => ({}));
+    const want = typeof b?.ws === 'string' ? b.ws : '', to = WS_RE.test(want) ? store.workspaces[want] : null;
+    if (!to || !memberOf(me, want)) return ctx.json(res, 404, { error: 'You are not a member of that workspace.' }), true;   // the same answer whether it exists or not
+    if (!openOn(ctx, store, me, sess, want)) return ctx.json(res, 401, { error: 'not signed in' }), true;
+    return ctx.json(res, 200, publicView(me, store, want)), true;
+  }
+
+  // T-0545 part 2: join a workspace from an invite link while signed in (no second account), and leave one. The same checks as a
+  // sign-up with that link (valid link, free plan people, builder seats, places for viewers and requesters, a name used there before),
+  // plus a confirmed email. The new membership goes into acct.also; the home one does not change. The sign-in that joined opens it.
+  if (p === '/account/join' && m === 'POST') {
+    if (!me || sess.agent) return ctx.json(res, 401, { error: 'not signed in' }), true;
+    if (!verified(me)) return ctx.json(res, 403, { error: 'Confirm your email address first (the link in the email Chamber sent you), then open the invite link again.', needsVerification: true }), true;
+    const b = await ctx.parseBody(req).catch(() => ({}));
+    const found = typeof b?.code === 'string' && /^[A-Za-z0-9_-]{8,}$/.test(b.code) ? findInvite(store, b.code) : null, ws = found && found.ws;
+    if (!ws) return ctx.json(res, 400, { error: 'This invite link is not valid any more.' }), true;
+    if (memberOf(me, ws.id) || ws.owner === me.email) return ctx.json(res, 409, { error: `You are in ${ws.name} already.`, member: true, id: ws.id }), true;
+    // A person someone else removed from this workspace comes back only through a link made AFTER the removal (a new invitation),
+    // never the one they had (pi-claude, review of part 2). One who left on their own, or whom the owner put back (T-0378), may.
+    { const rm = (ws.removedPeople || {})[me.username.toLowerCase()], linkAt = found.role === 'member' ? ws.inviteAt : (ws.invitesAt || {})[found.role];
+      if (rm && String(rm.by || '').toLowerCase() !== me.username.toLowerCase() && !(Number(linkAt) > Number(rm.at))) return ctx.json(res, 403, { error: `You were removed from ${ws.name}. To come back you need a new invite link from its owner.`, removed: true }), true; }
+    const approver = found.role === 'approver', role = approver ? 'viewer' : found.role;
+    if (billingState(store.accounts[ws.owner]) === 'free' && members(store, ws.id).length >= freePeopleFor(ws)) return ctx.json(res, 403, { error: `This workspace is on Chamber's free plan, which covers ${freePeopleFor(ws)} people. Ask its owner to move to a paid plan.` }), true;
+    if (role === 'member' && fullMembers(store, ws.id).length >= builderLimit(store, ws)) return ctx.json(res, 403, { error: `This workspace has no free builder seat (${builderLimit(store, ws)} on its plan). Ask its owner.` }), true;
+    if (role !== 'member' && !guestsUnlimited(store, ws) && guestMembers(store, ws.id).length >= MAX_GUESTS) return ctx.json(res, 403, { error: `This workspace has no free places for viewers and requesters (${MAX_GUESTS}).` }), true;
+    // T-0475: a name once used in a workspace stays that workspace's. Here the name may be this very account's own (it was in this
+    // workspace before and left): names are unique while an account exists, so a chat entry from after this account was made is theirs.
+    const was = ctx.withWorkspace(ws.id, () => { const d = ctx.loadData(); const k = Object.keys(d.users || {}).find(x => x.toLowerCase() === me.username.toLowerCase()); return k === undefined ? null : ((d.users[k]?.role || 'human') !== (me.chatRole || 'human') ? 0 : (d.users[k]?.joinedAt || 0)); });   // by the key, as sign-up looks; an entry of another kind (an agent's, say from an import) is never this account's own (pi-claude, review of 2a)
+    if (was === undefined) return ctx.json(res, 409, { error: 'This workspace is locked by its owner right now. Try again once it is open.' }), true;
+    if (was !== null && was < (me.createdAt || 0)) return ctx.json(res, 409, { error: `Someone else used the name ${me.username} in this workspace before, so it stays theirs there. Ask its owner.` }), true;
+    me.also = { ...(me.also && typeof me.also === 'object' ? me.also : {}), [ws.id]: { wsRole: role, ...(approver ? { approves: true } : {}), at: Date.now() } };
+    if (ws.removedPeople) delete ws.removedPeople[me.username.toLowerCase()];   // back on the people list, as a new sign-up would be
+    save(store);
+    ctx.withWorkspace(ws.id, () => ctx.audit(sess, { action: 'member-join' }, true));
+    openOn(ctx, store, me, sess, ws.id);
+    console.log(`[accounts] ${me.username} joined ${ws.id} as ${found.role} (signed in)`);
+    return ctx.json(res, 200, publicView(me, store, ws.id)), true;
+  }
+  if (p === '/account/leave' && m === 'POST') {
+    if (!me || sess.agent) return ctx.json(res, 401, { error: 'not signed in' }), true;
+    const b = await ctx.parseBody(req).catch(() => ({}));
+    const id = typeof b?.ws === 'string' && WS_RE.test(b.ws) ? b.ws : '', ws = id && store.workspaces[id], mem = ws && memberOf(me, id);
+    if (!mem) return ctx.json(res, 404, { error: 'You are not a member of that workspace.' }), true;
+    if (ws.owner === me.email) return ctx.json(res, 400, { error: 'You own this workspace, so you cannot leave it. Hand it to someone else first (Settings, Team), or delete your account.' }), true;
+    { const g = reauth(me, b?.password); if (g !== 'ok') return reauthFail(ctx, res, g), true; }
+    if (wslock.locked(id)) return ctx.json(res, 409, { error: 'This workspace is locked by its owner right now. You can leave it once it is open.', locked: true }), true;   // nothing about its people changes while locked (pi-claude, review of part 2); after the password, so the device alone does not tell whether it is locked (review of 2a)
+    const now = Date.now(), inIt = [...ctx.sessions].filter(([, s]) => s.email === me.email && workspaceOf(s) === id).map(([t]) => t);   // read BEFORE anything changes
+    if (mem.home) { me.wsRole = 'member'; delete me.approves; createWorkspace(store, me); } else leaveOther(me, id);   // as a removal does: from their home, a new empty one of their own
+    const off = switchOffMadeBy(ws, me, me.username, now);                        // T-0474: what they made there is switched off, as on removal
+    if (Array.isArray(ws.approval?.approvers)) ws.approval.approvers = ws.approval.approvers.filter(n => String(n).toLowerCase() !== me.username.toLowerCase());   // T-0475
+    markRemoved(ws, me.username, me.username, now);
+    save(store);
+    ctx.withWorkspace(id, () => ctx.audit(sess, { action: 'member-leave', switchedOff: off }, true));
+    // Their sign-ins that were in it: this one goes to their (new) home; any other is signed out, so nothing it sends lands elsewhere.
+    for (const t of inIt) if (ctx.endStreamsOf) ctx.endStreamsOf(t);   // first, every one's live streams end, this device's too when its home was the one open (its wsOpen does not change; pi-claude, review of 2a)
+    for (const t of inIt) if (t !== sess.token) ctx.sessions.delete(t);
+    if (inIt.includes(sess.token)) openOn(ctx, store, me, sess, me.workspace); else ctx.persistSessions();
+    console.log(`[accounts] ${me.username} left ${id}`);
+    return ctx.json(res, 200, publicView(me, store, me.workspace)), true;
   }
 
   // Workspace: members and invite link (T-0003 / T-0006). Everyone in the workspace can see members; only the owner manages.
@@ -2028,7 +2265,7 @@ async function handle(req, res, url, ctx0) {
       const roleOf = (a) => wsRoleOf(a, myWs);                                                                   // T-0199
       return ctx.json(res, 200, {
         id: myWs.id, name: myWs.name, role: roleOf(me), canManage: amAdmin, owner: store.accounts[myWs.owner]?.username || null, plan: billingState(store.accounts[myWs.owner]) === 'free' ? 'free' : 'team', freePeople: freePeopleFor(myWs),   // T-0225; T-0288; T-0295: an earlier workspace keeps the old size until its notice has run
-        members: members(store, myWs.id).map(a => ({ username: a.username, role: roleOf(a) === 'viewer' && a.approves ? 'approver' : roleOf(a), email: amAdmin ? a.email : undefined, chatRole: a.chatRole || 'human',
+        members: members(store, myWs.id).map(a => ({ username: a.username, role: roleOf(a) === 'viewer' && memberOf(a, myWs.id)?.approves ? 'approver' : roleOf(a), email: amAdmin ? a.email : undefined, chatRole: a.chatRole || 'human',
                                                       lastSeen: seen[a.username]?.lastSeen || null, joinedAt: a.createdAt || null })),
         inviteUrl: amAdmin ? `${PUBLIC_URL}/join/${myWs.invite}` : null,
         inviteUrls: amAdmin ? Object.fromEntries(INVITE_KINDS.map(r => [r, myWs.invites && myWs.invites[r] ? `${PUBLIC_URL}/join/${myWs.invites[r]}` : null])) : null,   // T-0199
@@ -2086,6 +2323,10 @@ async function handle(req, res, url, ctx0) {
     }
     if (p === '/account/workspace/ownerkey' && m === 'POST') {
       if (!perm.allows(myRole, 'ws.records')) return ownerOnly(), true;   // T-0246
+      // T-0595 (finding 46): a new key, or a new passphrase or recovery code for one, needs the account password EVERY time, as
+      // leaving a workspace and handing it over do. The "ask again" check alone asks only when the owner chose it (the default is
+      // never), and a key replaced from an open session leaves the sealed copies and the owner lock unopenable for good.
+      { const g = reauth(me, b?.password); if (g !== 'ok') return reauthFail(ctx, res, g, b?.password ? 'Password is wrong.' : 'Enter your account password to set or change the passphrase.'), true; }
       const str = (v, max) => typeof v === 'string' && v.length > 0 && v.length <= max && /^[A-Za-z0-9+/=]+$/.test(v);
       const wrapOk = w => w && str(w.wrapped, 8192) && str(w.salt, 64) && str(w.iv, 64) && Number.isInteger(w.iter) && w.iter >= 100000 && w.iter <= 5000000;
       const wrapOf = w => ({ wrapped: w.wrapped, salt: w.salt, iv: w.iv, iter: w.iter });
@@ -2172,7 +2413,7 @@ async function handle(req, res, url, ctx0) {
     }
     if (p === '/account/workspace/role' && m === 'POST') {       // T-0034: owner promotes/demotes a member
       if (!perm.allows(myRole, 'ws.roles')) return ownerOnly(), true;   // T-0246
-      const target = Object.values(store.accounts).find(a => a.username.toLowerCase() === String(b?.username || '').toLowerCase() && a.workspace === myWs.id);
+      const target = Object.values(store.accounts).find(a => a.username.toLowerCase() === String(b?.username || '').toLowerCase() && memberOf(a, myWs.id));   // T-0545: home or not
       if (!target) return ctx.json(res, 404, { error: 'No such member in your workspace.' }), true;
       if (target.email === myWs.owner) return ctx.json(res, 400, { error: 'The owner already has every permission. Use Transfer to hand the workspace over.' }), true;
       if (!['admin', 'member', 'viewer', 'requester', 'approver'].includes(b?.role)) return ctx.json(res, 400, { error: 'role must be admin, member, approver, viewer or requester' }), true;   // T-0199; T-0295: + approver
@@ -2181,7 +2422,7 @@ async function handle(req, res, url, ctx0) {
       if (toGuest && (target.chatRole || 'human') !== 'human') return ctx.json(res, 400, { error: 'An AI account cannot be a viewer or requester.' }), true;
       if (!toGuest && wasGuest && fullMembers(store, myWs.id).length >= builderLimit(store, myWs)) return ctx.json(res, 409, { error: `No free builder seat: this workspace's plan covers ${builderLimit(store, myWs)} builders. Make someone an approver or a viewer first, or move to a bigger plan.` }), true;   // T-0295: by plan
       if (toGuest && !wasGuest && !guestsUnlimited(store, myWs) && guestMembers(store, myWs.id).length >= MAX_GUESTS) return ctx.json(res, 409, { error: `No free place for viewers and requesters (${MAX_GUESTS}).` }), true;
-      target.wsRole = b.role; if (asApprover) target.approves = true; else delete target.approves; save(store);
+      setMembership(target, myWs.id, b.role, asApprover); save(store);   // T-0545: the role in THIS workspace only
       if (asApprover) b.role = 'approver';                                                                           // what the record and the answer say
       console.log(`[accounts] ${me.username} made ${target.username} ${b.role} in ${myWs.id}`); ctx.audit(sess, { action: 'member-role', username: target.username, role: b.role }, true);   // T-0057
       return ctx.json(res, 200, { ok: true, username: target.username, role: b.role }), true;
@@ -2190,18 +2431,10 @@ async function handle(req, res, url, ctx0) {
       if (!perm.allows(myRole, 'ws.transfer')) return ownerOnly(), true;   // T-0246
       if (myWs.lock && myWs.lock.on) return ctx.json(res, 400, { error: 'Switch the owner lock off first: the workspace is locked with your key, and the new owner could not open it.' }), true;   // T-0222
       { const g = reauth(me, b?.password); if (g !== 'ok') return reauthFail(ctx, res, g), true; }
-      const target = Object.values(store.accounts).find(a => a.username.toLowerCase() === String(b?.username || '').toLowerCase() && a.workspace === myWs.id);
+      const target = Object.values(store.accounts).find(a => a.username.toLowerCase() === String(b?.username || '').toLowerCase() && memberOf(a, myWs.id));
       if (!target) return ctx.json(res, 404, { error: 'No such member in your workspace.' }), true;
-      if (target.email === me.email) return ctx.json(res, 400, { error: 'You already own this workspace.' }), true;
-      if (GUEST_ROLES.includes(wsRoleOf(target, myWs))) return ctx.json(res, 400, { error: 'Make them a member first: a viewer or requester cannot own the workspace.' }), true;   // T-0199
-      if ((target.chatRole || 'human') !== 'human') return ctx.json(res, 400, { error: 'Ownership can only go to a human member.' }), true;
-      if (!verified(target)) return ctx.json(res, 400, { error: `${target.username} has not confirmed their email address yet.` }), true;
-      // The subscription pays for the workspace, so it moves with it. Stripe is told about the new owner so receipts and the billing portal follow.
-      const moved = {};
-      for (const k of ['stripeCustomer', 'subscription', 'subStatus', 'periodEnd', 'cancelAtPeriodEnd', 'paymentFailedAt', 'lastPaymentError', 'paymentFailedMailAt', 'storagePacks', 'comp']) { if (me[k] !== undefined && me[k] !== null) { moved[k] = me[k]; target[k] = me[k]; } delete me[k]; }
-      me.subscription = null; me.subStatus = null; me.periodEnd = null; me.stripeCustomer = null;
-      delete me.comp;                                             // T-0346: the tester plan is the workspace's, so it moved too
-      myWs.owner = target.email; target.wsRole = 'owner'; me.wsRole = 'admin'; save(store);
+      { const why = transferRefusal(myWs, me, target); if (why) return ctx.json(res, 400, { error: why }), true; }   // T-0656: the same checks as the command line
+      const moved = transferWorkspace(myWs, me, target); save(store);   // T-0656: the same hand-over as the command line
       if (moved.stripeCustomer) stripe('POST', `customers/${moved.stripeCustomer}`, { email: target.email, metadata: { chamber_username: target.username, chamber_workspace: myWs.id } })
         .catch(e => console.error('[accounts] transfer: could not update Stripe customer:', e.message));
       console.log(`[accounts] ${me.username} transferred ${myWs.id} to ${target.username}${moved.subscription ? ' with subscription ' + moved.subscription : ''}`); ctx.audit(sess, { action: 'workspace-transfer', username: target.username, subscriptionMoved: !!moved.subStatus }, true);   // T-0057
@@ -2299,7 +2532,7 @@ async function handle(req, res, url, ctx0) {
         if (looser) { const g = reauth(me, b?.password); if (g !== 'ok') return reauthFail(ctx, res, g, b?.password ? 'Password is wrong.' : 'Enter your password to make the rules less strict.'), true; }
         if (next.idleMax || next.reopen || next.daysMax || next.require2fa || next.recheckMax) myWs.security = { ...next, at: Date.now(), by: me.username }; else delete myWs.security;
         const now = Date.now(); let applied = 0;                                                                    // the rules apply at once to every sign-in of everyone here
-        for (const ss of ctx.sessions.values()) { const a = ss.email && store.accounts[ss.email]; if (!a || a.workspace !== myWs.id) continue;
+        for (const ss of ctx.sessions.values()) { const a = ss.email && store.accounts[ss.email]; if (!a || workspaceOf(ss) !== myWs.id) continue;   // T-0545: every sign-in that has this workspace open
           const eff = effectiveLock(a, myWs); ss.lockIdle = eff.lockIdle; ss.lockReopen = eff.lockReopen; ss.recheckMin = effectiveRecheck(a, myWs);
           if (next.daysMax && ss.expires > now + next.daysMax * 864e5) ss.expires = now + next.daysMax * 864e5; applied++; }
         ctx.persistSessions();
@@ -2317,10 +2550,10 @@ async function handle(req, res, url, ctx0) {
       if (!verified(me)) return ctx.json(res, 403, { error: 'Confirm your email address first (account page).', needsVerification: true }), true;   // T-0032
       const role = b?.role === undefined ? 'member' : b.role;                                    // T-0199: member, viewer or requester link
       if (!['member', ...INVITE_KINDS].includes(role)) return ctx.json(res, 400, { error: 'role must be member, approver, viewer or requester' }), true;   // T-0295: + approver
-      if (role === 'member') { myWs.invite = newInvite(); save(store); ctx.audit(sess, { action: 'invite-rotate' }, true); return ctx.json(res, 200, { ok: true, inviteUrl: `${PUBLIC_URL}/join/${myWs.invite}` }), true; }   // T-0057
+      if (role === 'member') { myWs.invite = newInvite(); myWs.inviteAt = Date.now(); save(store); ctx.audit(sess, { action: 'invite-rotate' }, true); return ctx.json(res, 200, { ok: true, inviteUrl: `${PUBLIC_URL}/join/${myWs.invite}` }), true; }   // T-0057
       myWs.invites = myWs.invites || {};
-      if (b?.off) { delete myWs.invites[role]; save(store); ctx.audit(sess, { action: 'invite-off', role }, true); return ctx.json(res, 200, { ok: true, inviteUrl: null }), true; }
-      myWs.invites[role] = newInvite(); save(store); ctx.audit(sess, { action: 'invite-rotate', role }, true);
+      if (b?.off) { delete myWs.invites[role]; if (myWs.invitesAt) delete myWs.invitesAt[role]; save(store); ctx.audit(sess, { action: 'invite-off', role }, true); return ctx.json(res, 200, { ok: true, inviteUrl: null }), true; }
+      myWs.invites[role] = newInvite(); (myWs.invitesAt ||= {})[role] = Date.now(); save(store); ctx.audit(sess, { action: 'invite-rotate', role }, true);   // T-0545: invitesAt, as inviteAt
       return ctx.json(res, 200, { ok: true, role, inviteUrl: `${PUBLIC_URL}/join/${myWs.invites[role]}` }), true;
     }
     if (p === '/account/workspace/tokens' && m === 'GET') {
@@ -2346,6 +2579,7 @@ async function handle(req, res, url, ctx0) {
     if (p === '/account/workspace/schedules' && m === 'POST') {     // T-0058: create
       const spec = b?.preset ? cron.fromPreset(String(b.preset), String(b.time || '')) : String(b?.spec || '').trim();
       if (!spec || !cron.valid(spec)) return ctx.json(res, 400, { error: 'Give a valid schedule: a preset with a time (HH:MM), or a 5-field cron line like "30 7 * * 1-5".' }), true;
+      if (!cron.canRun(spec)) return ctx.json(res, 400, { error: 'That schedule can never run: none of its months has that day (31 February, for example). Pick a day the month has.' }), true;   // T-0564
       const tz = String(b?.tz || 'UTC'); if (!cron.validTz(tz)) return ctx.json(res, 400, { error: 'Unknown time zone. Use an IANA name like America/Los_Angeles or UTC.' }), true;
       const text = String(b?.text || '').trim(); if (text.length < 3 || text.length > 2000) return ctx.json(res, 400, { error: 'Text: 3 to 2000 characters, usually starting with @agent-name.' }), true;
       const room = String(b?.room || 'general');
@@ -2391,7 +2625,8 @@ async function handle(req, res, url, ctx0) {
       const id = crypto.randomBytes(4).toString('hex'), secret = crypto.randomBytes(24).toString('base64url');
       const bot = String(b?.bot || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24);                  // T-0074: optional bot identity the deliveries post as
       if (bot && (bot.length < 2 || bot in Object.prototype)) return ctx.json(res, 400, { error: 'Bot name: 2 to 24 characters (letters, digits, - or _). Pick another name.' }), true;
-      if (bot && Object.values(store.accounts).some(a => a.workspace === myWs.id && a.username.toLowerCase() === bot)) return ctx.json(res, 400, { error: 'That name belongs to a member; pick another for the bot.' }), true;
+      if (bot && Object.values(store.accounts).some(a => memberOf(a, myWs.id) && a.username.toLowerCase() === bot)) return ctx.json(res, 400, { error: 'That name belongs to a member; pick another for the bot.' }), true;
+      if (bot && hookBotTaken(store, myWs, bot)) return ctx.json(res, 400, { error: 'That name is one Chamber posts under, or an agent\'s in this workspace; pick another for the bot.' }), true;   // T-0569 (finding 11)
       const h = { id, name, room, instruction: String(b?.instruction || '').trim().slice(0, 500), bot: bot || null, by: me.username, hash: sha(secret), createdAt: Date.now(), hits: 0 };
       (myWs.hooks ||= []).push(h); save(store);
       ctx.audit(sess, { action: 'hook-create', id, name, room }, true);
@@ -2476,12 +2711,13 @@ async function handle(req, res, url, ctx0) {
       return ctx.json(res, 200, { ok: true }), true;
     }
     if (p === '/account/workspace/remove' && m === 'POST') {    // the member gets a fresh, empty workspace of their own and is logged out
-      const target = Object.values(store.accounts).find(a => a.username.toLowerCase() === String(b?.username || '').toLowerCase() && a.workspace === myWs.id);
+      const target = Object.values(store.accounts).find(a => a.username.toLowerCase() === String(b?.username || '').toLowerCase() && memberOf(a, myWs.id));
       if (!target) return ctx.json(res, 404, { error: 'No such member in your workspace.' }), true;
       if (target.email === me.email) return ctx.json(res, 400, { error: 'You cannot remove yourself.' }), true;
       if (target.email === myWs.owner) return ctx.json(res, 400, { error: 'The owner cannot be removed. Transfer ownership first.' }), true;          // T-0034
-      if (!amOwner && target.wsRole === 'admin') return ctx.json(res, 403, { error: 'Only the owner can remove an admin.' }), true;                // T-0034
-      target.wsRole = 'member'; createWorkspace(store, target); markRemoved(myWs, target.username, me.username, Date.now()); const off474 = switchOffMadeBy(myWs, target, me.username); save(store);   // T-0357: the name leaves the people list too (it used to stay behind)
+      if (!amOwner && memberOf(target, myWs.id).wsRole === 'admin') return ctx.json(res, 403, { error: 'Only the owner can remove an admin.' }), true;                // T-0034; T-0545: their role HERE
+      if (memberOf(target, myWs.id).home) { target.wsRole = 'member'; createWorkspace(store, target); } else leaveOther(target, myWs.id);   // T-0545: from their home: a new empty one, as before; otherwise only this membership goes
+      markRemoved(myWs, target.username, me.username, Date.now()); const off474 = switchOffMadeBy(myWs, target, me.username); save(store);   // T-0357: the name leaves the people list too (it used to stay behind)
       endSessions(ctx, target.email);
       console.log(`[accounts] ${me.username} removed ${target.username} from ${myWs.id}`); ctx.audit(sess, { action: 'member-remove', username: target.username, switchedOff: off474 }, true);   // T-0057; T-0474
       return ctx.json(res, 200, { ok: true, switchedOff: off474 }), true;
@@ -2507,7 +2743,7 @@ async function handle(req, res, url, ctx0) {
         if (person.owner) return ctx.json(res, 400, { error: 'The owner cannot be removed. Transfer ownership first.' }), true;
         if (person.removed) return ctx.json(res, 400, { error: `${person.username} is already removed.` }), true;
         const acct = members(store, myWs.id).find(a => a.username.toLowerCase() === want);
-        if (acct) { acct.wsRole = 'member'; createWorkspace(store, acct); endSessions(ctx, acct.email); }
+        if (acct) { if (memberOf(acct, myWs.id).home) { acct.wsRole = 'member'; createWorkspace(store, acct); } else leaveOther(acct, myWs.id); endSessions(ctx, acct.email); }   // T-0545: as in /remove
         const off474 = acct ? switchOffMadeBy(myWs, acct, me.username) : null;   // T-0474
         let keys = 0; for (const t of Object.values(myWs.tokens || {})) if (t.username.toLowerCase() === want) { delete myWs.tokens[t.id]; keys++; }
         if (keys) delete store.usernames[want];
@@ -2544,13 +2780,13 @@ async function handle(req, res, url, ctx0) {
     let next = null;
     if (plan && P.subStatus === 'active' && !P.cancelAtPeriodEnd && P.stripeCustomer) { const inv = await previewInvoice(P, {}); if (inv) next = { amount: inv.amount_due, currency: inv.currency || 'usd', at: inv.next_payment_attempt || inv.period_end || P.periodEnd || null }; }
     const may = perm.allows(myRole, 'ws.billing');
-    return ctx.json(res, 200, { isOwner: P.email === me.email, owner: P.username, role: myRole, state: st, comp: compOn(P) ? { plan: compOn(P).plan, until: compOn(P).until } : null, plan, interval: plan ? iv : null, price: plan ? priceLabelOf(P, myWs) : null,
+    return ctx.json(res, 200, { isOwner: P.email === me.email, owner: P.username, role: myRole, state: st, comp: compOn(P) ? { plan: compOn(P).plan, until: compOn(P).until, forever: compOn(P).forever === true } : null, plan, interval: plan ? iv : null, price: plan ? priceLabelOf(P, myWs) : null,
       status: P.subStatus || null, periodEnd: P.periodEnd || null, cancelAtPeriodEnd: !!P.cancelAtPeriodEnd, paymentFailed: !!P.paymentFailedAt && st !== 'ok', graceEndsAt: st === 'grace' ? graceEndsAt(P) : null, next,
       founding: P.founding ? { n: P.founding.n, label: P.founding.label || null } : null, trial: st === 'trial', trialEndsAt: onTrialClock(P) ? P.trialEndsAt : null, free: st === 'free',
       builders: { n: fullMembers(store, myWs.id).length, team: planCap(myWs, 'team'), company: planCap(myWs, 'company') }, plans: planList(myWs), teamMb: limitMbOf('team', 0), companyMb: limitMbOf('company', 0),
       storage: { offered: STORAGE_ON(), usedBytes: usedB, baseMb, packs, packGb: STORAGE_PACK_GB, maxPacks: STORAGE_MAX_PACKS, limitMb: plan ? limitMbOf(plan, packs) : null, label: STORAGE_PRICES[iv] ? STORAGE_LABELS[iv] : '',
                  labels: STORAGE_LABELS, soldOut: (sold + packs + 1) * STORAGE_PACK_GB > STORAGE_SELLABLE_GB, paused: !!P.subscription && (P.storagePacks || 0) > 0 && packs === 0, biggest: biggestFiles(ctx, myWs) },
-      canChange: may && !!plan && P.subStatus === 'active' && !P.cancelAtPeriodEnd, canSubscribe: may && !plan, canCancel: may && !!plan && P.subStatus === 'active', canPortal: may && !!P.stripeCustomer }), true;
+      canChange: may && !!plan && P.subStatus === 'active' && !P.cancelAtPeriodEnd, canSubscribe: may && !plan && !compOn(P)?.forever, canCancel: may && !!plan && P.subStatus === 'active', canPortal: may && !!P.stripeCustomer }), true;
   }
   // Billing API (needs a signed-in account)
   if (p.startsWith('/billing/') && m === 'POST') {
@@ -2558,6 +2794,7 @@ async function handle(req, res, url, ctx0) {
     if (SELF_HOSTED) return ctx.json(res, 400, { error: 'This Chamber is self-hosted: there is no subscription to manage.' }), true;   // T-0061
     try {
       if (p === '/billing/checkout') {
+        if (compOn(me)?.forever) return ctx.json(res, 409, { error: 'This account is free with no end date: there is nothing to pay.' }), true;   // T-0555
         if (entitled(me, store) && !onTrialClock(me) && !compOn(me)) return ctx.json(res, 200, { url: '/app' }), true;   // T-0159: someone on (or past) the free trial may subscribe
         if (!perm.allows(myRole, 'ws.billing')) return ctx.json(res, 400, { error: `Your workspace is paid for by its owner (${store.accounts[myWs?.owner]?.username || 'the owner'}).` }), true;
         if (!verified(me)) return ctx.json(res, 403, { error: 'Confirm your email address first (check your inbox for the link, or resend it below).', needsVerification: true }), true;   // T-0032
@@ -2726,12 +2963,14 @@ function check() {
 }
 
 // ── CLI (used by chamber-admin): node accounts.js add-admin <email> <username> | set-password <email> | promote <email> | list | remove <email>
-//    The password comes in env var P so it never appears in `ps` or shell history.
+//    The password is never an argument. chamber-admin sends it on standard input (CHAMBER_PW_STDIN=1, T-0565): it used to
+//    be P="..." on sudo's command line, where any local process could read it while it ran and sudo wrote it into the journal.
+//    Env var P still works (the tests use it); a caller must set it in its own environment, never on a command line.
 if (require.main === module) {
   const [cmd, email, username] = process.argv.slice(2);
   const store = load(); const id = (email || '').toLowerCase();
   if (cmd === 'add-admin' || cmd === 'set-password') {
-    const pw = process.env.P || '';
+    const pw = process.env.CHAMBER_PW_STDIN === '1' ? fs.readFileSync(0, 'utf8').replace(/\r?\n$/, '') : (process.env.P || '');   // T-0565: one line end is dropped, nothing else
     if (pw.length < MIN_PASSWORD) { console.error(`password must be at least ${MIN_PASSWORD} characters`); process.exit(1); }
     let acct = store.accounts[id];
     if (cmd === 'add-admin') {
@@ -2755,13 +2994,20 @@ if (require.main === module) {
     }
     console.log(`${Object.keys(store.accounts).length} account(s), ${Object.keys(store.workspaces).length} workspace(s)`);
   } else if (cmd === 'transfer') {                                 // T-0024: transfer <from-email> <to-email>; both must share the workspace
+    // T-0656: the web route's checks and its hand-over (the subscription, the plan and the rest of the billing move to the new owner;
+    // the old owner stays as an admin), and the owner lock refuses it. It used to set the owner alone, leaving the billing behind.
     const from = store.accounts[id], to = store.accounts[(username || '').toLowerCase()];
     if (!from || !to) { console.error('usage: transfer <from-email> <to-email> (both existing accounts)'); process.exit(1); }
     const ws = store.workspaces[from.workspace];
     if (!ws || ws.owner !== from.email) { console.error(`${from.username} does not own a workspace`); process.exit(1); }
-    if (to.workspace !== ws.id) { console.error(`${to.username} is not a member of ${ws.name}`); process.exit(1); }
-    ws.owner = to.email; to.wsRole = 'owner'; from.wsRole = 'member'; save(store);
-    console.log(`${ws.name}: owner is now ${to.username} (${from.username} stays as a member). Agent tokens, invite link and history are unchanged.`);
+    if (!memberOf(to, ws.id)) { console.error(`${to.username} is not a member of ${ws.name}`); process.exit(1); }
+    if (ws.lock && ws.lock.on) { console.error(`${ws.name} is locked with its owner's key (the owner lock), so the new owner could not open it: the owner switches the lock off first. Nothing changed.`); process.exit(1); }
+    { const why = transferRefusal(ws, from, to); if (why) { console.error(`${why} Nothing changed.`); process.exit(1); } }
+    const moved = transferWorkspace(ws, from, to); save(store);
+    console.log(`${ws.name}: owner is now ${to.username} (${from.username} stays as an admin). ${moved.subscription || moved.stripeCustomer || moved.subStatus ? 'The subscription moved with it.' : 'There was no subscription to move.'} Agent tokens, invite link and history are unchanged.`);
+    if (moved.stripeCustomer && !STRIPE_KEY) console.log(`Stripe was not told (CHAMBER_STRIPE_SECRET is not set here): its customer record still has ${from.email} for receipts until it is changed there.`);
+    else if (moved.stripeCustomer) stripe('POST', `customers/${moved.stripeCustomer}`, { email: to.email, metadata: { chamber_username: to.username, chamber_workspace: ws.id } })
+      .then(() => console.log('Stripe now has the new owner for receipts and the billing portal.'), e => { console.error('could not update the Stripe customer:', e.message); process.exitCode = 1; });
   } else if (cmd === 'comp' || cmd === 'uncomp') {                  // T-0346: give or end a free tester plan
     const argv = process.argv.slice(3), name = String(argv[0] || '').toLowerCase(), giving = cmd === 'comp';
     const fail = why => { console.error(why); process.exit(1); };
@@ -2774,6 +3020,7 @@ if (require.main === module) {
     const now = Date.now();
     if (!giving) {
       if (!a.comp) fail(`${a.username} has no tester plan; nothing changed`);
+      if (a.comp.forever) fail(`${a.username} is free with no end date; end that with unfree`);   // T-0555
       (a.compLog ||= []).push({ action: 'ended', plan: a.comp.plan, until: a.comp.until, by: op.username, at: now }); delete a.comp; save(store);
       console.log(`tester plan ended for ${a.username} by ${op.username}; nothing was deleted`);
     } else {
@@ -2782,15 +3029,54 @@ if (require.main === module) {
       const until = /^\d{1,3}$/.test(when) ? now + Number(when) * 86400e3 : /^\d{4}-\d\d-\d\d$/.test(when) ? Date.parse(when + 'T23:59:59Z') : NaN;
       if (!(until > now && until <= now + 366 * 86400e3)) fail('the end is 1 to 366 days, or a date (YYYY-MM-DD) within a year');
       if (a.role === 'admin') fail('that account is a site operator and never pays');
+      if (a.comp?.forever === true) fail(`${a.username} is free with no end date already; nothing changed`);   // T-0555 (the stored plan, in effect or not)
       if (store.workspaces[a.workspace]?.owner !== a.email) fail(`${a.username} does not own the workspace they are in; testers get their own`);
       if (!verified(a)) fail(`${a.username} has not confirmed their email yet`);
       if (!compOn(a) && ['ok', 'grace', 'readonly'].includes(billingState(a)) && (a.subscription || a.subStatus)) fail(`${a.username} already has a subscription; nothing changed`);
       a.comp = { plan, until, by: op.username, at: now }; (a.compLog ||= []).push({ action: 'given', ...a.comp }); save(store);
       console.log(`${a.username}: ${plan} plan free as a tester until ${new Date(until).toISOString()} (given by ${op.username}); not an operator, nothing is charged`);
     }
+  } else if (cmd === 'free' || cmd === 'unfree') {                  // T-0555: free with no end date, given only from the server
+    // The same guards as comp (a site operator gives it and is named on the record; never to an operator; a confirmed email; not
+    // over a live subscription), on the Company plan. An account whose home is someone else's workspace gets a new, empty one of
+    // its own as its home; the one it was in moves to its other workspaces with the same role, so it stays a member there.
+    const argv = process.argv.slice(3), name = String(argv[0] || '').toLowerCase(), giving = cmd === 'free';
+    const fail = why => { console.error(why); process.exit(1); };
+    if (argv.length !== 2) fail('usage: free <username> <operator username> | unfree <username> <operator username>');
+    const byName = Object.hasOwn(store.usernames, name) ? store.usernames[name] : '';
+    const a = Object.hasOwn(store.accounts, byName) ? store.accounts[byName] : null;
+    if (!a) fail('no account with that username (they sign up first)');
+    const giver = String(argv[1]).toLowerCase(), op = Object.values(store.accounts).find(x => x.role === 'admin' && x.username.toLowerCase() === giver);
+    if (!op) fail('the last word must be the username of the site operator who gives it');
+    const now = Date.now();
+    if (!giving) {
+      if (!a.comp || a.comp.forever !== true) fail(`${a.username} is not free with no end date; nothing changed`);
+      (a.compLog ||= []).push({ action: 'ended', plan: a.comp.plan, until: null, forever: true, by: op.username, at: now }); delete a.comp; save(store);
+      console.log(`free with no end date ended for ${a.username} by ${op.username}; their workspace and everything in it stay (on the free plan now)`);
+    } else {
+      if (a.role === 'admin') fail('that account is a site operator and never pays');
+      if (!verified(a)) fail(`${a.username} has not confirmed their email yet`);
+      if (a.comp?.forever === true) fail(`${a.username} is free with no end date already; nothing changed`);   // the stored plan, in effect or not
+      if (!compOn(a) && ['ok', 'grace', 'readonly'].includes(billingState(a)) && (a.subscription || a.subStatus)) fail(`${a.username} already has a subscription; nothing changed`);
+      let made = null;
+      if (store.workspaces[a.workspace]?.owner !== a.email) {
+        if (Object.values(store.workspaces).some(w => w.owner === a.email)) fail(`${a.username} owns a workspace that is not their home; nothing changed`);
+        const from = a.workspace;
+        if (from && WS_RE.test(from) && store.workspaces[from]) {
+          const also = a.also && typeof a.also === 'object' ? a.also : (a.also = {});
+          also[from] = { wsRole: a.wsRole || 'member', ...(a.approves === true ? { approves: true } : {}), at: a.createdAt || now };
+          a.homeMoved = { from, at: now };
+        }
+        delete a.approves; made = createWorkspace(store, a);
+      }
+      a.comp = { plan: 'company', until: null, forever: true, by: op.username, at: now };
+      (a.compLog ||= []).push({ action: 'given', ...a.comp, ...(made ? { newWorkspace: true } : {}) }); save(store);
+      console.log(`${a.username}: Company plan, free with no end date (given by ${op.username}); not an operator, nothing is charged`
+        + (made ? `. A new, empty workspace of their own, "${made.name}", is their home now; they stay a member of the one they were in and switch with the workspace switcher` : ''));
+    }
   } else if (cmd === 'comps') {                                     // T-0346: every tester plan ever given, without emails
     let n = 0;
-    for (const a of Object.values(store.accounts)) for (const e of a.compLog || []) { n++; console.log(`${new Date(e.at).toISOString()} ${a.username} ${e.action} ${e.plan} until ${new Date(e.until).toISOString()} by ${e.by}`); }
+    for (const a of Object.values(store.accounts)) for (const e of a.compLog || []) { n++; console.log(`${new Date(e.at).toISOString()} ${a.username} ${e.action} ${e.plan} ${e.forever ? 'with no end date' : `until ${new Date(e.until).toISOString()}`} by ${e.by}${e.newWorkspace ? ' (and a workspace of their own)' : ''}`); }   // T-0555: forever
     if (!n) console.log('no tester plans have been given');
   } else if (cmd === '2fa-off') {                                   // T-0052: rescue after an out-of-band identity check
     const a = store.accounts[id]; if (!a) { console.error('no such account'); process.exit(1); }
@@ -2801,10 +3087,18 @@ if (require.main === module) {
     const a = store.accounts[id]; if (!a) { console.error('no such account'); process.exit(1); }
     const owned = Object.values(store.workspaces).find(w => w.owner === id && members(store, w.id).length > 1);
     if (owned) { console.error(`${a.username} owns '${owned.name}' which still has members. Run: transfer ${id} <new-owner-email> first.`); process.exit(1); }
+    // T-0656: a subscription that still runs would keep charging with no account here to track it; the web delete cancels it first.
+    if (a.subscription && ['active', 'trialing', 'past_due'].includes(a.subStatus || '')) { console.error(`${a.username} has a subscription that still runs (${a.subStatus}). Cancel it first, at Stripe (deleting the account on the web cancels it), so nothing keeps charging with no account here. Nothing changed.`); process.exit(1); }
     delete store.usernames[a.username.toLowerCase()]; delete store.accounts[id];
-    for (const [wid, w] of Object.entries(store.workspaces)) if (w.owner === id && members(store, wid).length === 0) delete store.workspaces[wid];
-    save(store); console.log('removed ' + a.username);
-  } else { console.error('usage: accounts.js add-admin <email> <username> | set-password <email> | promote <email> | list | transfer <from-email> <to-email> | comp <username> <team|company> <days|date> <operator> | uncomp <username> <operator> | comps | 2fa-off <email> | remove <email>'); process.exit(1); }
+    const gone = [];
+    for (const [wid, w] of Object.entries(store.workspaces)) if (w.owner === id && members(store, wid).length === 0) {
+      for (const t of Object.values(w.tokens || {})) delete store.usernames[String(t.username || '').toLowerCase()];   // T-0656: its agents' names, as the web delete does
+      delete store.workspaces[wid]; gone.push(wid);
+    }
+    save(store);
+    for (const wid of gone) if (WS_RE.test(wid)) fs.rmSync(path.join(DATA_DIR, 'ws', wid), { recursive: true, force: true });   // T-0656: and its files, as the web delete does
+    console.log('removed ' + a.username + (gone.length ? ` and ${gone.length === 1 ? 'its workspace' : gone.length + ' workspaces'}, with the files` : ''));
+  } else { console.error('usage: accounts.js add-admin <email> <username> | set-password <email> | promote <email> | list | transfer <from-email> <to-email> | comp <username> <team|company> <days|date> <operator> | uncomp <username> <operator> | free <username> <operator> | unfree <username> <operator> | comps | 2fa-off <email> | remove <email>'); process.exit(1); }
 }
 
 function okTz(tz) { try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch { return false; } }   // T-0078
@@ -2856,7 +3150,7 @@ function pushTo(wsId, msg, from) {
   const dm = new Set((msg.dm || []).map(u => String(u).toLowerCase()));
   const now = new Date(); let changed = false; const toSend = [];
   for (const a of Object.values(store.accounts)) {
-    if (a.workspace !== wsId || a.username === from || !(a.push || []).length) continue;
+    if (a.workspace !== wsId || a.username === from || !(a.push || []).length) continue;   // T-0545 part 1: pushes stay with the home workspace; part 4 decides the others
     const uname = a.username.toLowerCase();
     const d = notify.decide(a, { room: msg.room, isDmRecipient: dm.has(uname), mentioned: ment.has(uname) }, now);
     if (d === 'skip') continue;
@@ -2875,7 +3169,9 @@ function flushQuietHeld(now = new Date()) {
   const store = load(); const flushed = []; let changed = false; const toSend = [];
   for (const a of Object.values(store.accounts)) {
     if (a.driving && !notify.isDriving(a, now)) {                            // T-0381: a trip nobody ended: the server ends it after 12 hours
-      console.log(`[accounts] driving mode of ${a.username} ended by the server after 12 hours`); delete a.driving; a.drivingEnded = { at: now.getTime(), why: 'the server ended it after 12 hours' }; changed = true; }
+      const lk = !!(a.driving.locked && !(now.getTime() < a.driving.locked.until) && now.getTime() - a.driving.since < notify.DRIVING_MAX_MS);   // T-0531: or after 3, if a locked phone started it and nobody confirmed it
+      const why = lk ? 'the server ended it after 3 hours: it was started while Chamber was locked on that phone, and Chamber was not unlocked there. That phone can start another once Chamber is unlocked on it' : 'the server ended it after 12 hours';
+      console.log(`[accounts] driving mode of ${a.username} ended: ${why}`); delete a.driving; a.drivingEnded = { at: now.getTime(), why, ...(lk ? { whileLocked: true } : {}) }; changed = true; }
     if (!(a.pushHeld > 0) || notify.inQuietHours(a.quiet, now) || notify.isDriving(a, now)) continue;   // nothing held, or still quiet, or still driving -> keep holding
     toSend.push(a); flushed.push({ email: a.email, held: a.pushHeld });
     a.pushHeld = 0; a.pushHeldAt = null; changed = true;
@@ -3000,7 +3296,7 @@ function selfHostedOperator(store, a) {
 function serverConsoleAllowed(sess) {
   if (!ENABLED) return true;
   if (!sess || sess.agent || !sess.email) return false;
-  const store = load(); const a = store.accounts[sess.email]; const ws = a && store.workspaces[a.workspace];
+  const store = load(); const a = store.accounts[sess.email]; const ws = a && store.workspaces[workspaceOf(sess)];   // T-0545: only with the owned workspace open
   if (!a || !ws || ws.owner !== a.email) return false;
   return SELF_HOSTED ? selfHostedOperator(store, a) : a.role === 'admin';
 }
@@ -3008,7 +3304,7 @@ function sessionRole(sess) {                                       // T-0059: 'a
   if (!ENABLED || !sess) return null;
   if (sess.agent) return 'agent';
   const store = load(); const a = sess.email ? store.accounts[sess.email] : null; if (!a) return null;
-  const ws = store.workspaces[a.workspace]; if (!ws) return null;
+  const ws = store.workspaces[workspaceOf(sess)]; if (!ws) return null;   // T-0545: the role in the open workspace
   return wsRoleOf(a, ws);                                          // T-0199: + viewer | requester
 }
 function mirrorsFor(wsId, room) {                                   // T-0062: enabled mirrors of one room
@@ -3072,4 +3368,4 @@ function retentionSettings() {                                    // T-0037: [{ 
 function fleetLinkOf(wsId) { return (load().workspaces[wsId] || {}).fleet || null; }                       // T-0153: the stored link record (sealed key + status), or null
 function fleetMark(wsId, patch) { const store = load(); const f = (store.workspaces[wsId] || {}).fleet; if (!f) return; Object.assign(f, patch); save(store); }
 const fleetDir = () => path.dirname(FILE);                                                                  // where fleet-link.key lives (beside accounts.json)
-module.exports = { pushMergeOutcomes, drivingNames, drivingTold, agentKeyId, removedNames, agentHealthInfo, storagePromised, operatorWorkspaces, enabled: ENABLED, lockStates, lockConverted, scheduleText, lockConvertSchedules, recordSettings, reportMailFind, reportMailSet, standingRules, draftsOn, agentTasksOn, needs2fa, passkeyCount, requestMailFor, setRequestMail, workspaceName, budgetOf, budgetWorkspaces, reportByToken, reportWorkspaces, approvalCheck, canApprove, reminderWorkspaces, remindTargets, storageExtraMbFor, planBaseMbFor, storageOffered: STORAGE_ON, serverConsoleAllowed, trialHousekeeping, fleetLinkOf, fleetMark, fleetDir, handle, check, sessionEntitled, sessionReadOnly, billingFor, workspaceOf, entitled, tokenSession, commandersFor, pushTo, flushQuietHeld, retentionSettings, dueSchedules, hookByToken, hookHit, sessionRole, mirrorsFor, mirrorResult, selfHosted: SELF_HOSTED };
+module.exports = { hookBotFree, rolesByName, openGone, workspaceChoices, memberOf, workspacesOf, pushMergeOutcomes, drivingNames, drivingTold, agentKeyId, removedNames, agentHealthInfo, storagePromised, operatorWorkspaces, enabled: ENABLED, lockStates, lockConverted, scheduleText, lockConvertSchedules, recordSettings, reportMailFind, reportMailSet, standingRules, draftsOn, agentTasksOn, needs2fa, passkeyCount, requestMailFor, setRequestMail, workspaceName, budgetOf, budgetWorkspaces, reportByToken, reportWorkspaces, approvalCheck, canApprove, reminderWorkspaces, remindTargets, storageExtraMbFor, planBaseMbFor, storageOffered: STORAGE_ON, serverConsoleAllowed, trialHousekeeping, fleetLinkOf, fleetMark, fleetDir, handle, check, sessionEntitled, sessionReadOnly, billingFor, workspaceOf, entitled, tokenSession, commandersFor, pushTo, flushQuietHeld, retentionSettings, dueSchedules, hookByToken, hookHit, sessionRole, mirrorsFor, mirrorResult, selfHosted: SELF_HOSTED };

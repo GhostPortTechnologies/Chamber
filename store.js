@@ -31,6 +31,9 @@ const D = (file, where, v) => (v === null || v === undefined || !codec || !file)
 const fileRow = (file, r) => (r ? { ...r, name: D(file, `f:${r.id}:name`, r.name) } : r);
 const plainRow = (file, r) => ({ ...r, text: r.deleted ? '' : D(file, `m:${r.id}:text`, r.text), run: D(file, `m:${r.id}:run`, r.run), attachments: D(file, `m:${r.id}:att`, r.attachments) });
 
+// T-0569 (finding 19): SQLite reads LIMIT -1 as no limit, so every limit a request can reach is a whole number from 1 to max here too
+// (max: the most any caller in server.js asks for; the routes cap lower themselves)
+const lim = (n, dflt, max) => { n = Math.trunc(Number(n)); return n >= 1 ? Math.min(n, max) : dflt; };
 const LOAD_LIMIT = 1000;                                  // messages handed to handlers that still want the whole list
 const dbs = new Map();                                    // db path -> DatabaseSync (one per workspace, kept open)
 const lastUsed = new Map();                               // db path -> ms; maintenance() closes handles idle for an hour (T-0037)
@@ -188,20 +191,20 @@ function importMark(db) {                                            // T-0420: 
   return { seq: g('import_seq'), at: g('import_at') };
 }
 function messages(file, room, since, limit = 500, newOnly = false) {   // T-0420: newOnly (an agent asking what changed since a time): imported history counts only if someone changed it here after the import
-  const db = open(file); since = since || 0;
+  const db = open(file); since = since || 0; limit = lim(limit, 500, 500);   // T-0569
   const mk = newOnly && since ? importMark(db) : null, also = mk && mk.seq ? ' AND (seq > ? OR MAX(COALESCE(updated, 0), COALESCE(edited, 0), COALESCE(deleted, 0)) > ?)' : '';
   return db.prepare('SELECT * FROM (SELECT * FROM messages WHERE room = ? AND (ts > ? OR COALESCE(updated, 0) > ? OR COALESCE(edited, 0) > ? OR COALESCE(deleted, 0) > ?)' + also + ' ORDER BY ts DESC LIMIT ?) ORDER BY ts ASC').all(room, since, since, since, since, ...(also ? [mk.seq, mk.at] : []), limit).map(r => rowToMsg(r, file));
 }
 function messagesSince(file, room, sinceSeq, limit = 500, newOnly = false) {   // T-0086: forward-only cursor for connectors; returns only genuinely new posts (seq strictly greater), never an edited/reacted old message
   const db = open(file); sinceSeq = newOnly ? Math.max(sinceSeq || 0, importMark(db).seq) : (sinceSeq || 0);   // T-0420: for an agent, what an import wrote is history; "what is new" starts after it. People's reads are unchanged
-  return db.prepare('SELECT * FROM messages WHERE room = ? AND seq > ? ORDER BY seq ASC LIMIT ?').all(room, sinceSeq, Math.min(limit, 500)).map(r => rowToMsg(r, file));
+  return db.prepare('SELECT * FROM messages WHERE room = ? AND seq > ? ORDER BY seq ASC LIMIT ?').all(room, sinceSeq, lim(limit, 500, 500)).map(r => rowToMsg(r, file));   // T-0569
 }
 function maxSeq(file, room) {   // T-0086: the room's current highest seq, so a connector can init its cursor and advance even on an empty poll
   return open(file).prepare('SELECT COALESCE(MAX(seq), 0) AS m FROM messages WHERE room = ?').get(room).m;
 }
 function before(file, room, beforeTs, limit = 200) {                 // T-0035: older history, newest-first window then chronological
   const db = open(file);
-  return db.prepare('SELECT * FROM (SELECT * FROM messages WHERE room = ? AND ts < ? ORDER BY ts DESC LIMIT ?) ORDER BY ts ASC').all(room, beforeTs, Math.min(limit, 500)).map(r => rowToMsg(r, file));
+  return db.prepare('SELECT * FROM (SELECT * FROM messages WHERE room = ? AND ts < ? ORDER BY ts DESC LIMIT ?) ORDER BY ts ASC').all(room, beforeTs, lim(limit, 200, 500)).map(r => rowToMsg(r, file));   // T-0569
 }
 function runsSince(file, sinceTs, limit = 20000) {                       // T-0194: agent answers with a run record (model, tokens, time, cost), oldest first
   return open(file).prepare('SELECT * FROM messages WHERE run IS NOT NULL AND ts >= ? ORDER BY ts DESC LIMIT ?').all(Number(sinceTs) || 0, limit).reverse().map(r => rowToMsg(r, file)).filter(m => !m.deleted);
@@ -407,7 +410,7 @@ function filesList(file, room, limit = 200, folder) {   // T-0149: folder undefi
   const db = open(file); const where = ['msg_id IS NOT NULL'], vals = [];
   if (room) { where.push('room = ?'); vals.push(room); }
   if (folder === '') where.push('folder IS NULL'); else if (folder) { where.push('folder = ?'); vals.push(folder); }
-  return db.prepare(`SELECT * FROM files WHERE ${where.join(' AND ')} ORDER BY ts DESC LIMIT ?`).all(...vals, limit).map(r => fileRow(file, r));
+  return db.prepare(`SELECT * FROM files WHERE ${where.join(' AND ')} ORDER BY ts DESC LIMIT ?`).all(...vals, lim(limit, 200, 10000)).map(r => fileRow(file, r));
 }
 // ── Folders (T-0149). A folder is a path-like label on the file row ('installers/pi'); the bytes never move. The folders
 // table only exists so an empty folder can be created first; the list below merges both and adds implied parents.

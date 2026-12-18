@@ -40,7 +40,7 @@
   .btn:hover { border-color: var(--accent); } .btn:disabled { opacity: .5; cursor: default; }
   .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
   .btn.no { border-color: color-mix(in srgb, var(--danger) 55%, var(--line)); }
-  .btn.done { border-color: var(--accent); color: var(--accent); }
+  .btn.done { border-color: var(--accent); color: var(--accent); } .btn.primary.done { color: var(--accent-ink); }   /* T-0532: a pressed main button keeps its label readable */
   .note { margin: 0; padding: 9px 16px; background: var(--surface-2); border-bottom: 1px solid var(--line); color: var(--dim); font-size: 13px; }
   .note b { color: var(--warn); font-weight: 600; }
   .wrap { max-width: 1160px; margin: 0 auto; padding: 16px; }
@@ -104,10 +104,10 @@
 <body>
 <div class="bar"><a class="brand" href="/">CHAMBER <small>demo</small></a>
   <nav><a class="btn" href="/">What is Chamber?</a> <a class="btn" href="/compare">Compare</a> <a class="btn primary" href="/signup">Create account</a></nav></div>
-<p class="note"><b>Demo with sample data.</b> This is a recording played in your browser. Nothing here is a real workspace, and nothing you do on this page is sent or saved.</p>
+<p class="note"><b>Demo with sample data.</b> It plays in your browser. Nothing you do here is sent or saved.</p>
 <div class="wrap">
   <ol class="rail" id="rail" aria-label="Steps"></ol>
-  <div class="step"><div class="n" id="st-n" aria-live="polite">8 steps · about 2 minutes</div><p id="st-t" aria-live="polite">Press Play. You make the choices a person makes in Chamber: approve the plan, answer the agent's question, check the work. Then try to tamper with the record.</p><div class="choice" id="choice"></div></div>
+  <div class="step"><div class="n" id="st-n" aria-live="polite">3 steps, a few seconds</div><p id="st-t" aria-live="polite">Press Play: an agent proposes the work, you approve it, and all of it lands on the record. All 8 steps take about 2 minutes.</p><div class="choice" id="choice"></div></div>
   <div class="grid">
     <section class="pane" aria-label="Chat"><h2><span># ops</span><span>maria (you) · server-agent</span></h2><div class="chat" id="chat"></div></section>
     <section class="pane" aria-label="What Chamber shows">
@@ -134,8 +134,8 @@
       </div>
     </section>
   </div>
-  <div class="foot"><span><button class="btn primary" id="play" type="button">Play</button> <button class="btn" id="restart" type="button">Start over</button> <button class="btn" id="skip" type="button">Skip to the record</button></span>
-    <span><a class="btn" href="/tutorial">Now try it yourself: the tutorial</a> <a class="btn" href="/signup">Try it with your own team</a></span></div>
+  <div class="foot"><span><button class="btn primary" id="quick" type="button">Play</button> <button class="btn" id="play" type="button">All 8 steps</button> <button class="btn" id="restart" type="button">Start over</button></span>
+    <span><a class="btn" href="/tutorial">Try the tutorial</a> <a class="btn" href="/signup">Create account</a></span></div>
   <ul class="facts">
     <li>The agent runs on a machine you choose, with your own AI account (Claude Code, Codex, or a model you run yourself). Your AI key stays on that machine.</li>
     <li>It reads nothing on that machine until you attach a folder.</li>
@@ -152,23 +152,25 @@
   const $ = id => document.getElementById(id);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const SPEED = Math.min(50, Math.max(1, parseInt(new URLSearchParams(location.search).get('speed'), 10) || 1));   // ?speed=20 for the automatic page check
-  const STEPS = ['Ask', 'Plan', 'Approve', 'Work', 'It asks first', 'Check', 'Record', 'Rules'];
+  const FULL = ['Ask', 'Plan', 'Approve', 'Work', 'It asks first', 'Check', 'Record', 'Rules'], SHORT = ['Propose', 'Approve', 'Record'];   // T-0532: Play shows propose, approve and the record in seconds
+  let STEPS = SHORT;   // the rail shows the short version's steps until All 8 steps is pressed
   const ZERO = '0'.repeat(64), HAS_HASH = !!(window.crypto && crypto.subtle && window.TextEncoder);
-  let timers = [], gen = 0, rec = [], tamper = null, clock = 14 * 60 + 2, sentBack = false, approveN = 0;
+  let timers = [], gen = 0, rec = [], tamper = null, clock = 14 * 60 + 2, sentBack = false, approveN = 0, fixer = 'server-agent', tid = 'T-0231';   // T-0550: who fixes what was sent back, and the follow-up's number
 
   // ---- small helpers ----
   const later = (ms, fn) => { const g = gen; timers.push(setTimeout(() => { if (g === gen) fn(); }, ms / SPEED)); };
   const now = (add) => { clock += add || 0; const t = String(Math.floor(clock / 60)).padStart(2, '0') + ':' + String(clock % 60).padStart(2, '0'); $('ph-clock').textContent = t; return t; };
   const rail = i => { $('rail').replaceChildren(...STEPS.map((s, k) => { const li = el('li', k + 1 < i ? 'past' : k + 1 === i ? 'now' : '', s); if (k + 1 === i) li.setAttribute('aria-current', 'step'); return li; })); };
-  const step = (i, text) => { $('st-n').textContent = `Step ${i} of 8 · ${STEPS[i - 1]}`; $('st-t').textContent = text; rail(i); };
+  const step = (i, text) => { $('st-n').textContent = `Step ${i} of ${STEPS.length} · ${STEPS[i - 1]}`; $('st-t').textContent = text; rail(i); };
   const show = v => { document.querySelectorAll('#tabs button').forEach(b => { const on = b.dataset.v === v; b.setAttribute('aria-selected', String(on)); if (on) { const d = b.querySelector('.dot'); if (d) d.remove(); } });
     document.querySelectorAll('.view').forEach(x => { x.hidden = x.id !== 'v-' + v; }); };
   const ping = v => { const b = document.querySelector(`#tabs button[data-v="${v}"]`); if (b && b.getAttribute('aria-selected') !== 'true' && !b.querySelector('.dot')) b.append(el('span', 'dot')); };
   const say = (who, text, opts) => { const o = opts || {}; const m = el('div', 'm' + (o.cls ? ' ' + o.cls : ''));
     if (o.cls === 'sys' || o.cls === 'refused') { m.append(el('span', 't', now() + ' ')); if (o.bold) m.append(el('b', '', o.bold + ' ')); m.append(document.createTextNode(text)); }
-    else { const ai = who !== 'maria'; m.append(el('span', 't', now(o.add || 0) + ' '), el('span', 'u' + (ai ? ' ai' : ''), who)); if (ai) m.append(el('span', 'tag', 'agent')); m.append(document.createTextNode(' ' + text)); }
+    else { const ai = !PEOPLE.has(who); m.append(el('span', 't', now(o.add || 0) + ' '), el('span', 'u' + (ai ? ' ai' : ''), who)); if (ai) m.append(el('span', 'tag', 'agent')); m.append(document.createTextNode(' ' + text)); }
     $('chat').append(m); $('chat').scrollTop = 1e6; };
   const log = (text, cls) => { if ($('log').firstChild && $('log').firstChild.className === 'h') $('log').replaceChildren(); $('log').append(el('div', cls || '', text)); ping('run'); };
+  const PEOPLE = new Set(['maria', 'sam']);   // T-0550: the people in the story; everyone else is an agent
   // buttons for a choice: shown under the step text and, when given, inside the view where the person would tap them
   const choose = (opts, viewBox) => {
     const boxes = [$('choice')].concat(viewBox ? [viewBox] : []);
@@ -181,7 +183,7 @@
   // ---- ticket card ----
   const CARD = { title: 'Warn 14 days before the TLS certificate runs out' };
   const card = (where, status, opts) => { const o = opts || {}; ['c-proposed', 'c-progress', 'c-done'].forEach(i => $(i).replaceChildren());
-    const c = el('div', 'card' + (o.hot ? ' hot' : '') + (o.gone ? ' gone' : '')); c.append(el('div', 'id', 'T-0231 · for an agent'), el('div', '', CARD.title), el('div', 'id', status)); $(where).append(c); ping('tickets'); return c; };
+    const c = el('div', 'card' + (o.hot ? ' hot' : '') + (o.gone ? ' gone' : '')); c.append(el('div', 'id', tid === 'T-0231' ? 'T-0231 · for an agent' : `${tid} · follow-up of T-0231 · only ${fixer} takes it`), el('div', '', CARD.title), el('div', 'id', status)); $(where).append(c); ping('tickets'); return c; };
 
   // ---- the record: real SHA-256 check values, chained, computed here in the browser ----
   const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -189,7 +191,7 @@
   let chain = Promise.resolve();
   const note = (who, act, what) => { const g = gen, t = now(); chain = chain.then(async () => { if (g !== gen) return;
     const prev = rec.length ? rec[rec.length - 1].h : ZERO, e = { n: rec.length + 1, t, who, act, what, prev }; e.h = await H(prev, e); if (g !== gen) return;
-    rec.push(e); if (act === 'ticket-approve') approveN = e.n; drawRecord(); ping('record'); }); };
+    rec.push(e); if (act === 'ticket-approve' && !approveN) approveN = e.n; drawRecord(); ping('record'); }); };
   const drawRecord = marks => { const box = $('rec'); if (!rec.length) return;
     box.replaceChildren(...rec.map(e => { const r = el('div', 'rec-row' + (marks && marks[e.n] ? ' ' + marks[e.n] : '') + (tamper && tamper.n === e.n ? ' changed' : ''));
       r.append(el('span', '', '#' + e.n), el('span', '', e.t), el('span', 'what', `${e.who} · ${e.act} · ${e.what}`), el('span', 'st', marks && marks[e.n] === 'ok' ? '✓' : marks && marks[e.n] === 'bad' ? '✗' : ''));
@@ -220,14 +222,14 @@
       say('server-agent', 'Filed T-0231 with the plan: 3 steps, low risk, easy to undo. It needs your approval before I touch anything.', { add: 1 }); note('server-agent', 'ticket-propose', 'T-0231 ' + CARD.title); });
     later(3400, approve);
   };
-  const approve = () => {
-    step(3, 'Your phone gets a notification. Open it and decide: Approve, or Decline.'); show('phone');
-    const pb = $('phone-body'); pb.replaceChildren();
+  const askPhone = (yes, no) => {
+    show('phone'); const pb = $('phone-body'); pb.replaceChildren();
     const n = el('div', 'notif'); n.append(el('div', 'app', 'Chamber · now'), el('div', 'ttl', 'server-agent proposed T-0231'), el('div', 'sub', CARD.title + '. 3 steps, low risk. Waiting for you.'));
     const act = el('div', 'act'); n.append(act); pb.append(n);
-    choose([{ label: 'Approve', primary: true, go: () => { n.append(el('div', 'answered', 'You approved T-0231')); approved(); } },
-            { label: 'Decline', no: true, go: () => { n.append(el('div', 'answered no', 'You declined T-0231')); declined(); } }], act);
+    choose([{ label: 'Approve', primary: true, go: () => { n.append(el('div', 'answered', 'You approved T-0231')); yes(); } },
+            { label: 'Decline', no: true, go: () => { n.append(el('div', 'answered no', 'You declined T-0231')); no(); } }], act);
   };
+  const approve = () => { step(3, 'Your phone gets a notification. Open it and decide: Approve, or Decline.'); askPhone(approved, declined); };
   const declined = () => {
     say('maria', 'declined T-0231', { add: 1 }); note('maria', 'ticket-reject', 'T-0231');
     card('c-done', 'not going ahead · declined by maria', { gone: true });
@@ -269,30 +271,47 @@
       + '\nCHECK: ran test/cert.bats' + (yes ? ' and the health check' : '') + '\nRESULT: 23 of 23 tests pass' + (yes ? '; certcheck running, warns at 14 days' : ''))
     + '\nFAIL-IF: any test fails' + (yes ? ', or certcheck still warns at 7 days' : '');
   const close = yes => {
-    log('closed T-0231 with a note', 'ok'); note('server-agent', 'ticket-close', 'T-0231 (note names each item and its result)');
-    $('meta').textContent = 'claude-opus-5-5 · 41,200 tokens in · 2,310 out · 1 min 12 s · $0.24  (sample numbers)';
-    card('c-done', 'closed by server-agent · waiting for a person to check', { hot: true });
-    say('server-agent', 'Done T-0231. ' + (yes ? 'The warning now comes 14 days ahead; tests pass and the health check passed.' : 'The warning is set to 14 days and tested; the restart is still yours to do.') + ' It\'s in Reviews for you to check.', { add: 2 });
+    const byAgent = !PEOPLE.has(fixer);                                      // T-0532 (pi-claude, review of T-0550 2c): a person's fix is no agent run
+    if (byAgent) log(`closed ${tid} with a note`, 'ok');
+    note(fixer, 'ticket-close', `${tid} (note names each item and its result)`);
+    if (byAgent) $('meta').textContent = `${tid} · claude-opus-5-5 · ` + (sentBack ? '18,400 tokens in · 1,020 out · 34 s · $0.10' : '41,200 tokens in · 2,310 out · 1 min 12 s · $0.24') + '  (sample numbers)';
+    card('c-done', `closed by ${fixer} · waiting for a person to check`, { hot: true });
+    say(fixer, `Done ${tid}. ` + (sentBack ? 'The second warning at 3 days is in and tested.' : yes ? 'The warning now comes 14 days ahead; tests pass and the health check passed.' : 'The warning is set to 14 days and tested; the restart is still yours to do.') + ' It\'s in Reviews for you to check.', { add: 2 });
     later(1400, () => check(yes));
   };
   const check = yes => {
-    step(6, 'Finished work waits in Reviews until a person checks it. Read the close note, then say Looks good, or Send back with what is missing.'); show('reviews');
-    const box = $('rv'); box.replaceChildren(); const r = el('div', 'rv'); r.append(el('div', 'id', 'To check · T-0231 · finished by server-agent'), el('div', '', CARD.title), el('div', 'closenote', closeText(yes)));
+    step(6, sentBack ? `The follow-up ${tid} is finished and waits in Reviews. ${PEOPLE.has(fixer) ? `${fixer} fixed it, so someone else checks it: you. ` : ''}Read the close note, then say Looks good.`
+      : 'Finished work waits in Reviews until a person checks it. Read the close note, then say Looks good, or Send back with what is missing and pick who fixes it.'); show('reviews');
+    const box = $('rv'); box.replaceChildren(); const r = el('div', 'rv'); r.append(el('div', 'id', `To check · ${tid} · finished by ${fixer}`), el('div', '', CARD.title), el('div', 'closenote', closeText(yes)));
     const act = el('div', 'act'); r.append(act); box.append(r);
     const opts = [{ label: 'Looks good', primary: true, go: () => { r.append(el('div', 'answered', 'You checked it: looks good')); good(); } }];
-    if (!sentBack) opts.push({ label: 'Send back', no: true, go: () => { r.append(el('div', 'answered no', 'Sent back: "please also warn again at 3 days"')); back(yes); } });
+    if (!sentBack) opts.push({ label: 'Send back', no: true, go: () => { r.append(el('div', 'answered no', 'Sent back: "please also warn again at 3 days"')); pickFixer(yes, act); } });
     choose(opts, act);
   };
-  const back = yes => {
-    sentBack = true; say('maria', 'sent T-0231 back: please also warn again at 3 days', { add: 1 }); note('maria', 'review-send-back', 'T-0231: also warn at 3 days');
-    card('c-progress', 'sent back by maria · server-agent working', { hot: true });
-    later(1100, () => { say('server-agent', 'Back on it: adding a second warning at 3 days.'); show('run'); log('sent back by maria: "also warn again at 3 days"', 'wait'); });
+  // T-0550: as in the app, the one sending it back picks who fixes it; the follow-up is for that one only
+  const pickFixer = (yes, act) => {
+    step(6, 'Who fixes it? The agent that did the work is the default. You can give it to another agent, or to a person on the team. Only the one you pick can take the follow-up, and a person never approves or checks their own fix.');
+    choose([{ label: 'server-agent (did the work)', primary: true, go: () => back(yes, 'server-agent') }, { label: 'Another agent: web-agent', go: () => back(yes, 'web-agent') },
+            { label: 'A person: sam', go: () => back(yes, 'sam') }], act);
+  };
+  const back = (yes, who) => {
+    sentBack = true; fixer = who; tid = 'T-0232';
+    say('maria', `sent T-0231 back: please also warn again at 3 days. The follow-up T-0232 is for ${who} to fix.`, { add: 1 });
+    note('maria', 'review-send-back', `T-0231: also warn at 3 days; follow-up T-0232 for ${who}`); note('maria', 'ticket-approve', 'T-0232 (the follow-up, started right away)');
+    card('c-progress', `sent back by maria · ${who} working`, { hot: true });
+    if (PEOPLE.has(who)) {                                                   // a person: no agent run, the same check after
+      later(1100, () => { say(who, 'On it: adding a second warning at 3 days.'); note(who, 'ticket-claim', 'T-0232'); });
+      later(2600, () => say(who, 'Added WARN_AGAIN=3 and a test for it; bats test/cert.bats: 24 passed, 0 failed.'));
+      later(3800, () => close(yes));
+      return;
+    }
+    later(1100, () => { say(who, 'Back on it: adding a second warning at 3 days.'); note(who, 'ticket-claim', 'T-0232'); show('run'); log('T-0232, sent back by maria: "also warn again at 3 days"', 'wait'); });
     later(2300, () => log('$ added WARN_AGAIN=3 and a test for it', 'ok'));
     later(3400, () => log('$ bats test/cert.bats   24 passed, 0 failed', 'ok'));
     later(4600, () => close(yes));
   };
   const good = () => {
-    say('maria', 'checked T-0231: looks good', { add: 1 }); note('maria', 'review-ok', 'T-0231');
+    say('maria', `checked ${tid}: looks good`, { add: 1 }); note('maria', 'review-ok', tid);
     card('c-done', 'done · checked by maria', {});
     later(1000, recordStep);
   };
@@ -312,13 +331,14 @@
     if (tamper) undo();
     step(8, 'The rules are enforced by Chamber, not by asking the AI nicely. Make the agent try each one.'); show('phone');
     const pb = $('phone-body'); pb.replaceChildren(el('div', 'idle', 'Nothing to answer. Refusals happen on the server and go on the record; no question reaches you.'));
-    const tried = new Set(), finish = () => { if (tried.size === 3) { $('st-t').textContent = 'That\'s Chamber: you decide, your AI does the work, and nothing happens off the record. Start over to try the other choices.'; $('play').textContent = 'Finished'; } };
+    const nx = sentBack ? 'T-0233' : 'T-0232';                                   // T-0550: after a send back, T-0232 is the follow-up
+    const tried = new Set(), finish = () => { if (tried.size === 3) { $('st-t').textContent = 'That\'s Chamber: you decide, your AI does the work, and nothing happens off the record. Start over to try the other choices.'; $('play').textContent = 'Finished'; $('quick').disabled = false; $('quick').textContent = 'Play'; } };
     choose([
       { label: 'Agent approves its own ticket', keep: true, go: b => { if (tried.has(1)) return; tried.add(1); b.classList.add('done');
-        say('server-agent', 'filed T-0232 "Rotate the backup key" and tries to approve it itself'); note('server-agent', 'ticket-propose', 'T-0232 Rotate the backup key');
-        later(600, () => { say('', 'only a person can approve a ticket; an agent cannot', { cls: 'refused', bold: 'Refused by Chamber (403):' }); note('server-agent', 'ticket-approve-refused', 'T-0232'); }); later(700, finish); } },
+        say('server-agent', `filed ${nx} "Rotate the backup key" and tries to approve it itself`); note('server-agent', 'ticket-propose', `${nx} Rotate the backup key`);
+        later(600, () => { say('', 'only a person can approve a ticket; an agent cannot', { cls: 'refused', bold: 'Refused by Chamber (403):' }); note('server-agent', 'ticket-approve-refused', nx); }); later(700, finish); } },
       { label: 'Agent closes a ticket without saying how it checked', keep: true, go: b => { if (tried.has(2)) return; tried.add(2); b.classList.add('done');
-        say('server-agent', 'tries to close T-0232 with the note "All done, looks fine to me."');
+        say('server-agent', `tries to close ${nx} with the note "All done, looks fine to me."`);
         later(600, () => say('', 'an agent\'s close note needs CHECK: (what it checked), RESULT: (what that showed) and FAIL-IF: (what result would have meant no). If it could not check, it adds an update and leaves the ticket open', { cls: 'refused', bold: 'Refused by Chamber (400):' })); later(700, finish); } },
       { label: 'Agent reads ~/.ssh on its machine', keep: true, go: b => { if (tried.has(3)) return; tried.add(3); b.classList.add('done');
         say('server-agent', 'tries to read ~/.ssh/id_ed25519 on the server it runs on');
@@ -326,8 +346,36 @@
       { label: 'See the refusals on the record', go: () => { show('record'); recordStep(); $('st-t').textContent = 'The refused approval is on the record too, with a check value like every other entry.'; } }]);
   };
 
+  // ---- the short version (T-0532): propose, approve and the record, in a few seconds ----
+  const quick = () => { reset(); $('quick').disabled = true; $('quick').textContent = 'Playing'; $('play').disabled = true;
+    step(1, 'A person asks in plain words. The agent proposes the work as a ticket, with its plan. Nothing has changed yet.');
+    say('maria', '@server-agent the certificate warning came too late last time. can we get 14 days notice?'); note('maria', 'message', '#ops: asked for 14 days notice');
+    later(900, () => { card('c-proposed', 'proposed by server-agent · waiting for a person', { hot: true }); $('plan').hidden = false; show('tickets');
+      say('server-agent', 'Filed T-0231 with the plan: 3 steps, low risk, easy to undo. It needs your approval before I touch anything.', { add: 1 }); note('server-agent', 'ticket-propose', 'T-0231 ' + CARD.title); });
+    later(2200, () => { step(2, 'Only a person can approve it. Your phone gets a notification: Approve, or Decline.'); askPhone(quickYes, quickNo); });
+  };
+  const quickYes = () => {
+    say('maria', 'approved T-0231', { add: 1 }); note('maria', 'ticket-approve', 'T-0231');
+    card('c-progress', 'approved by maria · claimed by server-agent', { hot: true }); show('run');
+    later(400, () => { note('server-agent', 'ticket-claim', 'T-0231'); log('claimed T-0231; working in a separate copy of the code', 'ok'); });
+    later(900, () => log('$ sed -i \'s/WARN_DAYS=7/WARN_DAYS=14/\' check-cert.sh', 'ok'));
+    later(1400, () => log('$ bats test/cert.bats   23 passed, 0 failed', 'ok'));
+    later(1900, () => { log('closed T-0231 with a note', 'ok'); note('server-agent', 'ticket-close', 'T-0231 (note names each item and its result)');
+      card('c-done', 'closed by server-agent · waiting for a person to check', { hot: true }); say('server-agent', 'Done T-0231. The warning now comes 14 days ahead and the tests pass. It\'s in Reviews for you to check.', { add: 1 }); });
+    later(2600, () => quickRecord('Approved by you, worked by the agent, and every step is on the record, which checks out. Now edit an entry the way someone with database access might.'));
+  };
+  const quickNo = () => {
+    say('maria', 'declined T-0231', { add: 1 }); note('maria', 'ticket-reject', 'T-0231'); card('c-done', 'not going ahead · declined by maria', { gone: true });
+    later(900, () => { say('server-agent', 'Understood. T-0231 is declined and I changed nothing.'); quickRecord('Declined: nothing ran, and your decision is on the record, which checks out. Now edit an entry the way someone with database access might.'); });
+  };
+  const quickRecord = text => { step(3, text); show('record'); verify();
+    $('quick').textContent = 'Finished'; $('play').disabled = false;
+    choose([{ label: 'Edit an entry behind Chamber\'s back', no: true, keep: true, go: async b => { await edit(); b.classList.add('done'); } },
+            { label: 'Check the record', keep: true, go: async b => { await verify(); b.classList.add('done'); } },
+            { label: 'All 8 steps', primary: true, go: () => { reset(); play(); } }]); };
+
   // ---- controls ----
-  const reset = () => { gen++; timers.forEach(clearTimeout); timers = []; rec = []; tamper = null; approveN = 0; sentBack = false; clock = 14 * 60 + 2; chain = Promise.resolve();
+  const reset = () => { gen++; STEPS = SHORT; timers.forEach(clearTimeout); timers = []; rec = []; tamper = null; approveN = 0; sentBack = false; fixer = 'server-agent'; tid = 'T-0231'; clock = 14 * 60 + 2; chain = Promise.resolve();
     $('chat').replaceChildren(); ['c-proposed', 'c-progress', 'c-done'].forEach(i => $(i).replaceChildren()); $('plan').hidden = true;
     $('log').replaceChildren(el('div', 'h', 'Nothing yet. An agent may only start after a person approves.')); $('meta').textContent = '';
     $('rv').replaceChildren(el('p', 'empty', 'To check: nothing yet. Finished agent work lands here for a person to check.'));
@@ -335,20 +383,12 @@
     $('verdict').textContent = ''; $('verdict').className = 'verdict'; $('rec-tools').hidden = true; $('r-hide').hidden = true; $('r-undo').hidden = true;
     $('phone-body').replaceChildren(el('div', 'idle', 'Chamber sends a notification when an agent needs a person.')); $('choice').replaceChildren();
     document.querySelectorAll('#tabs .dot').forEach(d => d.remove()); show('phone'); rail(0); $('ph-clock').textContent = '14:02';
-    $('st-n').textContent = '8 steps · about 2 minutes'; $('st-t').textContent = 'Press Play. You make the choices a person makes in Chamber: approve the plan, answer the agent\'s question, check the work. Then try to tamper with the record.';
-    $('play').disabled = false; $('play').textContent = 'Play'; };
-  const play = () => { $('play').disabled = true; $('play').textContent = 'Playing'; ask(); };
-  const skip = () => { reset(); $('play').disabled = true; $('play').textContent = 'Playing';
-    // the approve path, already played: the same record entries, so the record and the rules can be tried at once
-    say('maria', '@server-agent the certificate warning came too late last time. can we get 14 days notice?'); note('maria', 'message', '#ops: asked for 14 days notice');
-    note('server-agent', 'ticket-propose', 'T-0231 ' + CARD.title); note('maria', 'ticket-approve', 'T-0231'); note('server-agent', 'ticket-claim', 'T-0231');
-    note('server-agent', 'ask', 'A-12: restart certcheck'); note('maria', 'ask-allow', 'A-12 (from the notification)');
-    note('server-agent', 'ticket-close', 'T-0231 (note names each item and its result)'); note('maria', 'review-ok', 'T-0231');
-    say('', 'Skipped ahead: T-0231 was proposed, approved, worked, the restart allowed, closed with a note and checked.', { cls: 'sys' });
-    card('c-done', 'done · checked by maria', {}); recordStep(); };
+    $('st-n').textContent = '3 steps, a few seconds'; $('st-t').textContent = 'Press Play: an agent proposes the work, you approve it, and all of it lands on the record. All 8 steps take about 2 minutes.';
+    $('play').disabled = false; $('play').textContent = 'All 8 steps'; $('quick').disabled = false; $('quick').textContent = 'Play'; };
+  const play = () => { STEPS = FULL; rail(1); $('play').disabled = true; $('play').textContent = 'Playing'; $('quick').disabled = true; ask(); };
   document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => show(b.dataset.v)));
   $('r-check').addEventListener('click', verify); $('r-edit').addEventListener('click', edit); $('r-hide').addEventListener('click', hide); $('r-undo').addEventListener('click', undo);
-  $('play').addEventListener('click', play); $('restart').addEventListener('click', reset); $('skip').addEventListener('click', skip);
+  $('play').addEventListener('click', () => { reset(); play(); }); $('restart').addEventListener('click', reset); $('quick').addEventListener('click', quick);
   rail(0);
 })();
 </script>

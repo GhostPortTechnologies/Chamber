@@ -19,8 +19,20 @@ PORT=$((30000 + RANDOM % 20000)); SP=""
 cleanup() { [ -n "$SP" ] && kill "$SP" 2>/dev/null; [ -n "$KEEP" ] && { mkdir -p "$KEEP"; cp "$W"/out/*.png "$KEEP"/ 2>/dev/null; cp "$W/server.log" "$KEEP"/ 2>/dev/null; }; rm -rf "$W"; }
 trap cleanup EXIT
 cd "$W/data" || exit 2
+# T-0520 (5 Dec 2026): the copy allows 120 changes a minute per person, not the 60 of a live workspace. The check is one robot going
+# through the whole app in three minutes: on 5 Dec its owner made 58 of the 60 allowed changes in one minute (the live check), and
+# a faster draft of the check got "Slow down" (429). With the faster check (T-0520 part 2) and 120 a minute, its owner made at most
+# 64 changes in one minute (5 Dec, 6 passes, X-RateLimit-Limit 120 seen on each). The limit itself is tested in test_isolation.js
+# (makeLimiter, with a clock of its own), and test_isolation and test_permissions raise it for their copies too. A page that sends
+# changes in a loop still shows here: 120 is nearly twice the most the check makes in a minute.
+# T-0554 (8 Dec 2026): the copy also allows 60 sign-ins a minute per address, not the 10 of a live server. Sign-up, sign-in, password
+# reset and the pairing start all count toward it, and every request of the check comes from one address. In a server log kept on
+# 8 Dec there were 11 of them in one 60-second window where the phone pass ends and the desktop pass begins: the 11th (the pairing
+# start in the desktop Settings step) got "Too many attempts" (429), and 31 more desktop steps failed after it. That happens when an
+# earlier step is slow by about 12 seconds, so one real failure looked 30 times bigger. The limit of 10 itself is tested in
+# test_isolation.js, on a copy left at the default.
 sudo -u chamber env -i PATH="$PATH" HOME="$W/data" CHAMBER_ACCOUNTS=1 CHAMBER_STRIPE_SECRET=sk_test_dummy CHAMBER_STRIPE_WEBHOOK_SECRET=whsec_dummy CHAMBER_STRIPE_PRICE=price_dummy CHAMBER_STRIPE_PRICE_COMPANY=price_company_dummy CHAMBER_STRIPE_TEAM_MONTH=price_team_month_dummy CHAMBER_STRIPE_TEAM_YEAR=price_team_year_dummy CHAMBER_STRIPE_COMPANY_MONTH=price_company_month_dummy CHAMBER_STRIPE_COMPANY_YEAR=price_company_year_dummy \
-  CHAMBER_PUBLIC_URL="http://127.0.0.1:$PORT" CHAMBER_PORT="$PORT" CHAMBER_HOST=127.0.0.1 CHAMBER_TEST_HOOKS=1 CHAMBER_TRIAL_DAYS=14 CHAMBER_TRIAL_SIGNUPS_PER_IP_DAY=50 \
+  CHAMBER_WRITES_PER_MINUTE=120 CHAMBER_LOGIN_PER_MINUTE=60 CHAMBER_PUBLIC_URL="http://127.0.0.1:$PORT" CHAMBER_PORT="$PORT" CHAMBER_HOST=127.0.0.1 CHAMBER_TEST_HOOKS=1 CHAMBER_TRIAL_DAYS=14 CHAMBER_TRIAL_SIGNUPS_PER_IP_DAY=50 \
   CHAMBER_DATA="$W/data/chamber.json" CHAMBER_REVIEWS="$W/data/reviews.json" CHAMBER_TICKETS_FILE="$W/data/tickets.json" CHAMBER_TICKETS_CLI="$APP/tickets-cli.js" \
   node --disable-warning=ExperimentalWarning "$APP/server.js" >> "$W/server.log" 2>&1 &
 SP=$!

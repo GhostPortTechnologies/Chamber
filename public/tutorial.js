@@ -119,7 +119,7 @@
     c.append(el('div', 'closenote', ran ? 'CHECK: opened the page and ran the tests.\nRESULT: the footer reads this year; 12 of 12 tests pass.\nFAIL-IF: the footer still shows last year.' : 'CHECK: opened the page. The tests were NOT run (not allowed).\nRESULT: the footer reads this year.\nFAIL-IF: the footer still shows last year.'));
     const a = el('div', 'act'), ok = el('button', 'btn primary', 'Looks good'), back = el('button', 'btn', 'Send back'); ok.type = back.type = 'button'; ok.id = 'rv-good';
     ok.addEventListener('click', () => { ticket.state = 'checked'; drawTicket(); a.replaceChildren(el('span', 'id', `Checked by ${ME}, just now.`)); c.classList.remove('hot'); did('checked'); });
-    back.addEventListener('click', () => { ticket.state = 'back'; drawTicket(); a.replaceChildren(el('span', 'id', 'Sent back. In the app you say what is wrong, and a follow-up ticket is made in the same step.')); c.classList.remove('hot'); did('checked'); });
+    back.addEventListener('click', () => { ticket.state = 'back'; drawTicket(); a.replaceChildren(el('span', 'id', 'Sent back. In the app you say what is wrong and pick who fixes it (whoever did the work, another agent or a person), and a follow-up ticket is made for them in the same step.')); c.classList.remove('hot'); did('checked'); });
     a.append(ok, back); c.append(a); box.append(c); }
 
   // ---- a task ----

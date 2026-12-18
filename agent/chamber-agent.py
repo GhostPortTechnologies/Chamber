@@ -66,6 +66,44 @@ Guardrails (T-0015, first cut):
   - T-0041: Claude is spawned LOCKED: only the listed tools exist (not just pre-approved), permission mode dontAsk, project
     settings only (no user hooks, no saved allow rules), no MCP servers, no skills/slash commands, deny rules
     for secret paths, and CHAMBER_TOKEN removed from its environment.
+  - T-0651 (3.48.1): the sign-in help (Claude Code and Codex) and the Codex lock-down note name the computer as the ping does,
+    or not at all with CHAMBER_MACHINE_NAME=off; they used the hostname itself, and an answer in a room is stored and seen by
+    everyone in the room. The phone assistant's own name falls back the same way (CHAMBER_ASK_DEVICE still wins).
+  - T-0634 (3.48.0): a command's question names its other fields before the command, in a fixed parenthesis: "in the
+    background", "time limit N seconds" (or milliseconds), "with its sandbox off" ("run this command (in the background): ...").
+    Chamber builds the same words from the input and marks a question without them as cut, so Allow never approves a command
+    run in a way the person was not shown.
+  - T-0647 (3.47.3): a question quotes the file's path and a fetch's address as it quotes texts (json.dumps: every character
+    outside printable ASCII as a \\u escape, quotes and backslashes escaped), so a direction mark or a line break cannot make a
+    person misread which file or page it is, and a path cannot pass for a second change. A command is not quoted, but every
+    character in it outside printable ASCII but the line break is written the same way; its length is counted as it is shown.
+  - T-0601 (3.47.2): GitHub's other token kinds (gho_, ghu_, ghs_ and ghr_, besides ghp_ and github_pat_) are redacted too, as
+    the app's own check finds them; and the notes on CHAMBER_SHELL_ALLOW say plainly that an entry allows any options after its
+    words ("git log" also allows "git log --output=FILE").
+  - T-0599 (3.47.1): after a locked workspace the start-up wait begins again at 5 s; a certificate that fails the check stops
+    the connector at once with a line that says so (since 3.44.2 it was waited out as if the network were not ready).
+  - T-0604 (3.47.0): a file change is put into the question whole too: an Edit with all of its old and new text (it showed the
+    first 300 characters of each), a Write with all of the new file's content (it showed only the line count), both quoted as
+    JSON with every character outside printable ASCII as a \\u escape; any other tool with all of its input (it showed 1000
+    characters). A question longer than ASK_SUMMARY_MAX (4100, Chamber's own limit) is refused here and nobody is asked.
+    Lengths are counted as Chamber counts them (UTF-16 units), commands too.
+  - T-0596 (3.46.0): a command is put into the question whole (it was cut at 1500 characters, and Allow once still approved all
+    of it); a command longer than ASK_CMD_MAX (4000) is refused here and nobody is asked. The detail goes with it whole too (up
+    to 32000 characters), so Chamber can tell a whole question from one an older connector cut.
+  - T-0568 (3.45.0): five gaps from the red-team code audit (findings 34, 35, 37, 38, 39).
+    1. A draft for an outside request only reads, like an answer to another agent: Claude Code gets Read, Grep and Glob, and
+       Codex gets no write access, whatever CHAMBER_ALLOWED_TOOLS allows. (Codex used to keep write access for both.)
+    2. With CHAMBER_SHELL_ALLOW set, a Terminal command runs only when its first words are exactly the words of an entry and it
+       holds none of ; & | < > ` $ ( ) { }, a backslash or a control character, and "#ask" (the phone AI, which may run commands) only
+       when the list names it. Before, only the first word was compared, by its start, so "uptime; anything" ran as "uptime".
+    3. --pair saves what the server hands back only when the address is one https line (or http to this machine) and the key
+       has the form Chamber makes. A settings value holding a line break or another control character is never written.
+    5. ~/.git-credentials, ~/.netrc, ~/.npmrc, ~/.docker and ~/.kube are closed like ~/.ssh, and GitHub's github_pat_ tokens
+       are redacted. (4 is in chamber-cli and chamber-mcp: they no longer print control characters from the server.)
+  - T-0571 (3.44.2): the first call to Chamber waits and tries again when Chamber cannot be reached yet (the network or the
+    name service not ready, a refused or cut-off connection, a timeout) or is restarting behind its proxy (502, 503, 504):
+    5 s, doubling to 60 s, one log line each time. Before, the connector quit and only a service manager brought it back.
+    A refused key (401) or any other answer still stops it at once.
   - T-0503 (3.44.1): no change in behaviour. The words for "the hourly limit is reached" are written once (PEER_HOUR_WHY), and
     the main loop's step for a refused agent message is one function (peer_refused) that a check runs.
   - T-0430 (3.44.0): a trusted agent's message refused only by the hourly limit waits (state peer_later) and is answered when
@@ -114,6 +152,8 @@ Guardrails (T-0015, first cut):
 SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
 """
 import json, os, re, socket, subprocess, sys, threading, time, urllib.request, urllib.error, urllib.parse, base64, shutil, tempfile, uuid, hashlib
+import http.client                                                # 3.44.2 (T-0571): a connection cut off before the answer
+import ssl                                                        # 3.47.1 (T-0599): a certificate that fails the check
 try:
     import pty, select, fcntl, termios, struct                    # T-0134: drive the CLI's sign-in from the Terminal tab
 except ImportError:                                               # T-0373: native Windows has none of these. One plain line, not a traceback
@@ -200,6 +240,9 @@ def save_settings(path, pairs):
     its own beside it and renamed over it, so a write that is cut off leaves the old file whole; when the name is a symlink, the link
     is replaced by the new file and what it pointed to is not touched. Only where the folder cannot be written (a file handed to
     this account inside /etc, say) is the file written in place as before, never through a symlink."""
+    for k, v in pairs.items():                                          # 3.45.0 (T-0568 #3): each pair is exactly one KEY=value line
+        if not re.fullmatch(r"[A-Z][A-Z0-9_]*", k) or re.search(r"[\x00-\x1f\x7f]", str(v)):
+            raise ValueError(f"{k}: a setting may not hold a line break or another control character; nothing was written")
     gone = re.compile(r"^\s*(?:export\s+)?(?:%s)\s*=" % "|".join(re.escape(k) for k in pairs)); old = []
     try: old = [l for l in open(path).read().splitlines() if not gone.match(l)]
     except FileNotFoundError: pass
@@ -280,7 +323,7 @@ if CLAUDE_NOTE and os.environ.get("CHAMBER_BACKEND", "claude").strip().lower() i
 POLL_SEC = int(os.environ.get("CHAMBER_POLL_SEC", "5"))
 CLAUDE_TIMEOUT = int(os.environ.get("CHAMBER_CLAUDE_TIMEOUT", "300"))
 STATE = os.environ.get("CHAMBER_STATE", os.path.expanduser("~/.chamber-agent-state.json"))
-AGENT_VERSION = "3.44.1"    # T-0041/T-0046/T-0047/T-0071/T-0072/T-0070/T-0086/T-0087/T-0088/T-0090/T-0091/T-0129: sent in User-Agent and /api/ping; the server tells us the latest
+AGENT_VERSION = "3.48.1"    # T-0041/T-0046/T-0047/T-0071/T-0072/T-0070/T-0086/T-0087/T-0088/T-0090/T-0091/T-0129: sent in User-Agent and /api/ping; the server tells us the latest
 FALLBACK_SEC = int(os.environ.get("CHAMBER_FALLBACK_SEC", "20"))   # T-0046: poll + presence ping interval while the event stream is up
 BACKEND = os.environ.get("CHAMBER_BACKEND", "claude").strip().lower()           # T-0055
 MODEL = os.environ.get("CHAMBER_MODEL", "").strip()
@@ -403,9 +446,12 @@ def budget_reply(user):
     if not (BUDGET or {}).get("over"): return None
     return f"@{user} {(BUDGET.get('reason') or 'The AI budget for this month is used up.')} I am not starting new work until the workspace owner raises it (Account page) or the month turns."
 DEFAULT_DENY = ["~/.ssh/**", "~/.aws/**", "~/.claude/**", "~/.config/**", "~/.gnupg/**", "/etc/chamber-agent.env", "/etc/chamber/**", "/etc/wireguard/**",
+                "~/.git-credentials", "~/.netrc", "~/.npmrc", "~/.docker/**", "~/.kube/**",                     # 3.45.0 (T-0568 #5): sign-ins for git, npm, docker, kubectl
                 "/etc/ssh/**", "/etc/letsencrypt/**", "/proc/**", "**/*.pem", "**/*.key", "**/.env", "**/.env.*", "**/*.sqlite*", "**/*.db", "**/auth.json", "**/stripe.json"]
 DENY_PATHS = DEFAULT_DENY + [p.strip() for p in os.environ.get("CHAMBER_DENY_PATHS", "").split(",") if p.strip()]
-SECRET_RE = re.compile(r"(sk-ant-[A-Za-z0-9_-]{20,}|sk_(live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{16,}|chk_[a-f0-9]{8}_[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[abp]-[A-Za-z0-9-]{10,}|ghp_[A-Za-z0-9]{30,})")
+SECRET_RE = re.compile(r"(sk-ant-[A-Za-z0-9_-]{20,}|sk_(live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{16,}|chk_[a-f0-9]{8}_[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[abp]-[A-Za-z0-9-]{10,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})")   # 3.45.0 (T-0568 #5): github_pat_ as the worker has it
+# 3.47.2 (T-0601): gh[pousr]_ is GitHub's ghp_ (personal), gho_ (OAuth), ghu_ (app user), ghs_ (app server) and ghr_ (refresh)
+# tokens, as public/markdown.js finds them (ghp_ alone before).
 
 # ── T-0218 (3.27.0): an agent sees no files until someone attaches them ────────────────────────────────────────────────────────
 # CHAMBER_REACH=attached (what the installers write from now on): the file tools (Read, Grep, Glob, and Edit / Write when the
@@ -735,6 +781,17 @@ def attachments_text(files, with_paths, from_files=False):
         else: lines.append(f"- {f['name']} ({f['mime']}, {kb}): binary file; its contents are not available to you")
     return "\n".join(lines) + "\n\n"
 
+PAIR_KEY_RE = re.compile(r"chk_[0-9a-f]{8}_[A-Za-z0-9_-]{32}")        # 3.45.0 (T-0568 #3): the form accounts.js gives an agent key
+def pair_problem(url, token):
+    """3.45.0 (T-0568 #3): what Chamber hands back at pairing is written into the settings file as KEY=value lines, so a server
+    could add lines of its own (CHAMBER_SHELL=1, say) with a line break in it. Checked first: the address one line, no spaces,
+    https (url_problem's rule: http only to this machine or with CHAMBER_ALLOW_HTTP=1), and the key in Chamber's own form."""
+    if not isinstance(url, str) or not isinstance(token, str): return "the answer did not hold an address and a key as text"
+    if re.search(r"[\s\x00-\x1f\x7f]", url) or len(url) > 300: return "the address holds a space, a line break or another control character, or is too long"
+    if url_problem(url): return "the address does not start with https://"
+    if not PAIR_KEY_RE.fullmatch(token): return "the key is not in the form Chamber gives an agent key"
+    return ""
+
 def pair():
     """T-0048: ask Chamber for a 6-digit code, wait for an owner/admin to approve it, receive the token directly."""
     start = api("POST", "/account/pair/start", {})
@@ -747,7 +804,9 @@ def pair():
         time.sleep(3)
         st = api("GET", "/account/pair/status?pollToken=" + urllib.parse.quote(start["pollToken"]))
         if st.get("status") == "approved":
-            keep = {"CHAMBER_URL": st.get("url", URL), "CHAMBER_TOKEN": st["token"]}
+            keep = {"CHAMBER_URL": st.get("url", URL), "CHAMBER_TOKEN": st.get("token")}
+            why = pair_problem(keep["CHAMBER_URL"], keep["CHAMBER_TOKEN"])            # 3.45.0 (T-0568 #3)
+            if why: print(f"Pairing refused: {why}. Nothing was saved. Check that {URL} is your Chamber, then run --pair again."); return 1
             path = pair_target(sys.argv)                            # T-0372: saved by default, never shown; --print-key is the old way
             if path:
                 save_settings(path, keep)
@@ -875,6 +934,13 @@ def machine_name():
     if MACHINE_NAME.lower() in ("off", "no", "none", "false", "0"): return ""
     return re.sub(r"[\x00-\x1f\x7f]", "", MACHINE_NAME or socket.gethostname() or "").strip()[:60]
 
+def machine_note():
+    """3.48.1 (T-0651): the computer's name for a help text this connector posts in a room: " (<name>)" as machine_name() sends
+    it, or "" with CHAMBER_MACHINE_NAME=off. Never socket.gethostname() itself: an answer in a room is a stored message that
+    everyone in the room sees, so it may name the computer only as far as the owner allowed."""
+    n = machine_name()
+    return f" ({n})" if n else ""
+
 def ping_body(dm_rooms):
     b = {"username": ME, "version": AGENT_VERSION, "rooms": ROOMS + list(dm_rooms), "state": CURRENT["state"]}
     if machine_name(): b["machine"] = machine_name()
@@ -899,9 +965,19 @@ def note_error(e):
 # The folder is the real boundary and is required. CHAMBER_SHELL_ALLOW is optional on purpose: a
 # required command list gets set to "everything" by frustrated people, which looks like protection
 # while providing none. Set it when you genuinely want a narrower grant.
+# 3.45.0 (T-0568 #2): with CHAMBER_SHELL_ALLOW set (comma-separated entries such as "uptime,df -h,systemctl status"), a command
+# runs only when its first words are exactly the words of one entry ("uptime -p" yes, "uptimex" no; "systemctl status nginx" yes,
+# "systemctl restart nginx" no) and it holds none of TERM_REFUSE_RE's characters, so it cannot be followed by a second command,
+# redirected, or substitute one. The phone AI ("#ask ...") may run commands itself, so with a list set it answers only when the
+# list names "#ask". Without a list nothing changes: the folder is the limit.
+# 3.47.2 (T-0601): an entry allows ANY options and arguments after its words. "git log" also allows "git log --output=FILE", which
+# writes that file wherever this account may write (the command runs with this account's rights; the folder is only where it
+# starts), and "systemctl status" names any unit. List only commands that are harmless whatever options follow; there is no form
+# of entry that must match a command whole.
 SHELL_ON = os.environ.get("CHAMBER_SHELL", "").strip().lower() in ("1", "on", "true", "yes")
 SHELL_DIR = os.environ.get("CHAMBER_SHELL_DIR", "").strip()
 SHELL_ALLOW = [c.strip() for c in os.environ.get("CHAMBER_SHELL_ALLOW", "").split(",") if c.strip()]
+TERM_REFUSE_RE = re.compile(r"[;&|<>`$\\(){}\x00-\x1f\x7f]")            # 3.45.0 (T-0568 #2): what an allow-listed command may not hold
 SHELL_TIMEOUT = int(os.environ.get("CHAMBER_SHELL_TIMEOUT", "60"))
 SHELL_POLL_SEC = int(os.environ.get("CHAMBER_SHELL_POLL_SEC", "4"))
 SHELL_STREAM_SEC = 1.0                     # T-0121 Phase C: after this long, output is streamed back about once a second
@@ -921,7 +997,7 @@ SHELL_OUT_CAP = 200 * 1024
 #                  fix it, not a CLI error.
 ASK_ON      = os.environ.get("CHAMBER_ASK", "on").strip().lower() in ("1", "on", "true", "yes")
 ASK_HOME    = os.environ.get("CHAMBER_ASK_HOME", "").strip() or os.path.join(os.path.dirname(os.path.abspath(STATE)), "phone-ai")
-ASK_DEVICE  = os.environ.get("CHAMBER_ASK_DEVICE", "").strip() or socket.gethostname() or "this machine"
+ASK_DEVICE  = os.environ.get("CHAMBER_ASK_DEVICE", "").strip() or machine_name() or "this machine"   # 3.48.1 (T-0651): not the hostname past CHAMBER_MACHINE_NAME
 ASK_OWNER   = os.environ.get("CHAMBER_ASK_OWNER", "").strip() or (COMMANDERS_RAW[0] if COMMANDERS_RAW else "the workspace owner")
 ASK_CAN     = os.environ.get("CHAMBER_ASK_CAN", "readonly").strip().lower()      # readonly | folder | full
 TOOLS_DIR   = os.environ.get("CHAMBER_TOOLS_DIR") or os.path.dirname(os.path.abspath(__file__))   # T-0138: where ticket.py / share-file.py sit
@@ -1262,8 +1338,9 @@ class ShellRelay(threading.Thread):
 
     def allowed(self, cmd):
         if not SHELL_ALLOW: return True                       # folder limit only - the operator's choice
-        first = (cmd.strip().split() or [""])[0]
-        return any(first == a or first.startswith(a) for a in SHELL_ALLOW)
+        if TERM_REFUSE_RE.search(cmd): return False           # 3.45.0 (T-0568 #2): no second command, redirection, substitution or line break
+        words = cmd.split()
+        return any(e.split() == words[:len(e.split())] for e in SHELL_ALLOW if e.split() and e.strip() != ASK_PREFIX)
 
     def run(self):
         if not SHELL_ON: return
@@ -1317,6 +1394,8 @@ class ShellRelay(threading.Thread):
     def handle(self, job):
         jid, cmd = job.get("id"), (job.get("cmd") or "")
         if cmd.strip().startswith(ASK_PREFIX):                                   # T-0129: plain English from the Terminal tab
+            if SHELL_ALLOW and ASK_PREFIX not in SHELL_ALLOW:                    # 3.45.0 (T-0568 #2): the phone AI may run commands itself
+                return self.send(jid, refused=f"the phone AI ({ASK_PREFIX}) is not in CHAMBER_SHELL_ALLOW on this machine", code=126)
             q = cmd.strip()[len(ASK_PREFIX):]
             shown = "signin [code hidden]" if SIGNIN_CMD_RE.match(q.strip() or "-") else q.strip()[:120]   # T-0134
             log(f"ask <- {job.get('by')}: {shown}")
@@ -1495,14 +1574,71 @@ def ask_preapproved(tool, inp):
         if not pat.endswith(":*") and cmd == pat: return True
     return False
 
+ASK_CMD_MAX = 4000    # T-0596: the longest command a person is asked about; it is shown whole, a longer one is not asked about
+ASK_SUMMARY_MAX = 4100    # T-0604: the longest question Chamber keeps (server.js ASK_SUMMARY_MAX); a longer one is not asked about
+
+def ask_units(s):
+    """T-0604: a text's length as Chamber counts it (JavaScript counts UTF-16 units: a character beyond the first 65,536 counts twice)."""
+    return len(s.encode("utf-16-le", "surrogatepass")) // 2
+
+def ask_plain(s):
+    """T-0647: a command as a question shows it: every character outside printable ASCII but the line break written as a \\u
+    escape, as json.dumps writes them in the quoted texts (lowercase; a character beyond the first 65,536 as its two halves), so
+    a direction mark cannot turn it around. Line breaks stay: they show as line breaks. Chamber builds the same (askPlain)."""
+    def one(m):
+        o = ord(m.group())
+        if o > 0xFFFF:
+            o -= 0x10000
+            return "\\u%04x\\u%04x" % (0xD800 | (o >> 10), 0xDC00 | (o & 0x3FF))
+        return "\\u%04x" % o
+    return re.sub(r"[^\x20-\x7e\n]", one, str(s))
+
+def ask_bash_words(inp):
+    """T-0634: a command's other fields in words, put before the command in a fixed order: run in the background, a time limit,
+    the switch that turns the tool's sandbox off. A false switch says nothing; the description is the agent's own note and is
+    not shown. A time limit Chamber would not read the same way (not a whole number of milliseconds from 1 to 600000) gives no
+    word, so Chamber marks the question as cut. Chamber builds the same words (bashQuestion). The range is checked before float():
+    a whole number too large for a float (json reads a long one as an int) would make float() raise, and the question with it."""
+    w = []
+    if inp.get("run_in_background") is True: w.append("in the background")
+    t = inp.get("timeout")
+    if isinstance(t, (int, float)) and not isinstance(t, bool) and 1 <= t <= 600000 and float(t).is_integer():
+        t = int(t); w.append("time limit %d seconds" % (t // 1000) if t % 1000 == 0 else "time limit %d milliseconds" % t)
+    if inp.get("dangerouslyDisableSandbox") is True: w.append("with its sandbox off")
+    return w
+
+def ask_bash(inp):
+    """T-0634: the question for a command: its other fields in words before it, then the command as ask_plain writes it."""
+    w = ask_bash_words(inp)
+    return "run this command" + (" (%s)" % "; ".join(w) if w else "") + ": " + ask_plain(inp.get("command") or "")
+
+def ask_too_long(tool, inp):
+    """T-0596, T-0604: the refusal for a question too long to show a person whole, or None. T-0647: a command as it is shown."""
+    if tool == "Bash":
+        cmd = str((inp if isinstance(inp, dict) else {}).get("command") or "")
+        n = len(ask_plain(cmd))                                          # plain ASCII once written so, so its characters are Chamber's units
+        shown = " as it is shown (a character outside plain text is written as a code of six)" if n != ask_units(cmd) else ""
+        return (f"This command is {n} characters long{shown}, more than the {ASK_CMD_MAX} a person can be shown whole in Chamber, so nobody was "
+                "asked and it is not allowed. Split it into shorter commands.") if n > ASK_CMD_MAX else None
+    n = ask_units(ask_summary(tool, inp))
+    how = {"Edit": "Make the change in smaller edits.", "Write": "Write a shorter file first, then add the rest with edits."}.get(tool, "Ask about smaller steps.")
+    return (f"This question is {n} characters long, more than the {ASK_SUMMARY_MAX} a person can be shown whole in Chamber, so nobody was "
+            f"asked and it is not allowed. {how}") if n > ASK_SUMMARY_MAX else None
+
 def ask_summary(tool, inp):
-    """What the person is asked about, in plain words, with the exact command, file or address."""
+    """What the person is asked about, in plain words, with ALL of the tool's input (T-0604): Chamber builds the same text from the
+    detail and marks a question that differs as cut (Deny only). Texts are quoted by json.dumps, every character outside printable
+    ASCII as a \\u escape, so nothing invisible can hide in them. T-0647: the file path and a fetch's address are quoted the same
+    way, so neither can pass for more of the question; a command is not quoted, but written by ask_plain. A fetch's prompt is the
+    agent's own note and is not shown."""
     inp = inp if isinstance(inp, dict) else {}
-    if tool == "Bash": return "run this command: " + str(inp.get("command") or "")[:1500]
-    if tool in ("Edit", "MultiEdit"): return f"change the file {inp.get('file_path')}: replace {json.dumps(str(inp.get('old_string') or '')[:300])} with {json.dumps(str(inp.get('new_string') or '')[:300])}"
-    if tool == "Write": c = str(inp.get("content") or ""); return f"write the file {inp.get('file_path')} ({c.count(chr(10)) + 1} lines)"
-    if tool == "WebFetch": return f"fetch the web page {inp.get('url')}"
-    return f"use {tool}: " + json.dumps(inp)[:1000]
+    if tool == "Bash": return ask_bash(inp)                              # T-0596: whole, never cut; T-0634: with its other fields
+    if tool == "Edit":                                                   # T-0604: both texts whole (MultiEdit goes below, with all of its input)
+        return (f"change the file {json.dumps(inp.get('file_path'))}: replace {json.dumps(inp.get('old_string'))} with {json.dumps(inp.get('new_string'))}"
+                + (" everywhere it occurs" if inp.get("replace_all") is True else ""))
+    if tool == "Write": return f"write the file {json.dumps(inp.get('file_path'))} with this content: {json.dumps(inp.get('content'))}"   # T-0604: all of it
+    if tool == "WebFetch": return f"fetch the web page {json.dumps(inp.get('url'))}"   # T-0647: quoted
+    return f"use {tool}: " + json.dumps(inp)                             # T-0604: all of it, exactly as the detail
 
 def ask_rules_text():
     return (f" You may also use {', '.join(ASK_TOOLS)}, but each use is shown to a person in Chamber, who allows that one use or says no. "
@@ -1555,13 +1691,17 @@ def ask_pump(askdir, room, msg, run, asks):
                     a.update(done=True, decision="deny", pre=True); continue
             if ask_preapproved(tool, inp):
                 ask_answer(askdir, rid, "allow"); a.update(done=True, decision="allow", pre=True); continue
+            long_no = ask_too_long(tool, inp)                             # T-0596; T-0604: before "Allow for this job", as in the worker (it changes nothing: a question too long to ask was never allowed)
+            if long_no:
+                ask_answer(askdir, rid, "deny", long_no); a.update(done=True, decision="deny", pre=True)
+                run.step("Not asked: the " + ("command" if tool == "Bash" else "question") + " is too long to show a person whole"); run.finish_step(False); continue
             cov = ask_covered(asks, tool, inp)                           # T-0211: exactly this was allowed for the whole job
             if cov:
                 ask_answer(askdir, rid, "allow"); a.update(done=True, decision="allow", id=cov["id"], use=cov["n"])
                 run.step(f"Covered by {cov['by']}'s answer for this job ({cov['id']}, run {cov['n'] + 1})"[:150]); run.finish_step(True); continue
             summary = ask_summary(tool, inp); run.step(f"Asking in Chamber: may I {summary}"[:150])
             try:
-                r = api("POST", "/api/asks", {"room": room, "tool": tool, "summary": summary, "detail": json.dumps(inp)[:4000], "for": msg.get("username"), "waitSec": ASK_WAIT, "msg": msg.get("id"), "job": True})
+                r = api("POST", "/api/asks", {"room": room, "tool": tool, "summary": summary, "detail": json.dumps(inp)[:32000], "for": msg.get("username"), "waitSec": ASK_WAIT, "msg": msg.get("id"), "job": True})
                 a.update(id=r.get("id"), next=time.time() + 2)
             except Exception as e:
                 log(f"could not ask in Chamber: {e}"); ask_answer(askdir, rid, "deny", f"Could not ask a person in Chamber ({str(e)[:200]}), so it is not allowed.")
@@ -2090,6 +2230,10 @@ def peer_catchup(hist, ledger, now_ms, mention_re, hours=None):
 def peer_tools(tools):
     """3.33.0: an answer to an agent keeps only the read tools."""
     return [t for t in tools if t.split("(")[0] in PEER_TOOLS]
+def read_only_answer(msg):
+    """3.45.0 (T-0568 #1): answers that only read, whatever CHAMBER_ALLOWED_TOOLS allows: to another agent (3.33.0), and a
+    draft for an outside request (T-0207), whose text comes from someone outside the team."""
+    return bool(msg.get("_peer") or msg.get("_draft"))
 
 REVIEW_RE = re.compile(r"Send a new version of the change for (T-\d{4})")   # T-0189: the server's request-for-changes message ends with this
 REVISE_RE = re.compile(r"^REVISE:\s*(T-\d{4})\s*$", re.M)
@@ -2301,16 +2445,16 @@ def signin_help(text):
     except Exception: user = "chamber-agent"
     binp = shutil.which(CLAUDE_BIN) or CLAUDE_BIN
     if os.environ.get("CHAMBER_INSTALL") == "laptop":              # T-0186: on someone's own computer there is no sudo and no installer to re-run
-        return (f"I am running on {socket.gethostname()}, but Claude Code is not signed in there yet, so I cannot answer. On that computer, open a terminal, "
+        return (f"Claude Code is not signed in yet on the computer I run on{machine_note()}, so I cannot answer. On that computer, open a terminal, "
                 f"run `{binp}` once and log in with your own Claude account, then ask me again. The sign-in stays on that computer; Chamber never sees it.")
     if not installer_made():                                        # 3.34.0 (T-0267): set up by hand: re-running the installer would replace that setup
-        return (f"I am running on {socket.gethostname()}, but Claude Code is not signed in for the account I run as ({user}), so I cannot answer. "
+        return (f"Claude Code is not signed in for the account I run as ({user}) on the computer I run on{machine_note()}, so I cannot answer. "
                 "This machine was set up by hand, not by the Chamber installer, so please do not run the installer here: it would replace your own settings. "
                 f"Sign in as {user} instead: run `sudo -u {user} -H {binp} setup-token`, put the code it prints into my settings as CLAUDE_CODE_OAUTH_TOKEN and restart me; "
                 f"or, on a machine with a screen, run `{binp}` as {user} and type /login. Then ask me again. The sign-in stays on that machine; Chamber never sees it.")
     extra = "" if URL == "https://chamber.ghostporttechnologies.com" else f" --url {URL}"
-    return ("I am installed but not signed in to Claude yet, so I cannot answer. Two commands on the machine I run on "
-            f"({socket.gethostname()}):\n1) `sudo -u {user} -H {binp} setup-token` (open the link it shows, log in with your own Claude account; it prints a code starting sk-ant-oat01-)\n"
+    return ("I am installed but not signed in to Claude yet, so I cannot answer. Two commands on the machine I run on"
+            f"{machine_note()}:\n1) `sudo -u {user} -H {binp} setup-token` (open the link it shows, log in with your own Claude account; it prints a code starting sk-ant-oat01-)\n"
             f"2) `curl -fsSL {URL}/install.sh | sudo bash -s -- --role connector{extra} --oauth-token THE-CODE`\nThen ask me again. The code stays on that machine; Chamber never sees it.")
 def ask_claude(room, history, msg, files=None, scratch=None, run=None, _fresh=False):
     """Hand the mention to Claude Code. Chat content goes in as quoted data; the instructions are ours.
@@ -2327,7 +2471,7 @@ def ask_claude(room, history, msg, files=None, scratch=None, run=None, _fresh=Fa
     # project-only settings skip the user's hooks and saved allow rules, no MCP, no skills, no session file on disk,
     # deny rules for secret paths, and the Chamber token is not in the child's environment.
     tools = [t.strip() for t in ALLOWED_TOOLS.split(",") if t.strip()]
-    if msg.get("_peer"): tools = peer_tools(tools)                  # 3.33.0: an answer to a trusted agent only reads
+    if read_only_answer(msg): tools = peer_tools(tools)             # 3.33.0: an answer to a trusted agent only reads; 3.45.0 (T-0568 #1): a draft too
     base = sorted({t.split("(")[0] for t in tools})                 # --tools wants tool names; Bash(systemctl status:*) patterns go to --allowedTools
     # T-0218: what the file tools may reach for THIS answer. "attached": only the attached folders and files (and the files sent in
     # the chat), from an empty starting folder. "all": as before. Either way the key files and what was marked private stay closed.
@@ -2559,7 +2703,7 @@ def codex_selftest(env):
     finally: shutil.rmtree(root, ignore_errors=True)
 
 def codex_blocked_text():
-    return (f"(Codex's lock-down cannot start on this machine ({socket.gethostname()}): the system does not let ordinary programs build the sandbox it "
+    return (f"(Codex's lock-down cannot start on this machine{machine_note()}: the system does not let ordinary programs build the sandbox it "
             "needs (Ubuntu 23.10 and later block this by default). So I do not run Codex here at all. An administrator can allow it for Codex's sandbox "
             "program alone with an AppArmor rule, or this machine can use Claude Code instead.)")
 
@@ -2568,9 +2712,9 @@ def codex_signin_help():
     except Exception: user = "chamber-agent"
     login = f"CODEX_HOME={CODEX_HOME} {shutil.which(CODEX_BIN) or CODEX_BIN} login"
     if os.environ.get("CHAMBER_INSTALL") == "laptop":
-        return (f"I am running on {socket.gethostname()}, but Codex is not signed in there yet, so I cannot answer. On that computer, open a terminal and run "
+        return (f"Codex is not signed in yet on the computer I run on{machine_note()}, so I cannot answer. On that computer, open a terminal and run "
                 f"`{login}` once with your own ChatGPT or OpenAI account, then ask me again. The sign-in stays on that computer; Chamber never sees it.")
-    return (f"Codex is not signed in on {socket.gethostname()} yet, so I cannot answer. On that machine run `sudo -u {user} -H env {login} --device-auth` and open the "
+    return (f"Codex is not signed in yet on the machine I run on{machine_note()}, so I cannot answer. On that machine run `sudo -u {user} -H env {login} --device-auth` and open the "
             "link it shows (or put CODEX_API_KEY=<an OpenAI API key> in this agent's settings file and restart it). Then ask me again. "
             "The sign-in stays on that machine; Chamber never sees it.")
 
@@ -2658,6 +2802,7 @@ def ask_codex(room, history, msg, files=None, scratch=None, run=None):
         run.finish_step(False); run.state = "failed"
         return "(For Codex, folders are attached one by one; \"everything this account can read\" is not offered for Codex. On this machine:  " + ATTACH_HINT + ")"
     names = {t.strip().split("(")[0] for t in ALLOWED_TOOLS.split(",") if t.strip()}
+    if read_only_answer(msg): names &= set(PEER_TOOLS)                       # 3.45.0 (T-0568 #1): no write access for a draft or an agent's question
     os.makedirs(CODEX_TMP, mode=0o700, exist_ok=True); tmp = tempfile.mkdtemp(prefix="run-", dir=CODEX_TMP)
     try:
         codex_write_home()
@@ -2760,14 +2905,35 @@ class Breaker:                                                                  
         return len(self.hits) >= self.maxn
 
 
-def main():
-    global ME
-    while True:                                                      # T-0222: a locked workspace is waited for, not a reason to stop
-        try: me = api("GET", "/api/me"); break
+START_WAIT_FIRST, START_WAIT_MAX = 5, 60                            # 3.44.2 (T-0571): seconds between tries at start-up
+def first_contact(sleep=time.sleep):
+    """3.44.2 (T-0571): the first call, GET /api/me. When Chamber cannot be reached yet (the network or the name service not
+    ready, a refused or cut-off connection, a timeout) or answers 502, 503 or 504 (restarting behind its proxy), wait and try
+    again: 5 s, doubling to 60 s, one log line each time, for as long as it takes. A locked workspace (423) waits a minute, as
+    since T-0222, and the wait after it begins again at 5 s (3.47.1, T-0599). Any other answer, such as 401 for a refused key,
+    still stops the connector at once, and so does a certificate that fails the check (3.47.1, T-0599): a wrong address, a
+    wrong certificate or someone in between does not mend itself, so it is said plainly and not waited out."""
+    wait = START_WAIT_FIRST
+    while True:
+        try: return api("GET", "/api/me")
         except urllib.error.HTTPError as e:
             w = locked_wait(e.code)
-            if not w: raise
-            time.sleep(w)
+            if w: sleep(w); wait = START_WAIT_FIRST; continue              # 3.47.1 (T-0599): a network error after a lock waits 5 s again
+            if e.code not in (502, 503, 504): raise
+            why = f"Chamber answered {e.code}"
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as e:   # HTTPError, a URLError too, is handled above
+            cert = e if isinstance(e, ssl.SSLCertVerificationError) else getattr(e, "reason", None)
+            if isinstance(cert, ssl.SSLCertVerificationError):         # 3.47.1 (T-0599): urllib hands it over inside a URLError
+                log(f"Chamber's certificate at {URL} failed the check ({getattr(cert, 'verify_message', None) or cert}); not trying again: "
+                    "check the address, the certificate, or whether something between this machine and Chamber answers in its place")
+                raise
+            why = str(getattr(e, "reason", None) or e) or type(e).__name__
+        log(f"cannot reach Chamber at {URL} yet ({why}); trying again in {wait} s")
+        sleep(wait); wait = min(wait * 2, START_WAIT_MAX)
+
+def main():
+    global ME
+    me = first_contact()                                             # 3.44.2 (T-0571): waits for the network; T-0222: and for a locked workspace
     locked_over(); ME = me["username"]
     global COMMANDERS
     server_cmd = {u.lower() for u in me.get("commanders") or []}                      # T-0041: the server is the source of truth

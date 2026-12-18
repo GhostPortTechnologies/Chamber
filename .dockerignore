@@ -4,3 +4,33 @@ node_modules
 chamber.json
 reviews.json
 .env
+*.env
+# T-0566: Chamber's own data, for a folder where Chamber ran without CHAMBER_DATA (it then keeps its data beside the code).
+# The image keeps its data in /var/lib/chamber (a volume), so none of this belongs in it.
+tickets.json
+accounts.json
+sessions.json
+memory.json
+tasks.json
+standing.json
+asks.json
+ask-config.json
+approval-reminders.json
+budget-alerts.json
+report-sent.json
+github-link.json
+vapid.json
+backup-status.json
+restore-drill-status.json
+usage-log.jsonl
+*.key
+*.pem
+# T-0593: the same at any depth (the lines above match only at the top of the folder)
+**/*.key
+**/*.pem
+**/*.env
+**/.env
+ws
+files
+diffs
+archives

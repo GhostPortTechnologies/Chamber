@@ -13,5 +13,17 @@ WorkingDirectory=/home/CHANGE_ME
 ExecStart=/usr/bin/python3 /opt/chamber-agent/chamber-agent.py
 Restart=always
 RestartSec=10
+# T-0566: a sandbox, so that what the agent does stays within what its own account may do. It cannot gain rights through
+# sudo or a setuid program, has its own /tmp, cannot write /usr, /boot or /etc, and cannot change kernel settings, modules
+# or control groups. Folders you attach stay readable, and writable with the folder or full tools, as before (/home is
+# not hidden). install.sh turns NoNewPrivileges and ProtectSystem off, and says so, when the account has a sudo rule.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictRealtime=yes
 [Install]
 WantedBy=multi-user.target

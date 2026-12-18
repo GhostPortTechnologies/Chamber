@@ -31,13 +31,25 @@ SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technolog
 """
 import base64, calendar, codecs, errno, http.client, json, os, re, secrets, sys, time, urllib.error, urllib.parse, urllib.request
 
-VERSION = "1.11.1"
+VERSION = "1.11.2"
 PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]          # newest first; we answer with the client's if we know it
 DEFAULT_ENV = os.path.expanduser("~/.config/chamber/mcp.env")
 TID_RE, SID_RE = re.compile(r"^T-\d{4}$"), re.compile(r"^S-\d{1,5}$")
 
 
-def err(*a): print("chamber-mcp:", *a, file=sys.stderr, flush=True)       # stdout carries the protocol only
+_CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+def printable(s):
+    """1.11.2 (T-0568 #4): text from the server that this program prints for a person (--listen, --setup, error lines) carries no
+    control characters: each one prints as \\u00XX, so an escape sequence in a message cannot reach the terminal. Line breaks and
+    tabs stay. The protocol on stdout is JSON for the AI tool and is not changed."""
+    return _CTRL.sub(lambda m: "\\u%04x" % ord(m.group()), str(s))
+def printable_json(line):
+    """1.11.2 (T-0568 #4): a JSON line for --listen --json. json.dumps writes C0 controls as \\u00XX already but leaves DEL and the
+    C1 controls (U+0080 to U+009F, which some terminals obey) as they are; inside JSON they can only be in a string, where
+    \\u00XX means the same character, so the reader gets the same text."""
+    return re.sub(r"[\x7f-\x9f]", lambda m: "\\u%04x" % ord(m.group()), line)
+
+def err(*a): print("chamber-mcp:", *(printable(x) for x in a), file=sys.stderr, flush=True)       # stdout carries the protocol only
 
 
 def read_env(path):
@@ -552,11 +564,11 @@ def listen(argv):
             new = [x for x in items if x["message"]["id"] not in printed]
             for x in new:
                 m, rm = x["message"], str(x.get("room") or "general")
-                if as_json: print(json.dumps({"id": m.get("id"), "room": rm, "from": m.get("username"), "text": m.get("text"), "attachments": m.get("attachments"), "ts": m.get("ts"), "reason": x.get("reason")}, ensure_ascii=False))
+                if as_json: print(printable_json(json.dumps({"id": m.get("id"), "room": rm, "from": m.get("username"), "text": m.get("text"), "attachments": m.get("attachments"), "ts": m.get("ts"), "reason": x.get("reason")}, ensure_ascii=False)))
                 else:
                     where = f"DM ({rm})" if rm.startswith("dm:") else f"#{rm}"
                     tag = " (edited to mention you)" if x.get("reason") == "edit" else ""
-                    print(f"{when(m.get('ts'))} {where} {m.get('username', '?')}{tag}: {clip(' / '.join(str(m.get('text') or '').splitlines()), 1000)} [message {m.get('id')}]")
+                    print(printable(f"{when(m.get('ts'))} {where} {m.get('username', '?')}{tag}: {clip(' / '.join(str(m.get('text') or '').splitlines()), 1000)} [message {m.get('id')}]"))
                 printed.append(str(m["id"]))
             sys.stdout.flush(); keep()
             if items: ch.ack([x["message"]["id"] for x in items], strict=True)
@@ -604,7 +616,7 @@ def setup(argv):
     os.chmod(path, 0o600); ch.via = "setup"; ch.check_in()
     exe = os.path.abspath(sys.argv[0]); envarg = [] if path == DEFAULT_ENV else ["--env", path]
     cmd = [exe] + envarg
-    print(f"Connected to Chamber as {me['username']}. The key is saved in {path} (only you can read it).\n")
+    print(printable(f"Connected to Chamber as {me['username']}. The key is saved in {path} (only you can read it).\n"))
     print("Now add it to the AI tool you use (one of these):\n")
     print("  Claude Code:   claude mcp add --scope user chamber -- " + " ".join(cmd))
     print("  Codex:         add to ~/.codex/config.toml")

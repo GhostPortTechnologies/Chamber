@@ -2,7 +2,12 @@
 # Manage Chamber accounts from the server. Passwords are typed, never shown, never stored in clear.
 #   sudo chamber-admin add <email> <username>     create (or promote) an admin account that never needs to pay
 #   sudo chamber-admin password <email>           set a new password for any account
-#   sudo chamber-admin promote <email>            make an existing account an admin (never pays)
+#   sudo chamber-admin promote <email>            make an existing account a SITE OPERATOR (server console). Never for a tester: use comp
+#   sudo chamber-admin comp <username> <team|company> <days|YYYY-MM-DD> <operator>   free tester plan, no server access
+#   sudo chamber-admin uncomp <username> <operator>   end a tester plan early
+#   sudo chamber-admin free <username> <operator>     free with no end date (Company plan) and a workspace of their own; no server access
+#   sudo chamber-admin unfree <username> <operator>   end it; their workspace and everything in it stay
+#   sudo chamber-admin comps                      every tester or free plan given, who gave it and when
 #   sudo chamber-admin list                       show accounts and who has access
 #   sudo chamber-admin transfer <from> <to>      hand a workspace to another member (do this before removing an owner)
 #   sudo chamber-admin remove <email>             delete an account (the Stripe subscription, if any, is not cancelled)
@@ -10,7 +15,11 @@ set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "Run it with sudo: sudo chamber-admin ..."; exit 1; }
 CMD=${1:-}; shift || true
 PW=""
-run() { sudo -u chamber env CHAMBER_DATA=/var/lib/chamber/chamber.json P="$PW" /usr/bin/node /opt/chamber/app/accounts.js "$@"; }
+run() { sudo -u chamber env CHAMBER_DATA=/var/lib/chamber/chamber.json /usr/bin/node /opt/chamber/app/accounts.js "$@"; }
+# T-0565: the typed password goes to accounts.js on standard input. It used to be P="..." on sudo's command line, which any
+# local process could read while it ran and which sudo wrote into the system journal. printf is the shell's own, so the
+# password is in no command line at all.
+run_pw() { printf '%s' "$PW" | sudo -u chamber env CHAMBER_DATA=/var/lib/chamber/chamber.json CHAMBER_PW_STDIN=1 /usr/bin/node /opt/chamber/app/accounts.js "$@"; }
 ask_pw() {
   read -rs -p "Password (10+ characters): " P1; echo
   read -rs -p "Type it again: " P2; echo
@@ -19,12 +28,17 @@ ask_pw() {
   PW=$P1
 }
 case "$CMD" in
-  add)      [ $# -eq 2 ] || { echo "usage: chamber-admin add <email> <username>"; exit 1; }; ask_pw; run add-admin "$1" "$2" ;;
-  password) [ $# -eq 1 ] || { echo "usage: chamber-admin password <email>"; exit 1; }; ask_pw; run set-password "$1" ;;
+  add)      [ $# -eq 2 ] || { echo "usage: chamber-admin add <email> <username>"; exit 1; }; ask_pw; run_pw add-admin "$1" "$2" ;;
+  password) [ $# -eq 1 ] || { echo "usage: chamber-admin password <email>"; exit 1; }; ask_pw; run_pw set-password "$1" ;;
   promote)  [ $# -eq 1 ] || { echo "usage: chamber-admin promote <email>"; exit 1; }; run promote "$1" ;;
   list)     run list ;;
+  comp)     [ $# -eq 4 ] || { echo "usage: chamber-admin comp <username> <team|company> <days|YYYY-MM-DD> <operator username>"; exit 1; }; run comp "$@" ;;
+  uncomp)   [ $# -eq 2 ] || { echo "usage: chamber-admin uncomp <username> <operator username>"; exit 1; }; run uncomp "$@" ;;
+  free)     [ $# -eq 2 ] || { echo "usage: chamber-admin free <username> <operator username>"; exit 1; }; run free "$@" ;;   # T-0555
+  unfree)   [ $# -eq 2 ] || { echo "usage: chamber-admin unfree <username> <operator username>"; exit 1; }; run unfree "$@" ;;
+  comps)    run comps ;;
   transfer) [ $# -eq 2 ] || { echo "usage: chamber-admin transfer <from-email> <to-email>"; exit 1; }; run transfer "$1" "$2" ;;
   2fa-off)  [ $# -eq 1 ] || { echo "usage: chamber-admin 2fa-off <email>"; exit 1; }; run 2fa-off "$1" ;;
   remove)   [ $# -eq 1 ] || { echo "usage: chamber-admin remove <email>"; exit 1; }; run remove "$1" ;;
-  *)        sed -n '2,8p' "$0"; exit 1 ;;
+  *)        sed -n '2,13p' "$0"; exit 1 ;;
 esac
