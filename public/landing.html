@@ -165,15 +165,28 @@
      its group) and the cards in #set-main; #set-nav lists the six groups and only the chosen group's cards show. */
   #billing-box.set-on { max-width: 1040px; display: flex; align-items: flex-start; gap: 28px; }
   #set-nav { flex: 0 0 210px; position: sticky; top: 72px; display: flex; flex-direction: column; gap: 4px; }
-  #set-nav .set-h { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); margin: 0 0 8px 12px; }
+  #set-nav .set-h { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); margin: 0 0 8px 12px; }
   #set-nav button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; text-align: left; padding: 9px 12px; border: 1px solid transparent; border-radius: var(--r); background: transparent; color: var(--text); font: inherit; font-size: 14px; cursor: pointer; }
   #set-nav button span { font-size: 12px; color: var(--dim); }
   #set-nav button:hover { background: var(--surface-2); }
   #set-nav button[aria-current="true"] { border-color: var(--accent-line); background: var(--accent-soft); }
   #set-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
-  #set-main > #set-back { display: none; align-self: flex-start; }
+  #set-main > #set-back { display: none; align-self: flex-start; order: -2; }   /* T-0721: in front of the cards the next line moves forward, so it is the first thing in every section */
   #set-main > .set-card:has(#pw-form), #set-main > #tok-box { order: -1; }          /* Security before Notifications, AI agents before usage and rules */
   #set-main > #danger-box { order: 50; } #set-main > .alt { order: 60; }            /* export and delete last in Data, then Log out */
+  .role-pick { display: flex; flex-wrap: wrap; gap: 6px 12px; flex: 1 1 100%; order: 2; } .role-pick[hidden] { display: none; }   /* T-0721: the roles, behind one Change role button per person */
+  #ws-xfer { margin: 12px 0 16px; } #ws-xfer form { max-width: 420px; }
+  @media (min-width: 601px) { .set-card .row-item > .row-actions { margin-left: auto; justify-content: flex-end; } .set-card .row-actions > .role-pick { justify-content: flex-end; } }   /* a person's buttons stay at the right edge while the list of roles is open (seen in the pictures of release 8: they moved left) */
+  /* T-0722: in Settings a label over a box is ordinary 13 px text and no text is under 12 px. A box sits under its label (.fld, made by the page's script) in the box's
+     place in its row, and on a phone each box in a row of boxes has the line to itself. A button the page has hidden stays hidden (.btn's own display used to win). */
+  :where(#billing-box) label { font-size: 13px; letter-spacing: 0; text-transform: none; } :where(#billing-box) small, :where(#billing-box) .pill, :where(#billing-box) .meta { font-size: 12px; }
+  #set-look #accent-name, #set-look #accent-foot .custom, #set-look #accent-reset { font-size: 12px; }
+  .fld { display: block; flex: 1 1 140px; min-width: 0; } .fld > label { margin: 0 0 4px; } .inline-form .fld > input, .inline-form .fld > select { width: 100%; }
+  .fld:has(> [hidden], > [style*="display: none"], > [style*="display:none"]) { display: none; } .inline-form:has(> .fld) { align-items: flex-end; }
+  .inline-form .fld > input, .inline-form .fld > select { min-height: 44px; }   /* boxes that share a line are equally high, so their labels stand on one line */
+  .inline-form .fld > input:is([type=time], [type=date]) { width: auto; min-width: 100%; } .fld:has(> input:is([type=time], [type=date])) { min-width: min-content; }   /* a time or date box keeps the width its own text needs, as it did before it had a wrapper: the wrapper cannot get narrower than the box, and the box is never narrower than the wrapper */
+  #billing-box .btn[hidden] { display: none; }
+  @media (max-width: 820px) { .set-card .inline-form > input:not([type=checkbox]):not([type=radio]), .set-card .inline-form > select, .set-card .inline-form > .fld { flex: 1 1 100% !important; max-width: none !important; } }
   .set-card { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg); padding: 18px 20px; margin: 0 0 16px; min-width: 0; }
   .form .set-card > h2:first-child, .form .set-card > h2.sec { margin-top: 0; padding-top: 0; border-top: 0; }
   .set-card .box { background: transparent; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: 16px 0 4px; }
@@ -182,8 +195,8 @@
   #billing-box[data-show="rules"] .set-card[data-group="rules"], #billing-box[data-show="data"] .set-card[data-group="data"], #billing-box[data-show="billing"] .set-card[data-group="billing"] { display: block; }
   .set-card:has(> #lock-box[style*="none"]) { display: none !important; }          /* the owner lock card shows only when its box does */
   label:has(> input[type=checkbox]), label:has(> input[type=radio]) { text-transform: none; letter-spacing: 0; font-size: 13.5px; color: var(--text); line-height: 1.5; }
-  .set-card p.sub.clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-bottom: 2px; }
-  .set-more { display: block; background: none; border: 0; padding: 0; margin: 0 0 12px; color: var(--accent); font: inherit; font-size: 12.5px; cursor: pointer; }
+  /* T-0722: a long help text shows a whole first sentence and a More button; the rest (.set-rest) is in the page and shows with More. Before, the page's script cut the text after two lines, often mid-sentence. */
+  .set-more { display: block; background: none; border: 0; padding: 0; margin: 2px 0 0; color: var(--accent); font: inherit; font-size: 12.5px; cursor: pointer; }
   .set-card .guest-inv code, .set-card #ws-invite { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #del-form.danger-zone { border: 1px solid rgba(255, 107, 107, .45); border-radius: var(--r-lg); padding: 4px 16px 16px; }
   #del-form .dz-h { color: var(--danger); }
@@ -199,7 +212,7 @@
   .sops, .sop-presets, .sop-hist-list { list-style: none; padding: 0; margin: 6px 0; } .sop, .sop-presets li { padding: 8px 0; border-bottom: 1px solid var(--line); } .sop.off { opacity: .6; }   /* T-0342 */
   .sop-text { white-space: pre-wrap; margin: 4px 0; } .sop-acts { float: right; } .sop-area { width: 100%; }
   .pn-devs, .pn-gone { list-style: none; padding: 0; margin: 6px 0; } .pn-dev { padding: 8px 0; border-bottom: 1px solid var(--line); } .pn-dev .pn-rm { float: right; }   /* T-0335 */
-  #set-nav [data-go="ai"].warn::after { content: ' !'; color: var(--red, #ff5c7a); font-weight: 700; }
+  #set-nav [data-go="ai"].warn::after { content: 'An agent is not listening'; color: var(--red, #ff5c7a); font-weight: 700; font-size: 12px; }   /* T-0722: words, not a lone "!" */
   #health-box table { width: 100%; border-collapse: collapse; } #health-box th, #health-box td { text-align: left; padding: 6px 4px; font-size: 12px; vertical-align: top; overflow-wrap: normal; word-break: normal; }
   #health-box td:first-child, #health-box td[data-l="Last error"] { overflow-wrap: anywhere; }
   #health-box .bad { color: var(--red, #ff5c7a); }
@@ -212,7 +225,7 @@
   #audit-list .au-what { flex: 1 1 220px; min-width: 0; color: var(--text); } #audit-list .au-more[open] { flex: 1 1 100%; }
   @media (max-width: 600px) { #audit-list .au-what { flex: 1 1 calc(100% - 70px); } #audit-list .row-item { gap: 4px 10px; } }
   .au-more { display: inline; } .au-more summary { display: inline; cursor: pointer; color: var(--dim, inherit); opacity: .7; text-decoration: underline; } .au-more[open] > span { display: block; }
-  #set-nav [data-go="notify"].warn::after { content: ' !'; color: var(--red, #ff5c7a); font-weight: 700; }
+  #set-nav [data-go="notify"].warn::after { content: 'No device gets alerts yet'; color: var(--red, #ff5c7a); font-weight: 700; font-size: 12px; }   /* T-0722 */
   /* T-0329: Settings, the only place to change how Chamber behaves. Groups beyond T-0313's six, the search box, and rows of
      choice buttons (the same look as the app's gear menu used to have). #set-extra holds the new sections; display: contents
      makes its cards siblings of the others, so a group's cards keep their order. */
@@ -240,6 +253,9 @@
     #billing-box.set-on[data-show="search"] > #set-nav { display: flex; }
     #billing-box.set-on[data-show="search"] #set-nav [data-go], #billing-box.set-on[data-show="search"] #set-nav .set-h { display: none; }
     .set-card .seg button { padding: 9px 14px; }
+    /* T-0721: on a phone these are at least 44 px high and wide, with room between two of them in a row */
+    #set-main > #set-back, .set-card .row-actions .btn, #ws-xfer .btn, .set-more, .au-more > summary { min-height: 44px; min-width: 44px; }
+    .set-card .row-actions, .set-card .role-pick { gap: 8px 12px; } .set-more { text-align: left; } .au-more > summary { display: inline-block; line-height: 44px; }
   }
   .key-idle { color: var(--warn, #b7791f); }   /* T-0320: a key never used, or not used for 30 days */
   .empty { color: var(--dim); font-size: 13px; padding: 14px; text-align: center; border: 1px dashed var(--line); border-radius: var(--r); margin: 6px 0; }
@@ -485,7 +501,7 @@ header { padding-top: var(--sa-t); }
         <p class="sub rule-need" id="tf-need" hidden></p>
         <div id="tf-actions"></div><div class="msg" id="tf-msg"></div></div>
       <div id="sl-box" class="box"><b>Screen lock</b> <span class="pill" id="sl-state">…</span>
-        <p class="sub">Stops someone at an unattended computer or phone from opening your workspace. When Chamber locks, nothing in it shows until you enter your password. It applies on every device where you are signed in in a browser or the phone app; agents and the command-line tool are not affected.</p>
+        <p class="sub">Stops someone at your unattended device from opening Chamber. <button type="button" class="set-more">More</button><span class="set-rest" hidden> When Chamber locks, nothing in it shows until you enter your password. It applies on every device where you are signed in in a browser or the phone app; agents and the command-line tool are not affected.</span></p>
         <p class="meta" id="sl-rule" hidden></p>
         <form id="sl-form"><label for="sl-idle">Lock after no activity for</label>
           <select id="sl-idle"><option value="0">Never</option><option value="5">5 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option></select>
@@ -494,7 +510,7 @@ header { padding-top: var(--sa-t); }
           <button class="btn ghost" type="submit">Save screen lock</button><div class="msg" id="sl-msg"></div></form>
         <p class="meta">In the app: gear menu &gt; <b>Lock now</b>.</p></div>
       <div id="pk-box" class="box" hidden><b>Passkeys</b> <span class="pill" id="pk-state">…</span>
-        <p class="sub">Use your fingerprint, face or device PIN instead of typing your password to unlock Chamber and to confirm it is you. The passkey stays on your device or in your password manager; Chamber keeps only its public half. Your password still works too.</p>
+        <p class="sub">Unlock with your fingerprint, face or device PIN. <button type="button" class="set-more">More</button><span class="set-rest" hidden> It replaces typing your password to unlock Chamber and to confirm it is you. The passkey stays on your device or in your password manager; Chamber keeps only its public half. Your password still works too.</span></p>
         <div id="pk-list"></div>
         <div class="inline-form"><input id="pk-name" type="text" maxlength="40" placeholder="Name, for example: my phone" aria-label="Passkey name"><input id="pk-add-pw" type="password" autocomplete="current-password" placeholder="Your password" aria-label="Your password, to add a passkey"><button class="btn ghost" type="button" id="pk-add">Add a passkey</button></div>
         <div id="pk-login-row" hidden style="margin-top:10px"><label class="check"><input type="checkbox" id="pk-login"> Ask for my passkey when I sign in (two-step sign-in)</label>
@@ -502,7 +518,7 @@ header { padding-top: var(--sa-t); }
           <div class="inline-form" id="pk-login-off" hidden><input id="pk-login-pw" type="password" autocomplete="current-password" placeholder="Your password" aria-label="Password"><button class="btn ghost" type="button" id="pk-login-save">Stop asking</button></div></div>
         <div class="msg" id="pk-msg"></div></div>
       <div id="rc-box" class="box"><b>Ask again before sensitive actions</b> <span class="pill" id="rc-state">…</span>
-        <p class="sub">Before approving or rejecting tickets, answering an agent's question, the Terminal, deleting files, changing security or workspace settings, adding or removing agents, and exporting, Chamber asks for your password again when you last entered it longer ago than this. It applies in browsers and the phone app; agents and the command-line tool are not asked.</p>
+        <p class="sub">Chamber asks for your password again before sensitive actions. <button type="button" class="set-more">More</button><span class="set-rest" hidden> That is before approving or rejecting tickets, answering an agent's question, the Terminal, deleting files, changing security or workspace settings, adding or removing agents, and exporting, when you last entered it longer ago than this. It applies in browsers and the phone app; agents and the command-line tool are not asked.</span></p>
         <p class="meta" id="rc-rule" hidden></p>
         <form id="rc-form"><label for="rc-min">Ask again when I last entered my password more than</label>
           <select id="rc-min"><option value="0">Never ask again</option><option value="5">5 minutes ago</option><option value="15">15 minutes ago</option><option value="60">1 hour ago</option></select>
@@ -519,7 +535,7 @@ header { padding-top: var(--sa-t); }
           <label for="sp-pw">Password <span class="meta">(needed only to keep sign-ins longer)</span></label><input id="sp-pw" type="password" autocomplete="current-password">
           <button class="btn ghost" type="submit">Save sign-in length</button><div class="msg" id="sp-msg"></div></form></div>
       <div id="sr-box" class="box" hidden><b>Rules for everyone in this workspace</b> <span class="pill" id="sr-state">…</span>
-        <p class="sub">The least each person must use, you included. Anyone can choose something stricter for themselves; nobody can choose weaker. The rules apply at once on every device. Agents and the command-line tool are never screen-locked.</p>
+        <p class="sub">The least each person must use, you included. <button type="button" class="set-more">More</button><span class="set-rest" hidden> Anyone can choose something stricter for themselves; nobody can choose weaker. The rules apply at once on every device. Agents and the command-line tool are never screen-locked.</span></p>
         <form id="sr-form"><label for="sr-idle">Screen lock after no activity, at most</label>
           <select id="sr-idle"><option value="0">No rule</option><option value="5">5 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option></select>
           <label class="check"><input type="checkbox" id="sr-reopen"> <span>Lock when coming back to Chamber, for everyone</span></label>
@@ -569,35 +585,35 @@ header { padding-top: var(--sa-t); }
         <label for="ap-two">Two different people must approve</label>
         <select id="ap-two" style="max-width:360px"><option value="none">Never: one approval is enough</option><option value="high">High and critical priority tickets</option><option value="all">Every ticket</option></select>
         <label for="ap-who">Only these people may approve</label>
-        <input id="ap-who" maxlength="600" placeholder="usernames separated by commas; empty means everyone in a full seat">
-        <p class="sub meta-block">The owner can always approve. Name a viewer here to let a manager approve without being able to change anything else.</p>
+        <input id="ap-who" maxlength="600" placeholder="usernames, with commas">
+        <p class="sub meta-block">Usernames separated by commas; empty means everyone in a full seat. The owner can always approve. Name a viewer here to let a manager approve without being able to change anything else.</p>
         <label for="ap-remind">Remind the approvers when a ticket waits</label>
         <select id="ap-remind" style="max-width:360px"><option value="0">Never</option><option value="60">After 1 hour</option><option value="120">After 2 hours</option><option value="240">After 4 hours</option><option value="1440">After 1 day</option></select>
         <label for="ap-esc">Then tell a backup approver</label>
         <div class="inline-form"><select id="ap-esc" style="flex:0 1 220px"><option value="0">Never</option><option value="240">After 4 hours</option><option value="480">After 8 hours</option><option value="1440">After 1 day</option><option value="2880">After 2 days</option></select><input id="ap-backup" maxlength="24" placeholder="backup approver's username" style="flex:1 1 160px"></div>
         <p class="sub meta-block">One reminder per ticket, and one message to the backup; tickets due together go out as one message. Each person's quiet hours still apply.</p>
-        <p class="sub meta-block">For routine jobs, anyone who may approve can also set up a <b>standing approval</b> in the app (Tickets tab, Standing approvals): that kind of job, by that agent, starts without waiting, within limits they choose, as a pull request a person merges.</p>
+        <p class="sub meta-block">Routine jobs can start without waiting: a <b>standing approval</b>. <button type="button" class="set-more">More</button><span class="set-rest" hidden> Anyone who may approve can set one up in the app (Tickets tab, Standing approvals): that kind of job, by that agent, then starts without waiting, within limits they choose, as a pull request a person merges.</span></p>
         <button class="btn" id="ap-save" type="button">Save approval rules</button>
         <div class="msg" id="ap-msg"></div>
         <div id="gh-box" hidden>   <!-- T-0197 -->
         <h2 class="sec" id="sops" data-group="rules">SOPs: rules every agent follows</h2>   <!-- T-0342 -->
         <div id="sops-box"></div>
         <h2 class="sec" id="github" data-group="rules">GitHub issues</h2>
-        <p class="sub">Link one GitHub repository. Each open issue with your label becomes a proposed ticket here (a person still approves it). When the ticket is approved, started, done or turned down, Chamber writes a short comment on the issue, and it closes the issue when the ticket is done. The comments say only the status and the ticket number; notes, reasons and names stay in Chamber.</p>
+        <p class="sub">Link one GitHub repository. <button type="button" class="set-more">More</button><span class="set-rest" hidden> Each open issue with your label becomes a proposed ticket here (a person still approves it). When the ticket is approved, started, done or turned down, Chamber writes a short comment on the issue, and it closes the issue when the ticket is done. The comments say only the status and the ticket number; notes, reasons and names stay in Chamber.</span></p>
         <div id="gh-state" class="sub"></div>
         <div class="inline-form" id="gh-form"><input id="gh-repo" placeholder="owner/repository" maxlength="201" style="flex:1 1 160px"><input id="gh-label" placeholder="label" value="chamber" maxlength="50" style="flex:0 1 120px"><input id="gh-token" type="password" placeholder="GitHub key (github_pat_…)" autocomplete="off" style="flex:1 1 180px"><button class="btn" id="gh-link" type="button">Link</button></div>
-        <p class="sub meta-block">Use a fine-grained GitHub key for this one repository with only <b>Issues: Read and write</b>. Chamber stores it encrypted and uses it only to read issues with your label, comment on them and close them. It never touches code or other repositories. If your issue templates add the label by themselves, anyone who can open an issue can create a proposed ticket, so pick a label only your team adds.</p>
+        <p class="sub meta-block">Use a fine-grained GitHub key for this one repository, with only <b>Issues: Read and write</b>. <button type="button" class="set-more">More</button><span class="set-rest" hidden> Chamber stores it encrypted and uses it only to read issues with your label, comment on them and close them. It never touches code or other repositories. If your issue templates add the label by themselves, anyone who can open an issue can create a proposed ticket, so pick a label only your team adds.</span></p>
         <button class="btn ghost" id="gh-remove" type="button" hidden>Unlink</button>
         <div class="msg" id="gh-msg"></div>
         </div>
         <h2 class="sec" id="audit" data-group="data">Security log</h2>
-        <p class="sub">Who did what in this workspace: agent writes and administrative actions by people, newest first. Each entry carries a request id you can quote to support. The day-to-day timeline of tickets and agent answers, with its own export, is the Activity tab in the app.</p>
+        <p class="sub">Who did what in this workspace, newest first. <button type="button" class="set-more">More</button><span class="set-rest" hidden> It lists agent writes and administrative actions by people. Each entry carries a request id you can quote to support. The day-to-day timeline of tickets and agent answers, with its own export, is the Activity tab in the app.</span></p>
         <div class="inline-form"><input id="au-q" placeholder="Search" aria-label="Search the Security log" style="flex:1 1 160px"><select id="au-actor" style="flex:0 1 160px"><option value="">everyone</option></select><button class="btn ghost" type="button" id="au-go">Filter</button><span id="au-export" style="display:none"><a class="btn ghost sm" id="au-csv" href="/account/workspace/audit?format=csv">Export CSV</a> <a class="btn ghost sm" id="au-json" href="/account/workspace/audit?format=json">JSON</a></span></div>
         <div id="audit-list"></div><p class="sub" id="au-count"></p>
         <div class="inline-form"><button class="btn ghost" type="button" id="au-verify">Check the record</button></div><p class="sub" id="au-verify-msg" role="status"></p><div id="audit-imported"></div>
         <div id="rec-box" style="display:none">
           <h3 class="sub-h" id="record-keep">How long the record is kept</h3>
-          <p class="sub">The record above is kept for good unless you set a limit here. Tickets are never deleted, and chat has its own setting under Workspace. Older entries are removed once a day. The removal is itself written into the record, and "Check the record" still passes afterwards.</p>
+          <p class="sub">The record above is kept for good unless you set a limit here. <button type="button" class="set-more">More</button><span class="set-rest" hidden> Tickets are never deleted, and chat has its own setting under Workspace. Older entries are removed once a day. The removal is itself written into the record, and "Check the record" still passes afterwards.</span></p>
           <div class="inline-form"><label for="rec-days">Keep the record</label><select id="rec-days" style="flex:0 1 230px"><option value="0">for good (default)</option><option value="30">30 days</option><option value="90">90 days</option><option value="365">1 year</option><option value="custom">a number of days I type</option></select><input id="rec-days-n" type="number" min="7" max="3650" placeholder="days (7 to 3650)" style="display:none;flex:0 1 170px"></div>
           <label style="display:block;margin-top:10px;font-size:13.5px"><input type="checkbox" id="rec-copy"> Before anything is deleted, save a copy sealed so that only I can open it</label>
           <div class="inline-form"><button class="btn" type="button" id="rec-save">Save</button></div><p class="msg" id="rec-msg" role="status"></p>
@@ -618,18 +634,18 @@ header { padding-top: var(--sa-t); }
         <div class="inline-form"><select id="us-days" style="max-width:200px"><option value="7">Last 7 days</option><option value="28" selected>Last 4 weeks</option><option value="90">Last 3 months</option></select></div>
         <div id="usage-box"><p class="sub">Loading…</p></div>
         <h2 class="sec" id="budget" data-group="ai">AI budget</h2>
-        <p class="sub">A monthly limit on what the agents may spend. At 80% the owner and admins are told; at 100% agents finish what they are doing and take no new work until you raise it or the month turns. Agents that report no cost (local models) are never stopped by it.</p>
+        <p class="sub">A monthly limit on what the agents may spend. <button type="button" class="set-more">More</button><span class="set-rest" hidden> At 80% the owner and admins are told; at 100% agents finish what they are doing and take no new work until you raise it or the month turns. Agents that report no cost (local models) are never stopped by it.</span></p>
         <p class="sub" id="bu-now"></p>
         <label for="bu-month">Monthly budget for the workspace, in dollars</label><input id="bu-month" inputmode="decimal" maxlength="9" placeholder="empty = no budget" style="max-width:220px">
         <label for="bu-agents">Limits for single agents (optional)</label><textarea id="bu-agents" rows="3" maxlength="800" placeholder="one per line, for example:  server-agent 20"></textarea>
         <button class="btn" type="button" id="bu-save">Save budget</button><div class="msg" id="bu-msg"></div>
         <div id="rep-box" hidden>
         <h2 class="sec" id="report" data-group="data">Weekly report</h2>
-        <p class="sub">A plain-words page of what got done each week (how long each thing took, how long approvals waited, who approved it, what the AI cost, and what is waiting), to hand to a manager or a client. Measured facts only: no estimates of time saved. No chat and no code.</p>
+        <p class="sub">A plain-words page of what got done each week. <button type="button" class="set-more">More</button><span class="set-rest" hidden> It says how long each thing took, how long approvals waited, who approved it, what the AI cost, and what is waiting, and is made to hand to a manager or a client. Measured facts only: no estimates of time saved. No chat and no code.</span></p>
         <div class="inline-form"><button class="btn ghost" type="button" id="rep-link">Make a private link</button><button class="btn ghost" type="button" id="rep-off" hidden>Turn the link off</button></div>
         <p class="sub wrap-any" id="rep-url"></p>
         <label class="check"><input type="checkbox" id="rep-on"> Email last week's report every Monday morning</label>
-        <label for="rep-to">To</label><input id="rep-to" maxlength="500" placeholder="email addresses separated by commas (up to 10)">
+        <label for="rep-to">To: email addresses separated by commas (up to 10)</label><input id="rep-to" maxlength="500">
         <p class="sub" id="rep-wait"></p>
         <button class="btn" type="button" id="rep-save">Save</button><div class="msg" id="rep-msg"></div>
         </div>
@@ -638,7 +654,7 @@ header { padding-top: var(--sa-t); }
         <h2 class="sec" id="agent-health" data-group="ai">Health</h2>   <!-- T-0337 -->
         <div id="health-box"></div>
         <h2 class="sec" id="agents" data-group="ai">AI agents</h2>
-        <p class="sub">Each AI agent (Claude Code on a Pi, a server, your laptop) gets its own key (also called a token). It posts in this workspace as the username you choose. An agent is connected by a small program, the connector, that you start in a terminal on its machine: <a href="/help#how-connecting" target="_blank" rel="noopener">how connecting works</a>.</p>
+        <p class="sub">Each AI agent gets its own key (also called a token). <button type="button" class="set-more">More</button><span class="set-rest" hidden> An agent can be Claude Code on a Pi, a server or your laptop. It posts in this workspace as the username you choose. An agent is connected by a small program, the connector, that you start in a terminal on its machine: <a href="/help#how-connecting" target="_blank" rel="noopener">how connecting works</a>.</span></p>
         <div id="tok-list"></div>
         <div class="msg" id="tok-top-msg"></div>   <!-- T-0378: what a Remove did, right under the list -->
         <p class="sub sec-block" id="pair-how"><b>Pair a machine with a code</b> (nothing to copy, so no key can end up in the wrong place). In a <b>terminal on that machine</b> (not in an AI's chat) run <code>curl -fsSL https://chamber.ghostporttechnologies.com/agent/chamber-agent.py -o chamber-agent.py</code> and then <code>python3 chamber-agent.py --pair https://chamber.ghostporttechnologies.com</code>. It shows a 6-digit code: enter it here. The key goes straight into a file on that machine that only its user can read.</p>
@@ -652,7 +668,7 @@ header { padding-top: var(--sa-t); }
         <div id="ai-setup" class="sec-block" hidden>
           <h3 class="sub-h">Connect your AI</h3>
           <p class="sub" id="ai-run-here" style="font-size:15px;border-left:3px solid var(--accent);padding-left:10px"><b>Run this setup in a terminal on the computer where your AI runs. Don't paste it into the AI's own chat.</b> It starts a small program (the connector) that joins Chamber and passes messages to your AI for you. A chat AI can't run commands, and whatever is pasted into a chat stays in its history.</p>
-          <p class="sub">Pick your model and copy the setup. Your provider API key stays on your machine: <b>Chamber never sees it</b>. The setup has no agent key in it either: the connector asks for it once (use <b>Copy token</b> above), does not show it, and saves it where only you can read it.</p>
+          <p class="sub">Pick your model and copy the setup. <button type="button" class="set-more">More</button><span class="set-rest" hidden> Your provider API key stays on your machine: <b>Chamber never sees it</b>. The setup has no agent key in it either: the connector asks for it once (use <b>Copy token</b> above), does not show it, and saves it where only you can read it.</span></p>
           <div class="inline-form">
             <select id="ai-provider" style="flex:0 1 190px">
               <option value="openai">OpenAI</option>
@@ -683,14 +699,14 @@ header { padding-top: var(--sa-t); }
             </select>
           </div>
           <p class="sub" id="ai-phone-note" hidden>With a local model (Ollama) this starts switched off. Connect it first and see how it answers; reaching the machine from your phone can be switched on afterwards.</p>
-          <p class="sub"><b>Look only</b> is the default: the phone AI can read and answer, and cannot change anything. <b>Change that folder</b> lets it edit files inside the one folder you name. <b>No limit</b> lets it do anything the agent's own account can do on that machine; choose it only for a machine you would hand over to that AI.</p>
+          <p class="sub"><b>Look only</b> is the default: the phone AI cannot change anything. <button type="button" class="set-more">More</button><span class="set-rest" hidden> It can read and answer. <b>Change that folder</b> lets it edit files inside the one folder you name. <b>No limit</b> lets it do anything the agent's own account can do on that machine; choose it only for a machine you would hand over to that AI.</span></p>
           <pre id="ai-config" class="code"></pre>
         </div>
       </div>
       <div id="auto-box" hidden>
         <h2 class="sec" id="automation" data-group="rules">Automation</h2>
         <div id="auto-offkeys"></div><div class="msg" id="auto-offkeys-msg"></div>   <!-- T-0487: for an admin, the agent keys that were switched off when their maker left -->
-        <p class="sub">Schedules post a message as you at the set time; mention an agent and it answers like any request ("@server-claude post the patch posture"). Webhooks let another tool post into a room by itself: your build system, GitHub, an alert system or a script sends a short note to a private web address we give you, and it shows up as a message in the room, with an optional instruction for an agent.</p>
+        <p class="sub">Schedules post a message as you at the set time. <button type="button" class="set-more">More</button><span class="set-rest" hidden> Mention an agent and it answers like any request ("@server-claude post the patch posture"). Webhooks let another tool post into a room by itself: your build system, GitHub, an alert system or a script sends a short note to a private web address we give you, and it shows up as a message in the room, with an optional instruction for an agent.</span></p>
         <h3 class="sub-h">Schedules</h3><div id="sch-list"></div>
         <div class="inline-form"><select id="sch-preset" style="flex:0 1 150px"><option value="daily">daily at</option><option value="weekdays">weekdays at</option><option value="hourly">hourly</option><option value="every15">every 15 min</option><option value="cron">custom cron</option></select><input id="sch-time" type="time" value="07:00" style="flex:0 1 110px"><input id="sch-cron" placeholder="30 7 * * 1-5" style="flex:0 1 140px;display:none"><input id="sch-tz" placeholder="time zone" style="flex:0 1 180px"><select id="sch-room" style="flex:0 1 140px"></select></div>
         <div class="inline-form"><input id="sch-text" placeholder="@agent-name what should it do?" maxlength="2000" style="flex:1 1 260px"><button class="btn ghost" type="button" id="sch-add">Add schedule</button></div>
@@ -818,6 +834,19 @@ header { padding-top: var(--sa-t); }
     const none = document.createElement('p'); none.id = 'set-none'; none.className = 'sub'; none.hidden = true;
     const back = document.createElement('button'); back.type = 'button'; back.id = 'set-back'; back.className = 'btn ghost sm'; back.textContent = '‹ All settings';
     main.prepend(back, none); box.append(nav, main); box.classList.add('set-on');
+    // T-0722: a label over every box. These boxes had only a grey hint inside, which goes away as soon as one types. Each gets its label here, in a wrapper that
+    // takes the box's place in its row. id: [label, hint]; a hint given replaces the grey text (the label now says it), no hint given leaves it as it is.
+    const LABELS = { 'lock-pass': ['Passphrase or recovery code', ''], 'lock-off-pw': ['Account password, to switch the lock off', ''], 'ap-backup': ["Backup approver's username", ''], 'gh-repo': ['Repository', 'owner/repository'], 'gh-label': ['Label', ''], 'gh-token': ['GitHub key', 'github_pat_...'], 'au-actor': ['Who'], 'rec-days-n': ['Days (7 to 3650)', ''], 'rec-pass': ['Passphrase (12 characters or more)', ''], 'rec-pass2': ['The same passphrase again', ''], 'rec-key-pw': ['Your account password', ''], 'rec-old': ['Current passphrase, or the recovery code', ''], 'rec-new': ['New passphrase (12 characters or more)', ''], 'rec-chg-pw': ['Your account password', ''], 'rec-open-pass': ['Passphrase or recovery code, to open a copy', ''], 'ev-from': ['From'], 'ev-to': ['To'], 'us-days': ['Period'], 'pair-code': ['6-digit code', ''], 'pair-name': ['Name', 'e.g. Pi Claude'], 'pair-user': ['Agent username', ''], 'tok-name': ['Token name', 'e.g. Pi Claude'], 'tok-user': ['Agent username', ''], 'ai-provider': ['AI provider'], 'ai-model': ['Model', ''], 'ai-url': ['Base URL', ''], 'ai-rooms': ['Rooms to watch', ''], 'ai-commander': ['Who may instruct it (username)', ''], 'ai-folder': ['Folder it may work in', '/home/you/project'], 'sch-preset': ['How often'], 'sch-time': ['Time'], 'sch-cron': ['Cron line'], 'sch-tz': ['Time zone', ''], 'sch-room': ['Room'], 'sch-text': ['Message', '@agent-name what to do'], 'hk-name': ['Name', 'e.g. GitHub CI'], 'hk-room': ['Room'], 'hk-bot': ['Post as (optional)', 'e.g. github'], 'hk-instr': ['Instruction for an agent (optional)', '@agent-name summarise this'], 'mr-room': ['Room'], 'mr-kind': ['Send to'], 'mr-url': ['Web address', 'https://...'], 'pl-pw': ['Your password, to confirm the charge', ''], 'tf-code': ['6-digit code'], 'pk-name': ['Passkey name', 'e.g. my phone'], 'pk-add-pw': ['Your password, to add a passkey', ''], 'pk-login-pw': ['Your password', ''], 'ws-leave-pw': ['Your password', ''], 'tf-on-pw': ['Your password, to turn on two-factor', ''] };
+    const labelBoxes = () => { for (const id in LABELS) { const el = document.getElementById(id); if (!el || el.dataset.lab) continue; el.dataset.lab = '1';
+        const [text, hint] = LABELS[id]; if (hint !== undefined) el.placeholder = hint; if (el.labels && el.labels.length) continue;
+        const w = document.createElement('span'), l = document.createElement('label'), had = document.activeElement === el; w.className = 'fld'; if (el.style.flex) w.style.flex = el.style.flex;
+        l.htmlFor = id; l.textContent = text; el.before(w); w.append(l, el); if (had) el.focus(); }
+      // three kinds of box have no id: an agent's away note (the agent's name stands beside it), the text of an SOP while it is edited, the workspace's name while it is renamed
+      main.querySelectorAll('input[data-away]:not([aria-label])').forEach(i => { i.setAttribute('aria-label', 'Away note for ' + i.dataset.away); i.placeholder = 'e.g. replies may be slow'; });
+      main.querySelectorAll('textarea.sop-area:not([aria-label])').forEach(t => t.setAttribute('aria-label', 'The text of this SOP'));
+      main.querySelectorAll('#ws-status dd > input:not([aria-label])').forEach(i => i.setAttribute('aria-label', 'Workspace name')); };
+    labelBoxes(); new MutationObserver(labelBoxes).observe(main, { childList: true, subtree: true });   // a box the page draws later (the two-factor code, a plan change, an away note) gets its label when it appears
+    box.addEventListener('click', e => { const m = e.target.closest('.set-more'), r = m && m.nextElementSibling; if (!m) return; if (r && r.classList.contains('set-rest')) r.hidden = false; m.remove(); });   // T-0722: More shows the rest of a help text
     // T-0329: the page's own colour wheel moves into Display (the same controls, so the same code runs them) and the wheel goes
     { const look = $('set-look'), mw = document.querySelector('header .menu-wrap');
       if (look && mw) { ['theme-picker', 'accent-foot', 'accent-name'].forEach(id => { const el = $(id); if (el) look.appendChild(el); }); const tm = $('theme-mode'); if (tm) $('set-theme').appendChild(tm); mw.hidden = true; } }
@@ -846,19 +875,12 @@ header { padding-top: var(--sa-t); }
     search.addEventListener('keydown', e => { if (e.key === 'Escape') { search.value = ''; find(); } });
     const phone = () => matchMedia('(max-width: 820px)').matches;
     const groupOf = id => { let el = null; try { el = id ? document.getElementById(id) : null; } catch {} const c = el && el.closest('.set-card'); return c ? c.dataset.group : null; };
-    const clampLong = () => requestAnimationFrame(() => main.querySelectorAll('.set-card p.sub:not([id]):not(.clamp-seen)').forEach(p => {
-      if (!p.offsetParent || p.textContent.length < 200) return;              // long help only, and only once it shows (it is measured)
-      p.classList.add('clamp-seen', 'clamp');
-      if (p.scrollHeight <= p.clientHeight + 2) { p.classList.remove('clamp'); return; }
-      const m = document.createElement('button'); m.type = 'button'; m.className = 'set-more'; m.textContent = 'More';
-      m.onclick = () => { p.classList.remove('clamp'); m.remove(); }; p.after(m); }));
     const show = g => {
       if (search.value) { search.value = ''; none.hidden = true; }                  // T-0329: choosing a group ends a search
       if (g) box.dataset.show = g; else delete box.dataset.show;
       if (g === 'display') window.ChamberTheme?.mark();
       sync();                                                                     // T-0329: a section revealed late (its data came in) puts its group back
       nav.querySelectorAll('[data-go]').forEach(b => b.setAttribute('aria-current', String(b.dataset.go === g)));
-      clampLong();
     };
     setupSettings.show = show;                                               // the page's own code may open a group (an unconfirmed email: Billing)
     const route = moved => {
@@ -1088,7 +1110,7 @@ header { padding-top: var(--sa-t); }
       const what = x.removed ? `removed ${day(x.removed.at)} by ${esc(x.removed.by)}` : x.state === 'agent' ? `AI agent with ${x.keys} key${x.keys === 1 ? '' : 's'}` : x.kind === 'agent' ? 'AI agent, no key any more' : 'no account here any more';
       const act = !d.canRemove ? '' : x.removed ? (x.removed.canUndo ? `<a href="#" data-person-back="${esc(x.username)}">put back (until ${day(x.removed.undoUntil)})</a>` : '') : `<button type="button" class="btn sm danger" data-person-remove="${esc(x.username)}" data-keys="${x.keys || 0}">Remove</button>`;
       return `<div class="row-item" data-person="${esc(x.username)}"><span>${esc(x.username)} <span class="pill">${x.kind === 'agent' ? 'ai' : 'person'}</span> <span class="meta">${what}</span></span><span class="row-actions">${act}</span></div>`; }).join('');
-    box.innerHTML = rows ? `<p class="sub meta-block"><b>Agents and old names.</b> Everyone else this workspace lists. Removing takes the name off the People and Agents list and cancels an agent's keys. Their messages and the record stay. ${d.canRemove ? `You can put a name back for ${d.undoDays} days; a cancelled key does not come back.` : 'Only the owner removes.'}</p>${rows}` : '';
+    box.innerHTML = rows ? `<p class="sub meta-block"><b>Agents and old names.</b> Everyone else this workspace lists. <button type="button" class="set-more">More</button><span class="set-rest" hidden> Removing takes the name off the People and Agents list and cancels an agent's keys. Their messages and the record stay. ${d.canRemove ? `You can put a name back for ${d.undoDays} days; a cancelled key does not come back.` : 'Only the owner removes.'}</span></p>${rows}` : '';
     box.querySelectorAll('[data-person-remove]').forEach(a => a.addEventListener('click', () => { const u = a.dataset.personRemove, keys = Number(a.dataset.keys) || 0;   // T-0378
       confirmRemove(a, `Remove ${u}? ${keys ? 'Its key stops working at once and the' : 'The'} name leaves the tag menu and the People and Agents list. Messages and the record stay.`, async () => {
         const r = await api('/account/workspace/people/remove', { username: u }); show($('ws-msg'), `${r.username} removed${r.keys ? `, ${r.keys} key${r.keys === 1 ? '' : 's'} cancelled` : ''}. You can put the name back for ${d.undoDays} days.${offText(r.switchedOff)}`, 'ok'); renderWorkspace(); try { renderTokens(); } catch {} }); }));
@@ -1108,8 +1130,9 @@ header { padding-top: var(--sa-t); }
         + `<dt>Managers and clients</dt><dd>${['approver', 'viewer', 'requester'].map(r => `<div class="guest-inv"><b>${r === 'approver' ? 'Approver link' : r === 'viewer' ? 'Viewer link' : 'Requester link'}</b> <span class="meta">${r === 'approver' ? 'reads everything, approves or rejects tickets, answers an agent that asks, and checks finished work; cannot post or start work' : r === 'viewer' ? 'reads everything; approves only if you make them an approver' : 'sends requests and follows only their own'}</span>`
           + (w.inviteUrls?.[r] ? `<div class="wrap-any"><code>${esc(w.inviteUrls[r])}</code></div><div class="inline-form"><button class="btn ghost sm" data-gcopy="${r}">Copy</button><button class="btn ghost sm" data-gnew="${r}">New link</button><button class="btn ghost sm" data-goff="${r}">Turn off</button></div>` : `<div class="inline-form"><button class="btn ghost sm" data-gnew="${r}">Create link</button></div>`) + '</div>').join('')}<p class="sub meta-block">Approvers, viewers and requesters do not use one of your ${w.seats?.maxFull || 5} builder seats${w.seats && w.seats.maxGuests === null ? ', and there is no limit on them' : ''}.</p><label class="meta ask-toggle"><input type="checkbox" id="rd-on"${w.requestDrafts !== false ? ' checked' : ''}> When a request arrives, a connected chat agent that is up to date drafts a plan for it. The agent only reads. The draft is a suggestion on the ticket: a person still decides, and the requester never sees it.</label><label class="meta ask-toggle"><input type="checkbox" id="at-on"${w.agentTasks ? ' checked' : ''}> Agents can see the Tasks list, and tick off the tasks you mark "an agent may tick this off". They must say what they checked, and they never add, change or remove tasks. Off: tasks are for people only.</label></dd>` : '');   // T-0199
     const ago = (t) => !t ? 'never active' : (Date.now() - t < 120e3 ? 'active now' : Date.now() - t < 36e5 ? `active ${Math.round((Date.now() - t) / 6e4)} min ago` : Date.now() - t < 864e5 ? `active ${Math.round((Date.now() - t) / 36e5)} h ago` : `active ${Math.round((Date.now() - t) / 864e5)} d ago`);   // T-0034
-    $('ws-members').innerHTML = w.members.map(mm => `<div class="row-item"><span>${esc(mm.username)} <span class="pill ${mm.role === 'owner' ? 'on' : ''}">${mm.role}</span>${mm.chatRole === 'ai' ? ' <span class="pill">ai</span>' : ''} <span class="meta">${ago(mm.lastSeen)}</span></span><span class="row-actions">${owner && mm.role !== 'owner' && mm.chatRole !== 'ai' ? ['admin', 'member', 'approver', 'viewer', 'requester'].filter(r => r !== mm.role).map(r => `<a href="#" data-role="${esc(mm.username)}" data-to="${r}">make ${r}</a>`).join('') : ''}${owner && ['admin', 'member'].includes(mm.role) && mm.chatRole !== 'ai' ? `<a href="#" data-transfer="${esc(mm.username)}">transfer ownership</a>` : ''}${canManage && mm.role !== 'owner' && (owner || ['member', 'approver', 'viewer', 'requester'].includes(mm.role)) ? `<button type="button" class="btn sm danger" data-remove="${esc(mm.username)}">Remove</button>` : ''}</span></div>`).join('');
-    $('ws-actions').innerHTML = owner ? `<label for="ws-ret">Keep messages</label><select id="ws-ret" style="max-width:260px">${[[0, 'forever (default)'], [30, '30 days'], [90, '90 days'], [365, '1 year']].map(([v, l]) => `<option value="${v}" ${(w.retentionDays || 0) === v ? 'selected' : ''}>${l}</option>`).join('')}</select><p class="sub meta-block">Older messages and their files are deleted for good once an hour. Export first if you need them.</p><label for="ws-push-hosts">Push servers for phones without Google</label><div class="inline-form"><input id="ws-push-hosts" style="flex:1 1 220px;max-width:340px" maxlength="400" value="${esc((w.pushHosts || ['ntfy.sh']).join(', '))}" placeholder="ntfy.sh"><button type="button" class="btn" id="ws-push-save">Save</button></div><p class="sub meta-block">The Chamber app on a phone without Google gets its alerts through a small app such as ntfy. Only the push servers named here may be used: host names, at most 5, separated by commas. A wake-up carries no message text; it only says that something is waiting.</p>` : '';   // T-0037; T-0388
+    const heirs = owner ? w.members.filter(mm => ['admin', 'member'].includes(mm.role) && mm.chatRole !== 'ai') : [];   // T-0721: who the owner may hand the workspace to
+    $('ws-members').innerHTML = w.members.map(mm => `<div class="row-item"><span>${esc(mm.username)} <span class="pill ${mm.role === 'owner' ? 'on' : ''}">${mm.role}</span>${mm.chatRole === 'ai' ? ' <span class="pill">ai</span>' : ''} <span class="meta">${ago(mm.lastSeen)}</span></span><span class="row-actions">${owner && mm.role !== 'owner' && mm.chatRole !== 'ai' ? `<button type="button" class="btn sm" data-role-open aria-expanded="false">Change role</button><span class="role-pick" role="group" aria-label="New role for ${esc(mm.username)}" hidden>${['admin', 'member', 'approver', 'viewer', 'requester'].filter(r => r !== mm.role).map(r => `<button type="button" class="btn sm ghost" data-role="${esc(mm.username)}" data-to="${r}">${r}</button>`).join('')}</span>` : ''}${canManage && mm.role !== 'owner' && (owner || ['member', 'approver', 'viewer', 'requester'].includes(mm.role)) ? `<button type="button" class="btn sm danger" data-remove="${esc(mm.username)}">Remove</button>` : ''}</span></div>`).join('') + (heirs.length ? '<div id="ws-xfer"><button type="button" class="btn ghost" id="ws-xfer-open">Transfer ownership</button></div>' : '');
+    $('ws-actions').innerHTML = owner ? `<label for="ws-ret">Keep messages</label><select id="ws-ret" style="max-width:260px">${[[0, 'forever (default)'], [30, '30 days'], [90, '90 days'], [365, '1 year']].map(([v, l]) => `<option value="${v}" ${(w.retentionDays || 0) === v ? 'selected' : ''}>${l}</option>`).join('')}</select><p class="sub meta-block">Older messages and their files are deleted for good once an hour. Export first if you need them.</p><label for="ws-push-hosts">Push servers for phones without Google</label><div class="inline-form"><input id="ws-push-hosts" style="flex:1 1 220px;max-width:340px" maxlength="400" value="${esc((w.pushHosts || ['ntfy.sh']).join(', '))}" placeholder="ntfy.sh"><button type="button" class="btn" id="ws-push-save">Save</button></div><p class="sub meta-block">Phones without Google get alerts through an app such as ntfy. <button type="button" class="set-more">More</button><span class="set-rest" hidden> Only the push servers named here may be used: host names, at most 5, separated by commas. A wake-up carries no message text; it only says that something is waiting.</span></p>` : '';   // T-0037; T-0388
     $('ws-push-save')?.addEventListener('click', async () => { try { const r = await api('/account/workspace', { pushHosts: $('ws-push-hosts').value.split(/[\s,]+/).filter(Boolean) }); $('ws-push-hosts').value = (r.pushHosts || []).join(', '); show($('ws-msg'), 'Saved. Phones without Google may get alerts through: ' + (r.pushHosts || []).join(', ') + '.', 'ok'); } catch (err) { show($('ws-msg'), err.message, 'err'); } });   // T-0388
     $('ws-ret')?.addEventListener('change', async e => { try { await api('/account/workspace', { retentionDays: Number(e.target.value) }); show($('ws-msg'), Number(e.target.value) ? `Messages older than ${e.target.value} days will be deleted hourly.` : 'Messages are kept forever.', 'ok'); } catch (err) { show($('ws-msg'), err.message, 'err'); } });
     document.querySelectorAll('[data-role]').forEach(a => a.addEventListener('click', async e => { e.preventDefault();                    // T-0034
@@ -1117,12 +1140,14 @@ header { padding-top: var(--sa-t); }
       try { await api('/account/workspace/role', { username: who, role: to }); show($('ws-msg'), `${who} is now ${to}.`, 'ok'); await renderWorkspace();
         const row = [...document.querySelectorAll('#ws-members .row-item')].find(r => (r.querySelector('span') || {}).firstChild?.textContent.trim() === who); if (row) savedNote(row.querySelector('.pill') || row, `Saved ✓ ${who} is now ${to}`);   // T-0378
       } catch (err) { show($('ws-msg'), err.message, 'err'); savedNote(a, 'Not saved: ' + err.message, false); } }));
-    document.querySelectorAll('[data-transfer]').forEach(a => a.addEventListener('click', async e => { e.preventDefault(); const u = a.dataset.transfer;
-      if (a.textContent !== 'confirm transfer') { a.textContent = 'confirm transfer'; show($('ws-msg'), `Transfer makes ${u} the owner: the subscription and its card move to them (Stripe is told), you stay as an admin. Click again to confirm.`, 'err'); return; }
-      $('ws-msg').innerHTML = `<form id="tr-form" class="inline-form"><input id="tr-pw" type="password" autocomplete="current-password" placeholder="Your password, to confirm" required><button class="btn primary" type="submit">Transfer to ${esc(u)}</button><button class="btn ghost" type="button" id="tr-cancel">Cancel</button></form>`;   // T-0066: no window.prompt
-      $('tr-pw').focus(); $('tr-cancel').onclick = () => renderWorkspace();
-      $('tr-form').onsubmit = async ev => { ev.preventDefault();
-        try { const d = await api('/account/workspace/transfer', { username: u, password: $('tr-pw').value }); show($('ws-msg'), `${d.owner} now owns this workspace${d.subscriptionMoved ? ' and its subscription' : ''}.`, 'ok'); me = await api('/account/me'); renderBilling(); renderWorkspace(); } catch (err) { show($('ws-msg'), err.message, 'err'); } }; }));
+    document.querySelectorAll('#ws-members [data-role-open]').forEach(b => b.addEventListener('click', () => { const l = b.nextElementSibling, open = l.hidden; l.hidden = !open; b.setAttribute('aria-expanded', String(open)); }));   // T-0721: Change role shows or hides that person's list of roles
+    // T-0721: one Transfer ownership button under the list, away from the roles. Its form says what happens and asks who and for your password; nothing is sent before its own button.
+    $('ws-xfer-open')?.addEventListener('click', () => {
+      $('ws-xfer').innerHTML = `<form id="tr-form"><p class="msg err">Transfer makes the person you pick the owner: the subscription and its card move to them (Stripe is told), you stay as an admin.</p><label for="tr-who">New owner</label><select id="tr-who" required><option value="">Pick a person</option>${heirs.map(mm => `<option>${esc(mm.username)}</option>`).join('')}</select><label for="tr-pw">Your password, to confirm</label><input id="tr-pw" type="password" autocomplete="current-password" required><div class="msg" id="tr-msg" role="alert"></div><div class="inline-form"><button class="btn primary" type="submit" id="tr-go">Transfer ownership</button><button class="btn ghost" type="button" id="tr-cancel">Cancel</button></div></form>`;   // T-0066: no window.prompt
+      $('tr-who').focus(); $('tr-cancel').onclick = () => renderWorkspace();
+      $('tr-who').onchange = () => { $('tr-go').textContent = $('tr-who').value ? 'Transfer to ' + $('tr-who').value : 'Transfer ownership'; };   // the button names the person picked (pi-claude, review of T-0721)
+      $('tr-form').onsubmit = async ev => { ev.preventDefault(); const u = $('tr-who').value; if (!u) return;   // nobody picked: nothing is sent
+        try { const d = await api('/account/workspace/transfer', { username: u, password: $('tr-pw').value }); show($('ws-msg'), `${d.owner} now owns this workspace${d.subscriptionMoved ? ' and its subscription' : ''}.`, 'ok'); me = await api('/account/me'); renderBilling(); renderWorkspace(); } catch (err) { show($('tr-msg'), err.message, 'err'); } }; });
     $('ws-rename')?.addEventListener('click', async e => { e.preventDefault(); const name = window.prompt ? null : null; const input = document.createElement('input'); input.value = w.name; input.maxLength = 48; e.target.replaceWith(input); input.focus();
       input.addEventListener('keydown', async ev => { if (ev.key === 'Enter') { try { await api('/account/workspace', { name: input.value }); renderWorkspace(); } catch (err) { show($('ws-msg'), err.message, 'err'); } } if (ev.key === 'Escape') renderWorkspace(); }); });
     { const at = $('at-on'); if (at) at.addEventListener('change', async () => { try { await api('/account/workspace', { agentTasks: at.checked }); show($('ws-msg'), at.checked ? 'On: agents can see the Tasks list and tick off the tasks you mark.' : 'Off: tasks are for people only.', 'ok'); } catch (err) { at.checked = !at.checked; show($('ws-msg'), err.message, 'err'); } }); }   // T-0245
@@ -1270,7 +1295,7 @@ header { padding-top: var(--sa-t); }
     const ed = !!d.canEdit, have = new Set(d.sops.map(x => x.preset).filter(Boolean)), day = t => t ? new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' }) : '';
     const pre = ed ? (d.presets || []).filter(p => !have.has(p.key)) : [];
     const rows = d.sops.map(x => `<li class="sop${x.active ? '' : ' off'}" data-id="${esc(x.id)}"><div class="sop-head"><b>${esc(x.title)}</b>${x.active ? '' : ' <span class="pill">off</span>'}${ed ? ` <span class="sop-acts"><button class="btn ghost sop-tog" type="button">${x.active ? 'Switch off' : 'Switch on'}</button> <button class="btn ghost sop-edit" type="button">Edit</button> <button class="btn ghost sop-rm" type="button">Remove</button></span>` : ''}</div><div class="sop-text">${esc(x.text)}</div><div class="sub">changed by ${esc(x.by || '?')} ${esc(day(x.at))}</div></li>`).join('');
-    box.innerHTML = `<p class="sub">Every agent here reads the switched-on SOPs before it works, whichever AI it uses. An SOP cannot loosen what Chamber enforces: approvals, close notes and what an agent may read still apply. ${ed ? 'Only the owner and admins change them; an agent can suggest a change as a ticket.' : 'The owner and admins change them.'}</p>
+    box.innerHTML = `<p class="sub">Every agent reads the switched-on SOPs before it works. <button type="button" class="set-more">More</button><span class="set-rest" hidden> That holds whichever AI it uses. An SOP cannot loosen what Chamber enforces: approvals, close notes and what an agent may read still apply. ${ed ? 'Only the owner and admins change them; an agent can suggest a change as a ticket.' : 'The owner and admins change them.'}</span></p>
       <p class="sub" id="sop-meta">Version ${d.version} · ${d.used.toLocaleString()} of ${d.max.toLocaleString()} characters</p>
       ${d.sops.length ? `<ul class="sops">${rows}</ul>` : '<p class="sub" id="sop-none">No SOPs yet.</p>'}
       ${pre.length ? `<h3 class="sub-h">Ready-made SOPs</h3>${pre.some(p => p.recommended) ? '<button class="btn" type="button" id="sop-rec">Add the recommended set</button>' : ''}<ul class="sop-presets">${pre.map(p => `<li><b>${esc(p.title)}</b>${p.recommended ? ' <span class="pill">recommended</span>' : ''} <button class="btn ghost sop-add" type="button" data-key="${esc(p.key)}">Add</button><div class="sub">${esc(p.text.length > 170 ? p.text.slice(0, 170) + '…' : p.text)}</div></li>`).join('')}</ul>` : ''}
@@ -1432,7 +1457,7 @@ header { padding-top: var(--sa-t); }
     if (!pw) return show(msgEl, 'Enter your account password too: setting or changing the passphrase always asks for it.', 'err');
     show(msgEl, 'Making your key. This can take a few seconds…');
     try { const made = await makeOwnerKey(pass); await api('/account/workspace/ownerkey', { ...made.body, password: pw });
-      $('rec-code').textContent = made.code; $('rec-code-box').style.display = ''; renderLock(); $('rec-pass').value = $('rec-pass2').value = $('rec-key-pw').value = $('rec-chg-pw').value = '';
+      $('rec-code').textContent = made.code; $('rec-code-box').style.display = ''; renderLock(); $('rec-pass').value = $('rec-pass2').value = $('rec-key-pw').value = $('rec-chg-pw').value = $('rec-old').value = $('rec-new').value = $('rec-open-pass').value = '';   // T-0737: the change form's two passphrase fields too (Start over is sent from there), and the field for opening a saved copy
       show(msgEl, 'Passphrase set. Write down the recovery code below before you leave this page.', 'ok'); await renderRecords(); }
     catch (err) { show(msgEl, err.message, 'err'); }
   };
@@ -1516,6 +1541,11 @@ header { padding-top: var(--sa-t); }
     "agent-alert-hours": "Set the agent offline alert to {hours} hours",
     "agent-answers-agents": "Switched answering other agents {onoff} for {username}",
     "person-remove": "Removed {username} from the workspace ({what})",
+    "account-delete": "Deleted the account of {username}",
+    "account-delete-self": "Deleted their own account{laterNote}",
+    "email-change": "Changed their email address{laterNote}",
+    "password-change": "Changed their password{laterNote}",
+    "password-reset": "Set a new password with the emailed link{laterNote}",
     "person-restore": "Put {username} back on the people list",
     "agent-talk-limits": "Set how far agents go back and forth: {perThread} replies in one thread, {perHour} answers an hour (was {was})",
     "agent-away": "Changed the away note of {agent}",
@@ -1577,7 +1607,7 @@ header { padding-top: var(--sa-t); }
     "login": "Signed in",
     "login-2fa": "Signed in with 2FA ({remembered})",
     "login-2fa-failed": "A 2FA sign-in failed",
-    "login-failed": "A sign-in with a wrong password",
+    "login-failed": "{wrongNote}",
     "login-paused": "Password sign-in paused after {tries} wrong passwords in 15 minutes",
     "logout-all": "Signed out every device",
     "loop-blocked": "Posts were paused: it looked like a loop",
@@ -1688,7 +1718,7 @@ header { padding-top: var(--sa-t); }
     "token-create": "Created a key for the agent {username}",
     "token-pair": "Paired a device as {username}",
     "token-revoke": "Revoked the key of {username}",
-    "unlocked": "Unlocked the workspace",
+    "unlocked": "Unlocked the workspace{keptNote}",
     "workspace-create": "Created the workspace",
     "workspace-import": "Imported a workspace from a file: {messages} messages, {tickets} tickets, {held} to approve again here",
     "workspace-rename": "Renamed the workspace to {name}",
@@ -1697,7 +1727,7 @@ header { padding-top: var(--sa-t); }
   const auditText = x => {
     const a = String(x.action || ''), t = AUDIT_WORDS[a];
     if (!t) return a.endsWith('-refused') ? `Was refused: ${a.slice(0, -8).replace(/-/g, ' ')} ${x.ticket || ''}`.trim() : (a.charAt(0).toUpperCase() + a.slice(1)).replace(/-/g, ' ') + (x.ticket ? ' ' + x.ticket : '');
-    const v = k => k === 'onoff' ? (x.on ? 'on' : 'off') : k === 'remembered' ? (x.remembered ? 'this device remembered' : 'this device not remembered') : k === 'whileLocked' ? (x.whileLocked === true ? ', sent while Chamber was locked on that phone' : '') : x[k] === undefined || x[k] === null ? '' : (Array.isArray(x[k]) ? x[k].join(', ') : String(x[k])).slice(0, 80);   // T-0393: a list (push servers) reads "a, b"
+    const v = k => k === 'onoff' ? (x.on ? 'on' : 'off') : k === 'remembered' ? (x.remembered ? 'this device remembered' : 'this device not remembered') : k === 'whileLocked' ? (x.whileLocked === true ? ', sent while Chamber was locked on that phone' : '') : k === 'wrongNote' ? (x.later === true && x.times >= 1 ? `${x.beyond > 0 ? (x.times === 1 ? 'One more sign-in' : x.times + ' more sign-ins') : x.times === 1 ? 'One sign-in' : x.times + ' sign-ins'} with a wrong password while the workspace was locked${x.beyond > 0 ? `, counted together for people beyond the first ${x.beyond}` : ''}` : 'A sign-in with a wrong password') : k === 'laterNote' ? (x.later !== true || !x.at ? '' : x.times > 1 ? ` ${x.times} times while the workspace was locked, first on ${new Date(x.at).toLocaleString()}, last on ${new Date(x.last).toLocaleString()}` : ` on ${new Date(x.at).toLocaleString()}, while the workspace was locked`) : k === 'keptNote' ? ((x.later > 0 ? `; ${x.later === 1 ? 'one line' : x.later + ' lines'} noted while it was locked ${x.later === 1 ? 'follows' : 'follow'}` : '') + (x.notKept > 0 ? `; ${x.notKept} more could not be noted` : '')) : x[k] === undefined || x[k] === null ? '' : (Array.isArray(x[k]) ? x[k].join(', ') : String(x[k])).slice(0, 80);   // T-0393: a list (push servers) reads "a, b"
     return t.replace(/\{(\w+)\}/g, (m, k) => v(k)).replace(/ \(\)/g, '').trim();
   };
   const renderAudit = async () => {                                                         // T-0057
@@ -1735,12 +1765,17 @@ header { padding-top: var(--sa-t); }
     document.querySelectorAll('[data-mr-del]').forEach(a => a.onclick = async e => { e.preventDefault(); if (a.textContent !== 'confirm delete') { a.textContent = 'confirm delete'; return; } try { await api('/account/workspace/mirrors/' + a.dataset.mrDel, { delete: true }); renderAutomation(); } catch (err) { show($('mr-msg'), err.message, 'err'); } });
     if (!$('sch-tz').value) $('sch-tz').value = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
     const when = (t) => t ? new Date(t).toLocaleString() : '–';
-    $('sch-list').innerHTML = d.schedules.length ? d.schedules.map(s => `<div class="row-item" id="sched-${esc(s.id)}"><span><code>${esc(s.spec)}</code> <span class="meta">${esc(s.tz)}</span> → #${esc(s.room)}: ${esc(s.text.slice(0, 90))}${s.text.length > 90 ? '…' : ''}<br><span class="meta">${s.enabled ? 'next ' + when(s.nextRun) : 'paused'} · last ${when(s.lastRun)} · ${s.runs || 0} runs · by ${esc(s.by)}${s.off ? ` · paused when ${esc(s.off.maker)}, who made it, left: resume keeps it` : ''}</span></span><span class="row-actions"><a href="#" data-sch="${s.id}" data-en="${s.enabled ? 0 : 1}">${s.enabled ? 'pause' : 'resume'}</a><a href="#" data-sch-del="${s.id}" class="danger">delete</a></span></div>`).join('') : '<p class="empty">No schedules yet. Pick a time and a room below; mention an agent to make it a recurring request.</p>';
+    // T-0722: a schedule in words where its line is one the pick-list makes ("weekdays at 09:00 UTC"), with the line behind them; any other line is shown as before
+    const inWords = (spec, tz) => { const f = String(spec || '').trim().split(/\s+/), two = n => String(+n).padStart(2, '0'), num = /^\d{1,2}$/; if (f.length !== 5 || f[2] !== '*' || f[3] !== '*') return '';
+      if (num.test(f[0]) && num.test(f[1]) && +f[0] < 60 && +f[1] < 24 && (f[4] === '*' || f[4] === '1-5')) return `${f[4] === '*' ? 'daily' : 'weekdays'} at ${two(f[1])}:${two(f[0])} ${tz}`;
+      if (f[1] !== '*' || f[4] !== '*') return ''; if (f[0] === '0') return `every hour on the hour, ${tz}`; const e = /^\*\/(\d{1,2})$/.exec(f[0]); return e && +e[1] > 1 && +e[1] < 60 ? `every ${+e[1]} minutes` : ''; };
+    const schWhen = s => { const w = inWords(s.spec, s.tz); return w ? `<b>${esc(w)}</b> <span class="meta"><code>${esc(s.spec)}</code>${w.endsWith(' ' + s.tz) ? '' : ' ' + esc(s.tz)}</span>` : `<code>${esc(s.spec)}</code> <span class="meta">${esc(s.tz)}</span>`; };
+    $('sch-list').innerHTML = d.schedules.length ? d.schedules.map(s => `<div class="row-item" id="sched-${esc(s.id)}"><span>${schWhen(s)} → #${esc(s.room)}: ${esc(s.text.slice(0, 90))}${s.text.length > 90 ? '…' : ''}<br><span class="meta">${s.enabled ? 'next ' + when(s.nextRun) : 'paused'} · last ${when(s.lastRun)} · ${s.runs || 0} runs · by ${esc(s.by)}${s.off ? ` · paused when ${esc(s.off.maker)}, who made it, left: resume keeps it` : ''}</span></span><span class="row-actions"><button type="button" class="btn sm" data-sch="${s.id}" data-en="${s.enabled ? 0 : 1}">${s.enabled ? 'Pause' : 'Resume'}</button><button type="button" class="btn sm danger" data-sch-del="${s.id}">Delete</button></span></div>`).join('') : '<p class="empty">No schedules yet. Pick a time and a room below; mention an agent to make it a recurring request.</p>';
     $('hk-list').innerHTML = d.hooks.length ? d.hooks.map(h => `<div class="row-item" id="hook-${esc(h.id)}"><span><b>${esc(h.name)}</b> → #${esc(h.room)}${h.bot ? ' as @' + esc(h.bot) : ''}${h.instruction ? ': ' + esc(h.instruction.slice(0, 80)) : ''}<br><span class="meta">${h.hits} deliveries · last ${when(h.lastHit)} · by ${esc(h.by)}${h.off ? ` · switched off when ${esc(h.off.maker)}, who made it, left` : ''}</span></span><span class="row-actions">${h.off ? `<a href="#" data-hk-on="${h.id}">switch on</a>` : ''}<a href="#" data-hk-re="${h.id}">new URL</a><a href="#" data-hk-del="${h.id}" class="danger">delete</a></span></div>`).join('') : '<p class="empty">No webhooks yet. Create one and POST JSON to its URL from CI, GitHub or curl.</p>';
     { const want = /^#(sched|hook)-[a-f0-9]{1,16}$/.test(location.hash) ? document.getElementById(location.hash.slice(1)) : null;   // T-0214: opened from a Scheduled / Webhook tag in chat
       if (want && !want.dataset.shown) { want.dataset.shown = '1'; want.style.outline = '2px solid var(--accent)'; want.style.outlineOffset = '3px'; want.scrollIntoView({ block: 'center' }); } }
     document.querySelectorAll('[data-sch]').forEach(a => a.onclick = async e => { e.preventDefault(); try { await api('/account/workspace/schedules/' + a.dataset.sch, { enabled: a.dataset.en === '1' }); renderAutomation(); } catch (err) { show($('sch-msg'), err.message, 'err'); } });
-    document.querySelectorAll('[data-sch-del]').forEach(a => a.onclick = async e => { e.preventDefault(); if (a.textContent !== 'confirm delete') { a.textContent = 'confirm delete'; return; } try { await api('/account/workspace/schedules/' + a.dataset.schDel, { delete: true }); renderAutomation(); } catch (err) { show($('sch-msg'), err.message, 'err'); } });
+    document.querySelectorAll('[data-sch-del]').forEach(a => a.onclick = async e => { e.preventDefault(); if (a.textContent !== 'Confirm delete') { a.textContent = 'Confirm delete'; return; } try { await api('/account/workspace/schedules/' + a.dataset.schDel, { delete: true }); renderAutomation(); } catch (err) { show($('sch-msg'), err.message, 'err'); } });
     document.querySelectorAll('[data-hk-re]').forEach(a => a.onclick = async e => { e.preventDefault(); if (a.textContent !== 'confirm new URL') { a.textContent = 'confirm new URL'; return; } try { const r = await api('/account/workspace/hooks/' + a.dataset.hkRe, { regenerate: true }); $('hk-show').hidden = false; $('hk-show').textContent = `New URL (the old one stopped working):\n${r.url}`; renderAutomation(); } catch (err) { show($('hk-msg'), err.message, 'err'); } });
     document.querySelectorAll('[data-hk-del]').forEach(a => a.onclick = async e => { e.preventDefault(); if (a.textContent !== 'confirm delete') { a.textContent = 'confirm delete'; return; } try { await api('/account/workspace/hooks/' + a.dataset.hkDel, { delete: true }); renderAutomation(); } catch (err) { show($('hk-msg'), err.message, 'err'); } });
     document.querySelectorAll('[data-hk-on]').forEach(a => a.onclick = async e => { e.preventDefault(); try { await api('/account/workspace/hooks/' + a.dataset.hkOn, { on: true }); renderAutomation(); } catch (err) { show($('hk-msg'), err.message, 'err'); } });   // T-0474
@@ -1882,7 +1917,7 @@ header { padding-top: var(--sa-t); }
     const p = AI_PROVIDERS[key] || AI_PROVIDERS.openai, isClaude = (key === 'claude');
     $('ai-model').value = p.model; $('ai-url').value = p.url;
     $('ai-model').disabled = isClaude; $('ai-url').disabled = isClaude;
-    $('ai-model').placeholder = key === 'ollama' ? 'model (empty: one you have installed)' : 'model';
+    $('ai-model').placeholder = key === 'ollama' ? 'empty: one you installed' : '';   // T-0722: the label says Model
     if ($('ai-phone') && !aiPhoneTouched) $('ai-phone').checked = key !== 'ollama';   // T-0371: a new local model starts without reach from the phone
     if ($('ai-phone-note')) $('ai-phone-note').hidden = key !== 'ollama';
     renderAiConfig();

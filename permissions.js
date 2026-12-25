@@ -87,7 +87,7 @@ const RULES = [
     routes: ['POST /api/files'] },
   { id: 'files.manage', area: 'Files', what: 'Move or delete a file, or upload a new version of it',
     owner: 'yes', admin: 'yes', member: 'own', viewer: 'no', requester: 'no', agent: 'own',
-    note: 'Members and agents: files they shared themselves. An agent also: the files of a person who approved a [files] ticket the agent is working on right now (T-0273).',
+    note: 'Members and agents: files they shared themselves. An agent also: the files of a person who approved a [files] ticket the agent is working on right now.',
     routes: ['DELETE /api/files/:id', 'PATCH /api/files/:id', 'POST /api/files/:id/version'] },
   { id: 'folders.create', area: 'Files', what: 'Make a folder',
     owner: 'yes', admin: 'yes', member: 'yes', viewer: 'no', requester: 'no', agent: 'yes',
@@ -95,7 +95,7 @@ const RULES = [
     routes: ['POST /api/folders'] },
   { id: 'folders.change', area: 'Files', what: 'Rename or delete a folder',
     owner: 'yes', admin: 'yes', member: 'own', viewer: 'no', requester: 'no', agent: 'no',
-    note: 'Members: a folder that is empty or holds only files they shared. Renaming or deleting moves every file inside (T-0244).',
+    note: 'Members: a folder that is empty or holds only files they shared. Renaming or deleting moves every file inside.',
     routes: [] },
 
   // ── Requests (the plain-words way in for people outside the team) ────────────────────────────────────────────────
@@ -361,6 +361,10 @@ const RULES = [
     owner: 'yes', admin: 'no', member: 'no', viewer: 'no', requester: 'no', agent: 'no',
     note: 'Signs the person out or cancels the agent\'s keys, and takes the name off the people list. Messages and the record stay.',
     routes: ['POST /account/workspace/people/remove', 'POST /account/workspace/people/restore'] },
+  { id: 'ws.people.delete', area: 'Workspace', what: 'Delete the account of a person who belongs to this workspace only',   // T-0716
+    owner: 'yes', admin: 'no', member: 'no', viewer: 'no', requester: 'no', agent: 'no',
+    note: 'For good, with no undo: the person can no longer sign in. Asks the owner to confirm it is them (password or passkey) if their last check was more than 5 minutes ago. Not for the owner, for the person who runs the server, or for a person who is also in another workspace (remove them from this one). Messages and the record stay.',
+    routes: ['POST /account/workspace/people/delete'] },
   { id: 'ws.peoplelist', area: 'Workspace', what: 'See everyone the workspace lists, with old and removed names',   // T-0357
     owner: 'yes', admin: 'yes', member: 'no', viewer: 'no', requester: 'no', agent: 'no',
     routes: ['GET /account/workspace/people'] },

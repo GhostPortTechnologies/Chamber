@@ -1,11 +1,16 @@
 // markdown.js — Chamber's message renderer (T-0014, T-0050, T-0068). One file shared by the app (window.ChamberMD) and the
 // Node tests (require). Everything is HTML-escaped before any markup is added, so message text can never inject HTML.
+// SERVER CODE TOO (since T-0748): server.js loads this file for withoutCode, the text of a request email. A change here is a
+// change to the server and is reviewed as one.
 //
 //   render(raw, ctx)      -> HTML. ctx: { currentUser, repoUrl, codeBlock(lang, code) -> HTML, tasks: true|false (checkboxes editable) }
 //   highlight(code, lang) -> HTML for a code body: strings, comments, numbers, keywords; diff lines coloured; `numbered` adds line spans
 //   detectLang(code)      -> 'js' | 'python' | 'bash' | 'json' | 'yaml' | 'html' | 'css' | 'sql' | 'go' | 'rust' | 'diff' | 'text'
 //   findSecrets(text)     -> [{kind, match, start, end}] things that look like keys, tokens or passwords (the composer's secret guard)
 //   redact(text, found, hashes) -> text with each match replaced by [redacted <kind> …<hash8>]
+//   fences(raw, put)      -> raw with put(lang, code) in the place of each code block: the block rule by itself (T-0725); test_markdown.js compares it with the patterns of before
+//   codeOnly(raw)         -> the code of raw's blocks and nothing else, by the same rule; null when raw has no block (T-0748: the Code tab's "extract code")
+//   withoutCode(raw, word) -> raw with word in the place of each block, and of everything from a run that is never closed (T-0748: the text of a request email)
 //   tasks(raw)            -> [{index, done}] the task-list boxes in a message, in order; toggleTask(raw, i) -> new raw text
 //
 // SPDX-License-Identifier: FSL-1.1-ALv2  |  Copyright (C) 2026 GhostPort Technologies
@@ -104,6 +109,9 @@
     let i = 0;
     return String(raw || '').split('\n').map(l => { const m = l.match(TASK_RE); if (!m) return l; if (i++ !== index) return l; return l.replace(/\[( |x|X)\]/, m[3] === ' ' ? '[x]' : '[ ]'); }).join('\n');
   }
+  // T-0725: the 16 hex digits after REVIEW, PASS or FAIL are a review's fingerprint (chamber-release), not a commit. Looked for in the 64
+  // characters before the digits; between the word and the digits only spaces, * _ ` and the bold and italic tags made from them.
+  const REVIEW_FP = /\b(?:REVIEW|PASS|FAIL)(?:[\s*_`]|<\/?[bi]>){0,12}$/;
   function inline(s, ctx) {                                       // s is escaped text without fenced blocks
     const store = [];
     const stash = html => '\u0001' + (store.push(html) - 1) + '\u0001';
@@ -115,15 +123,52 @@
     s = s.replace(/(^|[\s(])_([^_\s][^_\n]*?[^_\s]|[^_\s])_(?=[\s).,;:!?]|$)/g, '$1<i>$2</i>');
     s = s.replace(/~~([^~\n]+?)~~/g, '<s>$1</s>');
     s = s.replace(/(^|[^\w-])(T-\d{4})\b/g, (m0, pre, id) => pre + '<a href="#" class="tlink" data-ticket="' + id + '" title="open ticket">' + id + '</a>');
-    if (ctx.repoUrl) s = s.replace(/(^|[^\w\/#&;.])([0-9a-f]{7,40})\b(?![^<]*>)/g, (m0, pre, sha) => /\d/.test(sha) && /[a-f]/.test(sha) ? pre + '<a href="' + escA(ctx.repoUrl) + '/commit/' + sha + '" target="_blank" rel="noopener noreferrer" class="shalink" title="open commit">' + sha.slice(0, 10) + '</a>' : m0);
+    if (ctx.repoUrl) s = s.replace(/(^|[^\w\/#&;.])([0-9a-f]{7,40})\b(?![^<]*>)/g, (m0, pre, sha, at, all) => /\d/.test(sha) && /[a-f]/.test(sha) && !(sha.length === 16 && REVIEW_FP.test(all.slice(Math.max(0, at + pre.length - 64), at + pre.length))) ? pre + '<a href="' + escA(ctx.repoUrl) + '/commit/' + sha + '" target="_blank" rel="noopener noreferrer" class="shalink" title="open commit">' + sha.slice(0, 10) + '</a>' : m0);
     s = s.replace(/(^|[^\w\/])@([A-Za-z0-9_-]{2,24})/g, (m0, pre, name) => pre + '<span class="mention' + (ctx.currentUser && name.toLowerCase() === String(ctx.currentUser).toLowerCase() ? ' me' : '') + '">@' + name + '</span>');
     return s.replace(/\u0001(\d+)\u0001/g, (m, i) => store[+i]);
   }
   function defaultCodeBlock(lang, code) { lang = normLang(lang) || detectLang(code); return '<pre class="code" data-lang="' + escA(lang) + '"><code class="lang-' + escA(lang) + '">' + highlight(code, lang) + '</code></pre>'; }
+  // T-0725, with T-0685: the code blocks of a message, found by reading its runs of backticks ONCE, in order. The rule:
+  //   A run of three or more backticks that is not inside a block opens one with its first k backticks. k is the largest number,
+  //   from the whole run down to three, for which k backticks in a row stand after them. The block ends at the first later run
+  //   that has k or more. So a block opened with four holds a line of three (T-0685), and four with no four after them open a
+  //   block with their first three, as three always did.
+  //   When that later run is on the same line, everything between the two runs is the code (T-0725: such a line used to draw an
+  //   empty box and lose its words). When it is on a later line, the word after the opening run is the language, the rest of
+  //   that line is left out and the code starts on the next line, as before.
+  //   A run of six or more with no later run to end it ends itself: an empty box, as before. A run with no end stays text.
+  // Until T-0725 this was one pattern. Written with a back-reference (T-0685, never live) the pattern needed time by the cube of
+  // a run's length: one line of 3,200 backticks took 3 seconds, 20,000 would take minutes. Here every run is looked at once.
+  const LANG_AT = /[a-zA-Z0-9_+#.-]*/y;
+  function fences(raw, put) {                                       // put(lang, code) -> what stands in the text in the block's place
+    const S = [], N = [];                                           // every run of three or more backticks: where it starts, how long it is
+    for (let i = raw.indexOf('`'), j; i !== -1; i = raw.indexOf('`', j)) { j = i + 1; while (raw.charCodeAt(j) === 96) j++; if (j - i >= 3) { S.push(i); N.push(j - i); } }
+    const most = new Array(S.length + 1).fill(0);                   // most[i]: the longest run from run i on
+    for (let i = S.length - 1; i >= 0; i--) most[i] = Math.max(N[i], most[i + 1]);
+    let out = '', done = 0, i = 0, p = S[0], L = N[0], eol = -2;    // p, L: the run being read, or what is left of run i after it ended a block; eol: the line end found last (-1: none is left)
+    while (i < S.length) {
+      const k = Math.min(L, Math.max(most[i + 1], L >> 1));         // L >> 1: half the run, for a run that has to end itself
+      if (k < 3) break;                                             // no later run, and too short to end itself: it stays text, and it is the last run
+      if (most[i + 1] < k) { out += raw.slice(done, p) + put('', ''); done = p + L; i++; p = S[i]; L = N[i]; continue; }   // it ends itself
+      let j = i + 1; while (N[j] < k) j++;                          // the first later run of k or more; the shorter runs before it are inside the block
+      const c = S[j]; if (eol !== -1 && eol < p + k) eol = raw.indexOf('\n', p + k);   // T-0748: asked again only once a block starts past it, so every line end is looked for once, however many blocks a line holds
+      if (eol === -1 || c < eol) out += raw.slice(done, p) + put('', raw.slice(p + k, c).trim());
+      else { LANG_AT.lastIndex = p + k; out += raw.slice(done, p) + put(LANG_AT.exec(raw)[0], raw.slice(eol + 1, c).replace(/\n$/, '')); }
+      done = c + k;
+      if (N[j] - k >= 3) { i = j; p = done; L = N[j] - k; } else { i = j + 1; p = S[i]; L = N[i]; }   // what is left of the run that ended the block can open the next one
+    }
+    return out + raw.slice(done);
+  }
+  // T-0748: the code of a text's blocks and nothing else, by the rule above: the Code tab's "extract code from markdown". Until T-0748 the
+  // tab had a pattern of its own, which knew neither a block of four nor a block on one line and needed time by the square of the length.
+  function codeOnly(raw) { const got = []; fences(String(raw == null ? '' : raw), (lang, code) => { got.push(code); return ''; }); return got.length ? got.join('\n\n') : null; }
+  // T-0748: a text with `word` in the place of each block, for a text that must not carry code (a request's email). A run of three or more that is
+  // never closed stays text in a message; here it takes everything after it too, the careful reading the email's own pattern had.
+  function withoutCode(raw, word) { return fences(String(raw == null ? '' : raw), () => word).replace(/`{3}[\s\S]*$/, () => word); }
   function render(raw, ctx) {
     ctx = ctx || {}; raw = String(raw == null ? '' : raw);
     const blocks = []; const codeBlock = ctx.codeBlock || defaultCodeBlock;
-    let text = raw.replace(/```([a-zA-Z0-9_+#.-]*)[^\n]*\n?([\s\S]*?)```/g, (m, lang, code) => { blocks.push(codeBlock(lang, code.replace(/\n$/, ''))); return '\u0000' + (blocks.length - 1) + '\u0000'; });
+    let text = fences(raw, (lang, code) => { blocks.push(codeBlock(lang, code)); return '\u0000' + (blocks.length - 1) + '\u0000'; });
     const lines = esc(text).split('\n'); const out = []; let taskN = 0;
     const flushPara = (buf) => { if (buf.length) out.push(buf.map(l => inline(l, ctx)).join('<br>')); buf.length = 0; };
     const para = [];
@@ -218,5 +263,5 @@
     return out;
   }
 
-  return { render, highlight, detectLang, normLang, findSecrets, redact, tasks, toggleTask, esc, escA };
+  return { render, highlight, detectLang, normLang, findSecrets, redact, tasks, toggleTask, esc, escA, fences, codeOnly, withoutCode };
 });

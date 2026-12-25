@@ -927,6 +927,32 @@ function saveDataLegacyJson(data) {                                           //
   fs.renameSync(tmp, file);                                                 // atomic swap into place
 }
 
+// T-0695 (2026-12-23): JSON cannot carry a function, so a field NAMED toString or valueOf is never text: String() of the object
+// that holds it throws ("Cannot convert object to primitive value"). On 17 Dec 18 requests got a 500 that way on five routes, and
+// every route that turns a field into text had it. A body that holds such a name anywhere, or __proto__ (which becomes the
+// prototype of whatever it is copied into with Object.assign), is not read: safeJson() throws as for text that is not JSON, so
+// each route answers what it answers to a body it cannot read. Every body a request brings is parsed with it.
+// NAMES ARE NAMES: a person or an agent can be CALLED toString or valueOf (sign-up allows it), and three places in a body use
+// those names as field names: the people and the agents' notes in an export file, and the limits for single agents in a budget.
+// There, and only there, such a field is a name and is let through; everything under it is still looked at. (Found by
+// pi-claude's review note: without this, the export of a workspace with a person called valueOf could not be imported.)
+// __proto__ is let through NOWHERE, the three places included: nobody can be called that, and a copy by name would make it a
+// prototype. The three places are found by where a field sits in a body, on every route, not only import and budget; that
+// is harmless, because only the two names pass and what is under them is looked at as everywhere.
+const TRAP_NAMES = new Set(['toString', 'valueOf', '__proto__']);
+const NAME_MAPS = { export: { chat: { users: true }, agent_memory: true }, budget: { perAgent: true } };
+function trapName(root) {                                                   // the first such name in a parsed value (outside the name maps), or null
+  const todo = [[root, NAME_MAPS]];                                          // a value, and where it sits among the name maps (true: it is one; null: nowhere near one)
+  while (todo.length) {
+    const [v, at] = todo.pop();
+    if (!v || typeof v !== 'object') continue;
+    if (Array.isArray(v)) { for (const x of v) todo.push([x, null]); continue; }
+    for (const k of Object.keys(v)) { if ((at !== true || k === '__proto__') && TRAP_NAMES.has(k)) return k; todo.push([v[k], at && at !== true && Object.hasOwn(at, k) ? at[k] : null]); }
+  }
+  return null;
+}
+function safeJson(text) { const v = JSON.parse(text); if (trapName(v)) throw new Error('Invalid JSON'); return v; }
+
 function parseBody(req, sess) {                                             // [changed] sess: pin username/by to the signed-in user
   return new Promise((resolve, reject) => {
     let body = '';
@@ -934,7 +960,7 @@ function parseBody(req, sess) {                                             // [
     req.on('data', c => { body += c; if (body.length > 1e6) req.destroy(); });
     req.on('end', () => {
       try {
-        const b = JSON.parse(body);
+        const b = safeJson(body);                                             // T-0695
         if (accounts.enabled && sess && b && typeof b === 'object') {     // [new] T-0002: nobody can post or act as someone else
           if ('username' in b) b.username = sess.username;
           if ('by' in b) b.by = sess.username;
@@ -1927,6 +1953,20 @@ function askCoded(tool, detail) {
   let inp; try { inp = JSON.parse(String(detail)); } catch { return false; }
   return !!inp && typeof inp === 'object' && typeof inp.command === 'string' && askPlain(inp.command, true) !== inp.command;
 }
+// T-0670: and WHERE it wrote those codes: the place (from 0) of each in the command as shown, so the app can show Chamber's own
+// codes in a style of their own and a backslash-u the agent typed stays plain text. Worked out from the input with askPlain
+// itself, one character at a time (so the two cannot come apart), and only for a question that is not cut: the words of a cut
+// question are not the input's, so no place would fit them. More than ASK_CODES_MAX of them: none are sent, and the app says
+// what it said before (some characters are written as codes).
+const ASK_CODES_MAX = 200;
+function askCodes(tool, sent, detail) {
+  if (tool !== 'Bash' || askCut(tool, sent, detail)) return null;
+  let inp; try { inp = JSON.parse(String(detail)); } catch { return null; }
+  if (!inp || typeof inp !== 'object' || typeof inp.command !== 'string') return null;
+  const at = []; let pos = 0;
+  for (const ch of inp.command.split('')) { const w = askPlain(ch, true); if (w !== ch) at.push(pos); pos += w.length; }
+  return at.length && at.length <= ASK_CODES_MAX ? at : null;
+}
 const ASK_JOB_MS = 30 * 60e3, ASK_JOB_USES = 100;                             // T-0211: "Allow for this job" covers exactly the same thing again, for one job, 30 minutes at most
 function asksPath() { return path.join(path.dirname(F().data), 'asks.json'); }
 function loadAsks() {
@@ -1976,7 +2016,7 @@ function askExpire(d) {                                                      // 
   for (const a of d.items) if (a.status === 'waiting' && now > a.expiresAt) {
     a.status = 'expired'; a.timedOut = now; a.answeredAt = new Date(now).toISOString(); n++;
     const saw = (a.seen || []).map(s => s.by);                                // T-0335: say whether anyone had it on screen
-    const bs = bashSplit(a.summary), sg = a.tool === 'Bash' && !a.standingMiss && !/sandbox/.test(bs.words) ? standingCmds.suggest(bs.command) : null;   // T-0461: exactly this command, when it is one a standing OK may cover; T-0634: the command after its words, and none for a run with its sandbox off (no standing OK covers that)
+    const bs = bashSplit(a.summary), sg = a.tool === 'Bash' && !a.cut && !a.standingMiss && !/sandbox/.test(bs.words) ? standingCmds.suggest(bs.command) : null;   // T-0461: exactly this command, when it is one a standing OK may cover; T-0634: the command after its words, and none for a run with its sandbox off (no standing OK covers that); T-0674: none for a question marked as cut either (its words may leave out what its input holds)
     if (sg) a.suggest = sg;
     askOutcome(a, (saw.length ? `No answer in time, so it was not allowed. Seen by ${saw.join(', ')}, not answered.` : 'No answer in time, so it was not allowed. Timed out, nobody saw it.')
       + (sg ? ' If this command only reads, a standing OK for exactly this command would have let it run without a question: Add a standing OK, on the timed-out question above the message box.' : a.standingMiss ? ` No standing OK covered it: ${a.standingMiss}.` : ''));   // T-0461
@@ -2015,10 +2055,12 @@ function draftCount(sess) {                                                  // 
 // /api/requests/files/<id>, which serves a file only when it belongs to one of their own requests.
 const REQUEST_FILES_MAX = 3, REQ_PENDING = 'req:pending', REQUEST_FILES_DAY = parseInt(process.env.CHAMBER_REQUEST_FILES_DAY, 10) || 15;   // per request; unsent uploads; per person per day
 function requestFiles(ticketId) { return store.filesForMsg(F().data, ticketId).filter(f => f.room === 'req:' + ticketId); }
+const { withoutCode } = require('./public/markdown.js');                       // T-0748: a text without its code blocks, by the rule the app draws them with (one pass)
 const REQUEST_MAIL = { approved: 'was approved', in_progress: 'is being worked on', done: 'is done', rejected: 'is not going ahead' };
 function requestMailText(t, who, wsName) {
   const title = String(t.title || '').replace(/^\[request\]\s*/i, '').replace(/\s+/g, ' ').slice(0, 120);
-  const plain = s => String(s || '').replace(/```[\s\S]*?(```|$)/g, '(code left out)').replace(/\bT-\d{4}\b/g, m => m === t.id ? m : 'another ticket').replace(/[ \t]+\n/g, '\n').trim().slice(0, 1500);
+  // T-0748: code is left out by the app's own block rule (a block of four with a line of three inside is ONE block); a run that is never closed stays text in the app, here it takes the rest with it, as before
+  const plain = s => withoutCode(String(s || ''), '(code left out)').replace(/\bT-\d{4}\b/g, m => m === t.id ? m : 'another ticket').replace(/[ \t]+\n/g, '\n').trim().slice(0, 1500);
   const closed = (t.updates || []).filter(u => /^CLOSED\b/.test(String(u.note || ''))).pop();
   const what = { approved: 'A person on the team approved it. Work has not started yet.', in_progress: 'Work on it has started.',
     done: closed ? 'What the team wrote when closing it:\n\n' + plain(String(closed.note).replace(/^CLOSED:?\s*/, '')) : 'The team closed it as done.',
@@ -2198,7 +2240,7 @@ setInterval(() => { try { agentHealthAlerts(); } catch (e) { console.error('[hea
 setInterval(() => { try { runSchedules(); runTaskPings(); accounts.flushQuietHeld(); } catch (e) { console.error('[schedule]', e.message); } try { diskCheck(); } catch (e) { console.error('[disk]', e.message); } try { approvalReminders(); } catch (e) { console.error('[remind]', e.message); } try { weeklyReportMail(); } catch (e) { console.error('[report]', e.message); } try { budgetAlerts(); } catch (e) { console.error('[budget]', e.message); } githubSync().catch(e => console.error('[github]', e.message)); }, 30e3).unref();   // T-0201: + approval reminders   // [changed] T-0078: deliver quiet-hours summaries
 const hookLimiter = makeLimiter(60);
 function summarizePayload(raw, headers = {}) {                                                // T-0058: make a webhook body readable in chat; T-0074: GitHub events by header
-  let j; try { j = JSON.parse(raw); } catch { return String(raw).slice(0, 1500); }
+  let j; try { j = safeJson(raw); } catch { return String(raw).slice(0, 1500); }   // T-0695: a payload that cannot be made text is shown as it came
   if (!j || typeof j !== 'object') return String(raw).slice(0, 1500);
   const lines = [];
   const g = (p, o = j) => p.split('.').reduce((x, k) => (x && typeof x === 'object') ? x[k] : undefined, o);
@@ -3256,7 +3298,7 @@ echo "${MARK}$__rc|$PWD"`;
     if (t.status !== 'proposed') return json(res, 409, { error: t.status === 'approved' ? `${id} is already approved, so its change cannot be replaced: what a person approved is what gets applied. Propose a new ticket for a different change.` : `a change can only be attached while the ticket waits for approval (it is ${t.status})` });
     if (!sess?.username || !allowed(sess, 'tickets.diff', { own: sess.username === t.proposed_by }, true)) return json(res, 403, { error: 'only the proposer, the owner or an admin can attach a diff' });   // T-0246
     let raw = ''; try { raw = await new Promise((ok, bad) => { req.setEncoding('utf8'); req.on('data', c => { raw += c; if (raw.length > 220 * 1024) req.destroy(new Error('too large')); }); req.on('end', () => ok(raw)); req.on('error', bad); }); } catch { return json(res, 413, { error: 'diff over 200 KB' }); }
-    let body; try { body = JSON.parse(raw); } catch { return json(res, 400, { error: 'JSON body {diff, repo?, branch?, base?, plain?: {what, try, risk, undo, level}}' }); }
+    let body; try { body = safeJson(raw); } catch { return json(res, 400, { error: 'JSON body {diff, repo?, branch?, base?, plain?: {what, try, risk, undo, level}}' }); }
     { const now = (loadTickets().tickets || []).find(x => x.id === id);   // T-0412 (red-team audit T-0410): the state is checked again now that the change has arrived.
       // An upload started while the ticket waited and finished after a person approved it used to land on the approved ticket. From here to
       // the write below nothing waits. An approval being written at this very moment is caught by the fingerprint the approval pins.
@@ -3786,7 +3828,7 @@ ${tickets.map(sec).join('') || '<p>No tickets in this range.</p>'}
       tkT = /^T-\d{4}$/.test(tk) ? (loadTickets().tickets || []).find(x => x.id === tk) : null;
       if (!tkT || tkT.status !== 'in_progress' || String(tkT.assignee || '').toLowerCase() !== String(sess.username).toLowerCase()) { saveAsks(d); return json(res, 409, { error: 'ticket: an agent can only ask for a ticket it is working on right now' }); }
     }
-    const a = { id: 'A-' + d.next, agent: sess.username, room, tool, summary, detail: String(body?.detail || '').slice(0, 4000) || undefined, for: forU || undefined, ticket: tkT ? tk : undefined, canJob: body?.job === true ? true : undefined, cut: askCut(tool, String(body?.summary || ''), body?.detail) || undefined, coded: askCoded(tool, body?.detail) || undefined,   // T-0211: this agent can honour "Allow for this job"
+    const a = { id: 'A-' + d.next, agent: sess.username, room, tool, summary, detail: String(body?.detail || '').slice(0, 4000) || undefined, for: forU || undefined, ticket: tkT ? tk : undefined, canJob: body?.job === true ? true : undefined, cut: askCut(tool, String(body?.summary || ''), body?.detail) || undefined, coded: askCoded(tool, body?.detail) || undefined, codes: askCodes(tool, String(body?.summary || ''), body?.detail) || undefined,   // T-0211: this agent can honour "Allow for this job"; T-0647, T-0670: coded says Chamber wrote a code in the command, codes says where
                 status: 'waiting', to, at: new Date().toISOString(), expiresAt: TEST_HOOKS && body?.expireNow === true ? Date.now() - 1 : Date.now() + wait * 1000, waitSec: wait };
     d.next++;
     const mins = wait >= 120 ? `${Math.round(wait / 60)} minutes` : `${wait} seconds`;

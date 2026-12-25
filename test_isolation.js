@@ -805,15 +805,17 @@ function markPaid(...emails) {                                   // simulate a p
       const su = await call('POST', '/account/totp/setup', { token: A.token, body: { password: 'password-for-tests' } });
       check('setup returns a base32 secret and an otpauth link, nothing enabled yet', su.status === 200 && /^[A-Z2-7]{32}$/.test(su.json.secret) && su.json.otpauth.startsWith('otpauth://totp/Chamber') && (await call('GET', '/account/totp', { token: A.token })).json.enabled === false);
       check('a wrong code does not enable it', (await call('POST', '/account/totp/confirm', { token: A.token, body: { code: '000000' } })).status === 401);
-      const cf = await call('POST', '/account/totp/confirm', { token: A.token, body: { code: code(su.json.secret) } });
-      check('the right code enables 2FA and hands out 8 one-time recovery codes', cf.status === 200 && cf.json.recoveryCodes?.length === 8 && (await call('GET', '/account/me', { token: A.token })).json.totp === true, cf.text);
+      // T-0753: a code works once and none older than the last one taken, so this block takes the steps in rising order, as an authenticator does:
+      // the step before to switch two-step on (once more, should the 30-second step end between making the code and the check), then the step now.
+      const confirmOld = () => call('POST', '/account/totp/confirm', { token: A.token, body: { code: code(su.json.secret, -1) } }); let cf = await confirmOld(); if (cf.status === 401) cf = await confirmOld();
+      check('the right code (one step old is fine) enables 2FA and hands out 8 one-time recovery codes', cf.status === 200 && cf.json.recoveryCodes?.length === 8 && (await call('GET', '/account/me', { token: A.token })).json.totp === true, cf.text);
       const l1 = await call('POST', '/account/login', { body: { email: 'alice@test.invalid', password: 'password-for-tests' } });
       check('password alone now yields a challenge, not a session', l1.status === 200 && l1.json.mfa === true && !l1.json.token && !!l1.json.mfaToken);
       check('a wrong second factor is refused', (await call('POST', '/account/login/totp', { body: { mfaToken: l1.json.mfaToken, code: '123456' } })).status === 401);
-      const r2 = await fetch(BASE + '/account/login/totp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mfaToken: l1.json.mfaToken, code: code(su.json.secret, -1), remember: true }) });
+      const r2 = await fetch(BASE + '/account/login/totp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mfaToken: l1.json.mfaToken, code: code(su.json.secret), remember: true }) });
       const j2 = await r2.json(); const setc = r2.headers.getSetCookie ? r2.headers.getSetCookie() : [r2.headers.get('set-cookie')];
       const mfaCookie = (setc.find(c => c && c.startsWith('chamber_mfa=')) || '').split(';')[0];
-      check('a valid code (one step old is fine) signs in and remembers the device', r2.status === 200 && !!j2.token && mfaCookie.length > 20 && setc.some(c => c && c.startsWith('chamber_session=')), JSON.stringify(setc).slice(0, 200));
+      check('a valid code signs in and remembers the device', r2.status === 200 && !!j2.token && mfaCookie.length > 20 && setc.some(c => c && c.startsWith('chamber_session=')), JSON.stringify(setc).slice(0, 200));
       check('the challenge token is single-use', (await call('POST', '/account/login/totp', { body: { mfaToken: l1.json.mfaToken, code: code(su.json.secret) } })).status === 400);
       const l3 = await fetch(BASE + '/account/login', { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: mfaCookie }, body: JSON.stringify({ email: 'alice@test.invalid', password: 'password-for-tests' }) });
       const j3 = await l3.json();
@@ -832,7 +834,7 @@ function markPaid(...emails) {                                   // simulate a p
         const out = execFileSync(process.execPath, [path.join(APP, 'accounts.js'), '2fa-off', 'alice@test.invalid'], { encoding: 'utf8', env: { ...process.env, CHAMBER_ACCOUNTS_FILE: path.join(TMP, 'accounts.json') } });
         check('chamber-admin 2fa-off clears TOTP, recovery codes and remembered devices (T-0052)', /two-factor removed for alice/.test(out) && (await call('GET', '/account/totp', { token: A.token })).json.enabled === false, out.trim());
         const su3 = (await call('POST', '/account/totp/setup', { token: A.token, body: { password: 'password-for-tests' } })).json; await call('POST', '/account/totp/confirm', { token: A.token, body: { code: code(su3.secret) } }); su.json.secret = su3.secret; }
-      check('turning 2FA off needs the password and a code', (await call('POST', '/account/totp/disable', { token: A.token, body: { password: 'password-for-tests', code: '000000' } })).status === 401 && (await call('POST', '/account/totp/disable', { token: A.token, body: { password: 'password-for-tests', code: code(su.json.secret) } })).status === 200 && (await call('GET', '/account/totp', { token: A.token })).json.enabled === false);
+      check('turning 2FA off needs the password and a code', (await call('POST', '/account/totp/disable', { token: A.token, body: { password: 'password-for-tests', code: '000000' } })).status === 401 && (await call('POST', '/account/totp/disable', { token: A.token, body: { password: 'password-for-tests', code: code(su.json.secret, 1) } })).status === 200 && (await call('GET', '/account/totp', { token: A.token })).json.enabled === false);   // T-0753: the step after the one that switched it on
     }
     console.log('accessibility markup (T-0039)');
     { const app = await (await fetch(BASE + '/app', { headers: { Authorization: `Bearer ${A.token}` } })).text();
@@ -1170,6 +1172,322 @@ function markPaid(...emails) {                                   // simulate a p
       check('T-0443: once the server has an admin (node accounts.js promote), the admin may run commands on the server and the first account no longer may',
         pr443.status === 0 && c443c === 200 && c443d === 403, JSON.stringify([pr443.status, (pr443.stderr || '').slice(0, 120), c443c, c443d]));
       srv3.kill(); await new Promise(r => setTimeout(r, 500)); fs.rmSync(dir3, { recursive: true, force: true });
+      // T-0703: while a workspace is locked, a person's security settings wait (423); "it is me", unlock, sign-out work and leave no line
+      {
+        const { webcrypto: wcL } = require('crypto');
+        const portL = await freePort(), BL = `http://127.0.0.1:${portL}`, dirL = fs.mkdtempSync(path.join(os.tmpdir(), 'chamber-t0703-')), accL = path.join(dirL, 'accounts.json'), PWL = 'password-for-tests', PASSL = 'the passphrase of t0703';
+        const envL = { ...process.env, CHAMBER_ACCOUNTS: '1', CHAMBER_SELF_HOSTED: '1', CHAMBER_OWNER_LOCK: '1', CHAMBER_TEST_HOOKS: '1', CHAMBER_LOGIN_PER_MINUTE: '1000', CHAMBER_PUBLIC_URL: BL, CHAMBER_PORT: String(portL), CHAMBER_HOST: '127.0.0.1', CHAMBER_DATA: path.join(dirL, 'chamber.json'), CHAMBER_REVIEWS: path.join(dirL, 'reviews.json'), CHAMBER_TICKETS_FILE: path.join(dirL, 'tickets.json'), CHAMBER_TICKETS_CLI: path.join(APP, 'tickets-cli.js') };
+        let srvL, logL = ''; const dL = (...a) => JSON.stringify(a);
+        const upL = async () => { srvL = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(APP, 'server.js')], { env: envL, stdio: ['ignore', 'pipe', 'pipe'] }); srvL.stdout.on('data', d => logL += d); srvL.stderr.on('data', d => logL += d);
+          for (let i = 0; i < 60; i++) { try { if ((await fetch(BL + '/api/health')).status === 200) return; } catch {} await new Promise(r => setTimeout(r, 100)); } };
+        const downL = async () => { srvL.kill(); await new Promise(r => setTimeout(r, 500)); };
+        const cL = async (method, p, tok, body) => { const r = await fetch(BL + p, { method, signal: AbortSignal.timeout(15000), headers: { 'Content-Type': 'application/json', ...(tok ? { Authorization: `Bearer ${tok}` } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) }); let j = {}; try { j = (await r.json()) || {}; } catch {} return { status: r.status, json: j }; };
+        const suL = async (name, extra) => { const j = (await cL('POST', '/account/signup', null, { email: name + '@test.invalid', username: name, password: PWL, ...extra })).json, l = (logL.match(new RegExp(`\\[accounts\\] verify link for ${name}: (\\S+)`)) || [])[1]; if (l) await fetch(l, { redirect: 'manual' }); return j; };
+        const acctL = name => JSON.parse(fs.readFileSync(accL, 'utf8')).accounts[name + '@test.invalid'] || {};
+        const sessL = tok => { try { return (JSON.parse(fs.readFileSync(path.join(dirL, 'sessions.json'), 'utf8')).find(([t]) => t === tok) || [])[1] || {}; } catch { return {}; } };
+        const recL = async tok => ((await cL('GET', '/account/workspace/audit', tok)).json.audit || []).map(e => `${e.actor} ${e.action}`);
+        const B32L = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567', SECL = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';   // a made-up two-factor secret for the two planted accounts
+        const codeL = () => { let bits = 0, val = 0; const out = []; for (const ch of SECL) { val = (val << 5) | B32L.indexOf(ch); bits += 5; if (bits >= 8) { out.push((val >>> (bits - 8)) & 255); bits -= 8; } }
+          const msg = Buffer.alloc(8); msg.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000))); const h = require('crypto').createHmac('sha1', Buffer.from(out)).update(msg).digest(), o = h[19] & 15; return String((h.readUInt32BE(o) & 0x7fffffff) % 1e6).padStart(6, '0'); };
+        // a software passkey for out703 (the site name of a loopback copy is 'localhost')
+        const cryL = require('crypto'), kpP = cryL.generateKeyPairSync('ec', { namedCurve: 'P-256' }), otherP = cryL.generateKeyPairSync('ec', { namedCurve: 'P-256' }), CREDL = 'dDA3MDMtb3V0LWtleQ'; let ctrP = 0;
+        const useL = async (P, purpose, key = kpP.privateKey) => { const opt = (await cL('POST', '/account/passkeys/options', P.token, { kind: 'get' })).json.publicKey || {}, n = Buffer.alloc(4); n.writeUInt32BE(++ctrP);
+          const ad = Buffer.concat([cryL.createHash('sha256').update('localhost').digest(), Buffer.from([0x05]), n]), cd = Buffer.from(JSON.stringify({ type: 'webauthn.get', challenge: opt.challenge, origin: BL }));
+          return cL('POST', '/account/passkeys/use', P.token, { purpose, id: CREDL, clientDataJSON: cd.toString('base64url'), authenticatorData: ad.toString('base64url'), signature: cryL.sign('sha256', Buffer.concat([ad, cryL.createHash('sha256').update(cd).digest()]), key).toString('base64url') }); };
+        const b64L = b => Buffer.from(b).toString('base64'), kekL = async (secret, salt, iter) => wcL.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iter }, await wcL.subtle.importKey('raw', new TextEncoder().encode(secret), 'PBKDF2', false, ['deriveKey']), { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+        const wrapL = async (secret, pkcs8) => { const salt = wcL.getRandomValues(new Uint8Array(16)), iv = wcL.getRandomValues(new Uint8Array(12)); return { wrapped: b64L(await wcL.subtle.encrypt({ name: 'AES-GCM', iv }, await kekL(secret, salt, 100000), pkcs8)), salt: b64L(salt), iv: b64L(iv), iter: 100000 }; };
+        try {
+        await upL();
+        const O = await suL('own703'), codeI = String((await cL('GET', '/account/workspace', O.token)).json.inviteUrl || '').split('/join/')[1];
+        const S = await suL('set703', { join: codeI }), T = await suL('two703', { join: codeI }), K = await suL('key703', { join: codeI }), U = await suL('out703', { join: codeI });
+        const login = async name => (await cL('POST', '/account/login', null, { email: name + '@test.invalid', password: PWL })).json, U2 = await login('out703'), U3 = await login('out703');
+        // the owner's key, the lock on (sealed, still open); one setting and one "it is me" while open
+        const kp = await wcL.subtle.generateKey({ name: 'RSA-OAEP', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['encrypt', 'decrypt']), pkcs8 = await wcL.subtle.exportKey('pkcs8', kp.privateKey);
+        const keyL = await cL('POST', '/account/workspace/ownerkey', O.token, { pub: b64L(await wcL.subtle.exportKey('spki', kp.publicKey)), ...(await wrapL(PASSL, pkcs8)), rec: await wrapL('RECOVERY', pkcs8), password: PWL });
+        const onL = await cL('POST', '/account/workspace/lock', O.token, { on: true }); let stL = {};
+        for (let i = 0; i < 100; i++) { stL = (await cL('GET', '/account/workspace/lock', O.token)).json || {}; if (stL.state === 'on') break; await new Promise(r => setTimeout(r, 100)); }
+        const open1 = await cL('POST', '/account/session-policy', S.token, { days: 7, remember: true }), open2 = await cL('POST', '/account/recheck', U.token, { password: PWL }), recOpen = await recL(O.token);
+        // locked by hand; server down: two703 gets a waiting two-factor setup, key703 two-factor and a passkey, out703 a passkey and a held drive
+        const closeL = await cL('POST', '/account/workspace/lock/close', O.token, {});
+        await downL(); { const st = JSON.parse(fs.readFileSync(accL, 'utf8')); Object.assign(st.accounts['two703@test.invalid'] || {}, { totpPending: { secret: SECL, at: Date.now() } });
+          Object.assign(st.accounts['key703@test.invalid'] || {}, { totp: { secret: SECL, enabledAt: Date.now() }, totpRecovery: [], mfaDevices: [], passkeys: [{ id: 'dDA3MDMtdGVzdC1rZXk', alg: -7, jwk: { kty: 'EC', crv: 'P-256', x: 'AA', y: 'AA' }, counter: 0, name: 'Test key', at: Date.now() }] });
+          { const at = Date.now() - 60e3, sid = require('crypto').createHash('sha256').update(String(U.token)).digest('hex').slice(0, 16); Object.assign(st.accounts['out703@test.invalid'] || {}, { passkeys: [{ id: CREDL, alg: -7, jwk: kpP.publicKey.export({ format: 'jwk' }), counter: 0, name: 'Phone', at: Date.now() }], driving: { since: at, device: 'Test phone', told: [], locked: { at, device: 'Test phone', sid, until: at + 3 * 3600e3 } } }); }
+          fs.writeFileSync(accL, JSON.stringify(st)); } await upL();
+        const lockedL = (await cL('GET', '/account/workspace/lock', O.token)).json || {}, dataL = await cL('GET', '/api/messages?room=general', S.token);
+        check('T-0703 L1: setup: open, a changed setting and an "it is me" each get a record line; then the owner locks it: 423 for its data',
+          keyL.status === 200 && onL.status === 200 && stL.state === 'on' && open1.status === 200 && open2.status === 200 && recOpen.includes('set703 session-policy') && recOpen.includes('out703 recheck') && closeL.status === 200 && lockedL.open === false && dataL.status === 423,
+          JSON.stringify([keyL.status, onL.status, stL.state, open1.status, open2.status, recOpen.slice(0, 6), closeL.status, lockedL.open, dataL.status]));
+        // one harmless save (an alert level) follows each try, so a change left in memory would show
+        await cL('POST', '/account/notify', U.token, { room: 'general', level: 'all' });   // one save first, so the file is as this server writes it
+        const keepL = name => { const a = { ...acctL(name) }; delete a.notify; return JSON.stringify(a); }, before = Object.fromEntries(['set703', 'two703', 'key703', 'out703'].map(n => [n, keepL(n)])); let nL = 0;
+        const waits = async (name, P, pth, body) => { const b = keepL(name), r = await cL('POST', pth, P.token, body), sv = await cL('POST', '/account/notify', P.token, { room: 'general', level: ['muted', 'all'][nL++ % 2] }); return { status: r.status, locked: r.json.locked === true, same: keepL(name) === b, saved: sv.status }; };
+        const okW = w => w.status === 423 && w.locked && w.same && w.saved === 200;
+        for (const [id, words, name, P, pth, body] of [
+          ['W1', 'how long sign-ins last', 'set703', S, '/account/session-policy', { days: 1, remember: true }],
+          ['W2', 'how often the password is asked again', 'set703', S, '/account/recheck-settings', { min: 5 }],
+          ['W3', 'the screen lock', 'set703', S, '/account/screen-lock', { idle: 5, reopen: true }],
+          ['W4', 'starting a two-factor setup', 'set703', S, '/account/totp/setup', { password: PWL }],
+          ['W5', 'the first step of adding a passkey', 'set703', S, '/account/passkeys/options', { kind: 'create', password: PWL }],
+          ['W6', 'adding a passkey', 'set703', S, '/account/passkeys/add', { name: 'x', clientDataJSON: 'e30', attestationObject: 'oA' }],
+          ['W7', 'switching two-factor on with the right code', 'two703', T, '/account/totp/confirm', { code: codeL() }],
+          ['W8', 'switching two-factor off with the password and the right code', 'key703', K, '/account/totp/disable', { password: PWL, code: codeL() }],
+          ['W9', 'asking for the passkey at sign-in', 'key703', K, '/account/passkey-login', { on: true }],
+          ['W10', 'removing a passkey', 'key703', K, '/account/passkeys/remove', { id: 'dDA3MDMtdGVzdC1rZXk' }],
+        ]) { const w = await waits(name, P, pth, body); check(`T-0703 ${id}: while locked, ${words} waits: 423, the account unchanged`, okW(w), JSON.stringify(w)); }
+        // what must always work
+        const c0 = sessL(U.token).checkedAt; await new Promise(r => setTimeout(r, 30)); const reOk = await cL('POST', '/account/recheck', U.token, { password: PWL }), c1 = sessL(U.token).checkedAt;
+        check('T-0703 A1: while locked, "it is me" with the right password: 200, the sign-in\'s last check moved', reOk.status === 200 && reOk.json.ok === true && c1 > c0, dL(reOk, c1 > c0));
+        const reBad = await cL('POST', '/account/recheck', U.token, { password: 'not-the-password' });
+        check('T-0703 A2: while locked, "it is me" with a wrong password: 403, not "locked"', reBad.status === 403 && !reBad.json.locked, dL(reBad));
+        const scr = await cL('POST', '/account/lock', U.token, { reason: 'manual' }), unBad = await cL('POST', '/account/unlock', U.token, { password: 'not-the-password' });
+        check('T-0703 A3: while locked, unlocking one\'s screen with a wrong password: 403, not "locked"', scr.status === 200 && unBad.status === 403 && !unBad.json.locked, dL(scr.status, unBad));
+        const heldL = !!acctL('out703').driving?.locked, unOk = await cL('POST', '/account/unlock', U.token, { password: PWL }), drv = acctL('out703').driving || null;
+        check('T-0703 A4: while locked, unlocking one\'s screen with the right password: 200, unlocked, and the drive started on the locked phone is confirmed',
+          heldL && unOk.status === 200 && unOk.json.unlocked === true && !!drv && !drv.locked, dL(heldL, unOk, drv));
+        const pkBad = await useL(U, 'recheck', otherP.privateKey);
+        check('T-0703 A7: while locked, a passkey answer signed by another key: 403 "did not work", not "locked"', pkBad.status === 403 && !pkBad.json.locked && /passkey did not work/.test(pkBad.json.error || ''), dL(pkBad));
+        const p0 = sessL(U.token).checkedAt; await new Promise(r => setTimeout(r, 30)); const pkOk = await useL(U, 'recheck'), p1 = sessL(U.token).checkedAt;
+        check('T-0703 A8: while locked, "it is me" by passkey: 200, the sign-in\'s last check moved', pkOk.status === 200 && pkOk.json.purpose === 'recheck' && p1 > p0, dL(pkOk, p1 > p0));
+        const scr2 = await cL('POST', '/account/lock', U.token, { reason: 'manual' }), wasLocked = !!sessL(U.token).lock, pkUn = await useL(U, 'unlock');
+        check('T-0703 A9: while locked, unlocking one\'s screen by passkey: 200, the screen open', scr2.status === 200 && wasLocked && pkUn.status === 200 && pkUn.json.purpose === 'unlock' && !sessL(U.token).lock, dL(scr2.status, wasLocked, pkUn, sessL(U.token).lock));
+        const list = (await cL('GET', '/account/sessions', U.token)).json.sessions || [], sid3 = require('crypto').createHash('sha256').update(U3.token).digest('hex').slice(0, 16), hit = list.find(x => x.id === sid3) || list.filter(x => !x.current)[0] || {};
+        const rev = await cL('POST', '/account/sessions/revoke', U.token, { id: hit.id }), left = (await Promise.all([U2, U3].map(async P => (await cL('GET', '/account/me', P.token)).status))).filter(s => s === 200).length;
+        check('T-0703 A5: while locked, signing out one device: 200, that sign-in over', rev.status === 200 && rev.json.ok === true && left === 1, dL(rev, left));
+        const outAll = await cL('POST', '/account/logout-all', U.token, {}), left2 = (await Promise.all([U2, U3].map(async P => (await cL('GET', '/account/me', P.token)).status))).filter(s => s === 200).length;
+        check('T-0703 A6: while locked, signing out everywhere else: 200, the other sign-in over', outAll.status === 200 && outAll.json.signedOut === 1 && left2 === 0 && (await cL('GET', '/account/me', U.token)).status === 200, dL(outAll, left2));
+        // the limit on guesses holds while locked: a right password (clears the count), ten wrong, then the right one is paused
+        const guess = async (tok, pth) => { const first = (await cL('POST', pth, tok, { password: PWL })).status, st = []; for (let i = 0; i < 10; i++) st.push((await cL('POST', pth, tok, { password: 'wrong-guess-' + i })).status); const right = await cL('POST', pth, tok, { password: PWL }); return { first, st, right }; };
+        const g1 = await guess(U.token, '/account/recheck'), g2 = await guess(K.token, '/account/unlock'), okG = g => g.first === 200 && g.st.every(s => s === 403) && g.right.status === 429 && /^Too many wrong passwords/.test(g.right.json.error);
+        check('T-0703 A10: while locked, ten wrong passwords to "it is me": 403 each, then the right one is paused (429)', okG(g1), dL(g1));
+        check('T-0703 A11: while locked, ten wrong passwords to the screen unlock: 403 each, then the right one is paused (429)', okG(g2), dL(g2));
+        // the owner opens it, as the page does
+        const keys = (await cL('GET', '/account/workspace/ownerkey', O.token)).json.keys || [], lk = (await cL('GET', '/account/workspace/lock', O.token)).json || {}, k = keys.find(x => x.id === lk.key) || {};
+        const pk = await wcL.subtle.decrypt({ name: 'AES-GCM', iv: Buffer.from(k.iv || '', 'base64') }, await kekL(PASSL, Buffer.from(k.salt || '', 'base64'), k.iter || 1), Buffer.from(k.wrapped || '', 'base64'));
+        const priv = await wcL.subtle.importKey('pkcs8', pk, { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['decrypt']);
+        const openL = await cL('POST', '/account/workspace/lock/unlock', O.token, { key: Buffer.from(await wcL.subtle.decrypt({ name: 'RSA-OAEP' }, priv, Buffer.from(lk.wrapped, 'base64'))).toString('hex') });
+        const recAfter = await recL(O.token), vf = (await cL('GET', '/account/workspace/audit/verify', O.token)).json || {}, people = ['set703', 'two703', 'key703', 'out703'];
+        const lines = recAfter.filter(l => people.includes(l.split(' ')[0])).filter(l => !/ (login|member-join)$/.test(l)).sort(), unchanged = ['set703', 'two703', 'key703'].filter(n => keepL(n) === before[n]);
+        check('T-0703 R1: after the owner opens it: the three accounts are as before, the record has no line from the locked time, the record check passes',
+          openL.status === 200 && unchanged.length === 3 && JSON.stringify(lines) === JSON.stringify(['out703 recheck', 'set703 session-policy']) && vf.ok === true, dL(openL.status, unchanged, lines, vf.ok));
+        const again = await cL('POST', '/account/screen-lock', S.token, { idle: 5, reopen: true }), recLast = await recL(O.token);
+        check('T-0703 R2: once open, the setting that waited can be changed and is recorded', again.status === 200 && acctL('set703').screenLock?.idle === 5 && recLast.includes('set703 screen-lock-settings'), dL(again, recLast.slice(0, 3)));
+        // read from the code: no pause after a settings route's lock check, so a lock cannot land before the save
+        const afterWait = fs.readFileSync(path.join(APP, 'accounts.js'), 'utf8').split('settingsWait();').slice(1).map(t => t.slice(0, t.indexOf('\n  }\n')));
+        check('T-0703 S1: in the code, none of the ten settings routes has a pause (await) after its lock check', afterWait.length === 10 && afterWait.every(t => t.length > 0 && !/\bawait\b/.test(t)), dL(afterWait.map(t => [t.length, /\bawait\b/.test(t)])));
+        // T-0720 (with T-0718's words in Help): a changed password, a password set by the emailed link, a changed email address and a person deleting their own
+        // account each leave one line (who, what, when; no value) in the record of the workspaces the account is in. While one is locked the line is noted
+        // in the accounts file and written when its owner opens it, with the time it happened and without the owner's address.
+        const rec720 = async () => ((await cL('GET', '/account/workspace/audit', O.token)).json.audit || []);
+        const ws720 = () => Object.values(JSON.parse(fs.readFileSync(accL, 'utf8')).workspaces).find(w => w.owner === 'own703@test.invalid') || {};
+        const more720 = e => Object.keys(e || { none: 1 }).filter(k => !['ts', 'actor', 'kind', 'action', 'rid', 'ip', 'n', 'prev', 'h'].includes(k)).sort().join();
+        const of720 = (l, who, what) => l.filter(e => e.actor === who && e.action === what), names720 = l => l.map(e => `${e.actor} ${e.action}`).join();
+        const PW2 = PWL + '-two', PW3 = PWL + '-three', PW4 = PWL + '-four', PW5 = PWL + '-five';
+        const pwO = await cL('POST', '/account/password', S.token, { current: PWL, password: PW2 }), emO = await cL('POST', '/account/email', T.token, { email: 'two703b@test.invalid', password: PWL });
+        const o1 = await rec720(), oPw = of720(o1, 'set703', 'password-change'), oEm = of720(o1, 'two703', 'email-change');
+        check('T-0720 O1: open: a changed password and a changed email address each get one line in the record with who, when, the address and the request it came from, and no value',
+          pwO.status === 200 && emO.status === 200 && oPw.length === 1 && oEm.length === 1 && more720(oPw[0]) === '' && more720(oEm[0]) === '' && !!oPw[0].ip && !!oPw[0].rid && !!oEm[0].ip && !JSON.stringify(o1).includes('two703b') && ws720().recLater === undefined,
+          dL(pwO.status, emO.status, oPw.length, oEm.length, more720(oPw[0]), more720(oEm[0]), !!(oPw[0] || {}).ip, !!(oPw[0] || {}).rid, ws720().recLater));
+        // locked by hand; server down: 96 notes with made-up names are there already (so the four below fill the 100) and set703 has a reset link waiting
+        const close2 = await cL('POST', '/account/workspace/lock/close', O.token, {}), t0 = Date.now();
+        await downL(); { const st = JSON.parse(fs.readFileSync(accL, 'utf8')), w = Object.values(st.workspaces).find(x => x.owner === 'own703@test.invalid');
+          w.recLater = Array.from({ length: 96 }, (_, i) => ({ at: t0 + i, actor: 'made-up-' + i, action: 'password-change' }));
+          (st.resets ||= {})[require('crypto').createHash('sha256').update('reset-set703').digest('hex')] = { email: 'set703@test.invalid', expires: Date.now() + 30 * 60e3 };
+          fs.writeFileSync(accL, JSON.stringify(st)); } await upL();
+        const pwK = await cL('POST', '/account/password', S.token, { current: PW2, password: PW3 });
+        const emK = await cL('POST', '/account/email', T.token, { email: 'two703c@test.invalid', password: PWL });
+        const rsK = await cL('POST', '/account/reset', null, { token: 'reset-set703', password: PW4 });                // ends set703's sign-ins and starts a new one
+        const delK = await cL('POST', '/account/delete', T.token, { password: PWL, confirm: 'two703' });
+        const wK = ws720(), lastK = (wK.recLater || []).slice(-4), lockK = (await cL('GET', '/account/workspace/lock', O.token)).json || {}, t1 = Date.now();
+        check('T-0720 K1: while locked, a changed password, a changed address, a password set by the emailed link and a deleted account all work, and each is noted in the accounts file with who, what and when and nothing else',
+          close2.status === 200 && lockK.open === false && pwK.status === 200 && emK.status === 200 && rsK.status === 200 && !!rsK.json.token && delK.status === 200 && (wK.recLater || []).length === 100
+          && names720(lastK) === 'set703 password-change,two703 email-change,set703 password-reset,two703 account-delete-self' && lastK.every(e => Object.keys(e).sort().join() === 'action,actor,at' && e.at >= t0 + 96 && e.at <= t1)
+          && !JSON.stringify(wK.recLater).includes('two703c') && !JSON.stringify(wK.recLater).includes(PWL),
+          dL(close2.status, lockK.open, pwK.status, emK.status, rsK.status, !!rsK.json.token, delK.status, (wK.recLater || []).length, names720(lastK), lastK.map(e => Object.keys(e).sort().join())));
+        const pwX = await cL('POST', '/account/password', rsK.json.token, { current: PW4, password: PW5 }), wX = ws720(), sameX = of720(wX.recLater || [], 'set703', 'password-change');
+        check('T-0720 K2: while locked, the same person changing their password again adds no note: the first one gets a count and the last time',
+          pwX.status === 200 && (wX.recLater || []).length === 100 && sameX.length === 1 && sameX[0].times === 2 && sameX[0].at === (lastK[0] || {}).at && sameX[0].last >= sameX[0].at && wX.recLaterMore === undefined,
+          dL(pwX.status, (wX.recLater || []).length, sameX.length, (sameX[0] || {}).times, wX.recLaterMore));
+        const emX = await cL('POST', '/account/email', rsK.json.token, { email: 'set703b@test.invalid', password: PW5 }), wY = ws720();
+        check('T-0720 K3: at most 100 notes for one workspace: one more thing still works and is only counted', emX.status === 200 && (wY.recLater || []).length === 100 && wY.recLaterMore === 1 && of720(wY.recLater || [], 'set703', 'email-change').length === 0,
+          dL(emX.status, (wY.recLater || []).length, wY.recLaterMore));
+        // the owner opens it, with the key of before
+        const open720 = await cL('POST', '/account/workspace/lock/unlock', O.token, { key: Buffer.from(await wcL.subtle.decrypt({ name: 'RSA-OAEP' }, priv, Buffer.from(lk.wrapped, 'base64'))).toString('hex') });
+        const a2 = await rec720(), un2 = a2.find(e => e.action === 'unlocked') || {}, lat = a2.filter(e => e.later === true), real = lat.filter(e => e.at >= t0 + 96).reverse(), wO = ws720();
+        check('T-0720 R1: when the owner opens it, the unlock line says how many noted lines follow and how many could not be noted, and that many lines are written after it',
+          open720.status === 200 && un2.later === 100 && un2.notKept === 1 && !!un2.ip && lat.length === 100 && lat.every(e => e.n > un2.n), dL(open720.status, un2.later, un2.notKept, !!un2.ip, lat.length));
+        check('T-0720 R2: a line written later holds who, what and when it happened (a repeated thing: how often and the last time), and neither the address nor the request of the owner who opened the workspace',
+          lat.length === 100 && lat.every(e => e.ip === undefined && e.rid === undefined && e.kind === 'human' && ['at,later', 'at,last,later,times'].includes(more720(e))) && lat.filter(e => e.times !== undefined).length === 1, dL(lat.slice(0, 2)));
+        check('T-0720 R3: the four things of the locked time are in the record in the order they first happened, each with its time and the repeated one with its count; the notes are gone from the accounts file, the deleted account too, and the record check passes',
+          names720(real) === 'set703 password-change,two703 email-change,set703 password-reset,two703 account-delete-self' && (real[0] || {}).times === 2 && (real[0] || {}).last >= (real[0] || {}).at && real.slice(1).every(e => e.times === undefined)
+          && real.every((e, i) => e.at >= t0 + 96 && e.at <= t1 && e.ts >= t1 && (i === 0 || e.n > real[i - 1].n))
+          && wO.recLater === undefined && wO.recLaterMore === undefined && acctL('two703c').username === undefined && (await cL('GET', '/account/me', T.token)).status === 401 && ((await cL('GET', '/account/workspace/audit/verify', O.token)).json || {}).ok === true,
+          dL(names720(real), (real[0] || {}).times, wO.recLater, wO.recLaterMore, acctL('two703c').username));
+        const pwA = await cL('POST', '/account/password', rsK.json.token, { current: PW5, password: PWL }), newest = of720(await rec720(), 'set703', 'password-change')[0] || {};
+        check('T-0720 R4: once it is open again, a changed password is written at once, as before the lock', pwA.status === 200 && newest.later === undefined && !!newest.ip && newest.ts >= t1 && ws720().recLater === undefined, dL(pwA.status, more720(newest), !!newest.ip));
+        // T-0718, second half (the owner's yes of 24 Dec 2026): a wrong password at sign-in while the workspace is locked is COUNTED in the accounts file, one number for each
+        // person and nothing else, and written as one line for that person when the owner opens it. The counts are apart from the 100 notes above; at most 200 people have a number.
+        const bad718 = (id, pw = 'not-the-password-718') => cL('POST', '/account/login', null, { email: id, password: pw }), key718 = async () => Buffer.from(await wcL.subtle.decrypt({ name: 'RSA-OAEP' }, priv, Buffer.from(lk.wrapped, 'base64'))).toString('hex');
+        const mail718 = 'set703b@test.invalid';                                                   // set703's address since K3 above
+        const top718 = ((await rec720())[0] || {}).n || 0, opn718 = await bad718(mail718), now718 = (await rec720()).filter(e => e.n > top718);
+        check('T-0718 C1: open: a wrong password at sign-in is one line in the record at once, as before, and nothing is counted in the accounts file',
+          opn718.status === 401 && top718 > 0 && names720(now718) === 'set703 login-failed' && more720(now718[0]) === '' && ws720().recWrong === undefined && ws720().recWrongMore === undefined, dL(opn718.status, top718, names720(now718), more720(now718[0]), ws720().recWrong));
+        // locked by hand: three wrong passwords for set703 (by address, by name, another wrong one), then one for the owner, two for names with no account (one of them set703's address of before), and the right one
+        const close718 = await cL('POST', '/account/workspace/lock/close', O.token, {});
+        const kA = [await bad718(mail718), await bad718('set703'), await bad718(mail718, 'another-wrong-one-718'), await bad718('own703@test.invalid'), await bad718('nobody718@test.invalid'), await bad718('set703@test.invalid')];
+        const okA = await cL('POST', '/account/login', null, { email: mail718, password: PWL }), pwA2 = await cL('POST', '/account/password', rsK.json.token, { current: PWL, password: PW2 });
+        const wA = ws720(), fileA = fs.readFileSync(accL, 'utf8');
+        check('T-0718 C2: while locked, each wrong password at sign-in (by email address or by name) adds one to that person\'s number in the accounts file, a name with no account adds nothing, and the right password still signs in',
+          close718.status === 200 && kA.every(r => r.status === 401) && okA.status === 200 && JSON.stringify(wA.recWrong) === JSON.stringify([{ actor: 'set703', n: 3 }, { actor: 'own703', n: 1 }]) && wA.recWrongMore === undefined,
+          dL(close718.status, kA.map(r => r.status), okA.status, wA.recWrong, wA.recWrongMore));
+        check('T-0718 C3: a count is a name and a number and nothing else (no time, no address, nothing that was typed), and it is apart from the 100 notes: a changed password in the same time is noted there as before',
+          (wA.recWrong || []).length === 2 && wA.recWrong.every(e => Object.keys(e).sort().join() === 'actor,n') && !fileA.includes('not-the-password-718') && !fileA.includes('another-wrong-one-718')
+          && pwA2.status === 200 && names720(wA.recLater || []) === 'set703 password-change', dL((wA.recWrong || []).map(e => Object.keys(e).sort().join()), fileA.includes('not-the-password-718'), pwA2.status, names720(wA.recLater || [])));
+        const open718 = await cL('POST', '/account/workspace/lock/unlock', O.token, { key: await key718() });
+        const a718 = await rec720(), un718 = a718.find(e => e.action === 'unlocked') || {}, lat718 = a718.filter(e => e.later === true && e.n > un718.n).reverse(), cnt718 = lat718.filter(e => e.action === 'login-failed'), wB = ws720();
+        check('T-0718 R1: when the owner opens it, the noted thing comes first, then one line for each person with their number, in the order of the names; the unlock line counts all three',
+          open718.status === 200 && un718.later === 3 && un718.notKept === undefined && names720(lat718) === 'set703 password-change,own703 login-failed,set703 login-failed' && (lat718[1] || {}).times === 1 && (lat718[2] || {}).times === 3
+          && lat718.every((e, i) => i === 0 || e.n > lat718[i - 1].n), dL(open718.status, un718.later, un718.notKept, names720(lat718), lat718.map(e => e.times)));
+        check('T-0718 R2: a count line holds who and how many and nothing else: no time of its own, and neither the address nor the request of the owner who opened the workspace; the counts are gone from the accounts file and the record check passes',
+          cnt718.length === 2 && cnt718.every(e => more720(e) === 'later,times' && e.ip === undefined && e.rid === undefined && e.kind === 'human') && wB.recWrong === undefined && wB.recWrongMore === undefined && wB.recLater === undefined
+          && ((await cL('GET', '/account/workspace/audit/verify', O.token)).json || {}).ok === true, dL(cnt718.map(e => [more720(e), e.ip, e.rid, e.kind]), wB.recWrong, wB.recWrongMore, wB.recLater));
+        // locked again; server down: the list is full (200 entries: 198 made-up people with the number 2 and two entries that are no count); then a wrong password for two more people
+        const close719 = await cL('POST', '/account/workspace/lock/close', O.token, {}), name719 = i => 'made-up-' + String(i).padStart(3, '0');
+        await downL(); { const st = JSON.parse(fs.readFileSync(accL, 'utf8')), w = Object.values(st.workspaces).find(x => x.owner === 'own703@test.invalid');
+          w.recWrong = [null, { actor: 'made-up-bad', n: 'many' }, ...Array.from({ length: 198 }, (_, i) => ({ actor: name719(197 - i), n: 2 }))]; fs.writeFileSync(accL, JSON.stringify(st)); } await upL();
+        const m1 = await bad718('key703@test.invalid'), m2 = await bad718('out703@test.invalid'), m3 = await bad718('key703'), m4 = await bad718(name719(5)), wC = ws720();
+        check('T-0718 C4: at most 200 people have a number of their own: with the list full, a wrong password for one more person gets its 401 as always and is counted in one number for all the others',
+          close719.status === 200 && [m1, m2, m3, m4].every(r => r.status === 401) && (wC.recWrong || []).length === 200 && wC.recWrongMore === 3 && !(wC.recWrong || []).some(e => e && (e.actor === 'key703' || e.actor === 'out703'))
+          && (wC.recWrong || []).filter(e => e && e.n === 2).length === 198, dL(close719.status, [m1, m2, m3, m4].map(r => r.status), (wC.recWrong || []).length, wC.recWrongMore));
+        const open719 = await cL('POST', '/account/workspace/lock/unlock', O.token, { key: await key718() });
+        const a719 = await rec720(), un719 = a719.find(e => e.action === 'unlocked') || {}, lat719 = a719.filter(e => e.later === true && e.n > un719.n).reverse(), last719 = lat719[lat719.length - 1] || {}, wD = ws720();
+        check('T-0718 R3: at that unlock each of the 198 people gets their line (by name; an entry that is no count gets none and breaks nothing), the others get one line together that says so, and the unlock line counts all 199',
+          open719.status === 200 && un719.later === 199 && lat719.length === 199 && lat719.slice(0, 198).every((e, i) => e.actor === name719(i) && e.action === 'login-failed' && e.times === 2 && more720(e) === 'later,times')
+          && last719.actor === 'chamber' && last719.action === 'login-failed' && last719.times === 3 && last719.beyond === 200 && more720(last719) === 'beyond,later,times' && last719.ip === undefined
+          && wD.recWrong === undefined && wD.recWrongMore === undefined && ((await cL('GET', '/account/workspace/audit/verify', O.token)).json || {}).ok === true,
+          dL(open719.status, un719.later, lat719.length, lat719.slice(0, 2).map(e => [e.actor, e.times]), [last719.actor, last719.times, last719.beyond, more720(last719)], wD.recWrong, wD.recWrongMore));
+        { const help720 = fs.readFileSync(path.join(APP, 'public', 'help.html'), 'utf8'), land720 = fs.readFileSync(path.join(APP, 'public', 'landing.html'), 'utf8'), acc720 = fs.readFileSync(path.join(APP, 'accounts.js'), 'utf8');
+          const say720 = new Function(land720.slice(land720.indexOf('const AUDIT_WORDS = {'), land720.indexOf('const renderAudit =')) + '\nreturn auditText;')();
+          const said = [{ action: 'password-change' }, { action: 'email-change', at: t0, later: true }, { action: 'unlocked', later: 100, notKept: 1 }, { action: 'unlocked' }, { action: 'unlocked', later: 1 }, { action: 'account-delete-self' }, { action: 'password-reset' },
+            { action: 'password-change', at: t0, later: true, times: 3, last: t1 }].map(say720);
+          check('T-0720 W1: the Security log has plain words for the four new lines, says when a line was written later and how often a thing was done, and the unlock line says how many follow',
+            said[0] === 'Changed their password' && /^Changed their email address on .+, while the workspace was locked$/.test(said[1]) && said[2] === 'Unlocked the workspace; 100 lines noted while it was locked follow; 1 more could not be noted'
+            && said[3] === 'Unlocked the workspace' && said[4] === 'Unlocked the workspace; one line noted while it was locked follows' && said[5] === 'Deleted their own account' && said[6] === 'Set a new password with the emailed link'
+            && /^Changed their password 3 times while the workspace was locked, first on .+, last on .+$/.test(said[7]), dL(said));
+          const said718 = [{ action: 'login-failed' }, { action: 'login-failed', later: true, times: 3 }, { action: 'login-failed', later: true, times: 1 }, { action: 'login-failed', later: true, times: 4, beyond: 200 }, { action: 'login-failed', later: true, times: 1, beyond: 200 }].map(say720);
+          check('T-0718 W2: the Security log says a count line in words: how many sign-ins with a wrong password while the workspace was locked, and for the line of the others that they are counted together',
+            said718[0] === 'A sign-in with a wrong password' && said718[1] === '3 sign-ins with a wrong password while the workspace was locked' && said718[2] === 'One sign-in with a wrong password while the workspace was locked'
+            && said718[3] === '4 more sign-ins with a wrong password while the workspace was locked, counted together for people beyond the first 200' && said718[4] === 'One more sign-in with a wrong password while the workspace was locked, counted together for people beyond the first 200', dL(said718));
+          check('T-0718: Help says that nothing is written into the record while a workspace is locked, lists what a person can still do then that leaves no line, says that wrong passwords at sign-in are counted, and names the four things that are noted and written when the owner opens it',
+            help720.includes('nothing is written into the record during that time, so it has a gap there') && help720.includes('or with a passkey), a passkey that fails at sign-in, the pause') && !help720.includes('a wrong password at sign-in, a passkey') && help720.includes('an "it is me" check, a wrong password or passkey at either of those two')
+            && help720.includes('A wrong passphrase at the owner\'s own unlock is not noted either') && help720.includes('Wrong passwords at sign-in are counted in that time: one number for each person and nothing else (no time, no address, nothing that was typed), written as one line for that person when the owner opens the workspace.') && !help720.includes('the tries themselves are written nowhere')
+            && help720.includes('The counts of wrong passwords are apart from those 100: up to 200 people have a number of their own, and wrong passwords for anyone beyond them are counted together in one line.') && help720.includes('a changed password, a password set with the emailed reset link, a changed email address, and a person deleting their own account')
+            && help720.includes('it is one line that says how many times, with the first time and the last. At most 100 lines are noted for a workspace') && !help720.includes('For the same reason a sign-out during that time is not in the record.'), 'the Help paragraph on the owner lock');
+          check('T-0720 S2: in the code, the unlock route reads the accounts file again after its wait and saves that copy, the limits in Help are the limits in the code, and the sign-in route counts only for a locked workspace',
+            acc720.includes('const st2 = load(), w2 = st2.workspaces[myWs.id], later = w2 ? recLaterTake(w2) : null;') && acc720.includes('ctx.audit({ username: actor }, { ...e, later: true }, true);\n') && acc720.includes("beyond: REC_WRONG_MAX }, true); }); save(st2); }") && acc720.includes('const REC_LATER_MAX = 100,') && acc720.includes('const REC_WRONG_MAX = 200;')
+            && acc720.includes('if (acct?.workspace && wslock.locked(acct.workspace)) recWrong(store, acct);'), 'accounts.js'); }
+        } finally { try { await downL(); } catch {} fs.rmSync(dirL, { recursive: true, force: true }); }
+      }
+      // T-0716: the owner deletes the account of a person who belongs to this workspace only (the menu on a name in the sidebar).
+      // Its own small server: the first account runs it, so the last check can hand the workspace over and try that account too.
+      {
+        const portD = await freePort(), BD = `http://127.0.0.1:${portD}`, dirD = fs.mkdtempSync(path.join(os.tmpdir(), 'chamber-t0716-')), accD = path.join(dirD, 'accounts.json'), PWD = 'password-for-tests';
+        const envD = { ...process.env, CHAMBER_ACCOUNTS: '1', CHAMBER_SELF_HOSTED: '1', CHAMBER_TEST_HOOKS: '1', CHAMBER_LOGIN_PER_MINUTE: '1000', CHAMBER_PUBLIC_URL: BD, CHAMBER_PORT: String(portD), CHAMBER_HOST: '127.0.0.1', CHAMBER_DATA: path.join(dirD, 'chamber.json'), CHAMBER_REVIEWS: path.join(dirD, 'reviews.json'), CHAMBER_TICKETS_FILE: path.join(dirD, 'tickets.json'), CHAMBER_TICKETS_CLI: path.join(APP, 'tickets-cli.js') };
+        let srvD, logD = '';
+        const upD = async () => { srvD = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(APP, 'server.js')], { env: envD, stdio: ['ignore', 'pipe', 'pipe'] }); srvD.stdout.on('data', d => logD += d); srvD.stderr.on('data', d => logD += d);
+          for (let i = 0; i < 60; i++) { try { if ((await fetch(BD + '/api/health')).status === 200) return; } catch {} await new Promise(r => setTimeout(r, 100)); } };
+        const downD = async () => { srvD.kill(); await new Promise(r => setTimeout(r, 500)); };
+        const cD = async (method, p, tok, body) => { const r = await fetch(BD + p, { method, headers: { 'Content-Type': 'application/json', ...(tok ? { Authorization: `Bearer ${tok}` } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) }); let j = {}; try { j = (await r.json()) || {}; } catch {} return { status: r.status, json: j }; };
+        // a sign-up, then its email confirmed with the link the server writes in its log (joining a second workspace, making a key and taking over a workspace need that)
+        const su = async (name, extra) => { const j = (await cD('POST', '/account/signup', null, { email: name + '@test.invalid', username: name, password: PWD, ...extra })).json, l = (logD.match(new RegExp(`\\[accounts\\] verify link for ${name}: (\\S+)`)) || [])[1]; if (l) await fetch(l, { redirect: 'manual' }); return j; };
+        const del = (tok, username, extra) => cD('POST', '/account/workspace/people/delete', tok, { username, confirm: username, ...extra });
+        const alive = async P => (await cD('GET', '/api/me', P.token)).status === 200, allAlive = async l => (await Promise.all(l.map(alive))).every(Boolean);
+        const inviteOf = async tok => String((await cD('GET', '/account/workspace', tok)).json.inviteUrl || '').split('/join/')[1];
+        try {
+        await upD();
+        const F0 = await su('own716'), code0 = await inviteOf(F0.token), S0 = await su('paid716', { join: code0 }), A0 = await su('site716', { join: code0 });
+        const U0 = await su('unpaid716', { join: code0 }), B0 = await su('blank716', { join: code0 }), E0 = await su('ended716', { join: code0 }), L0 = await su('link716', { join: code0 }), Z0 = await su('self716', { join: code0 });
+        const shaD = t => crypto.createHash('sha256').update(t).digest('hex'), soon = Date.now() + 3600e3;
+        // a member with a running subscription of their own, and a member who is a site admin (made on the command line), cannot be made through the app: written into the accounts file, as T-0479 does
+        await downD(); { const st = JSON.parse(fs.readFileSync(accD, 'utf8')); Object.assign(st.accounts['paid716@test.invalid'] || {}, { subscription: 'sub_test716', subStatus: 'active' }); Object.assign(st.accounts['site716@test.invalid'] || {}, { role: 'admin' });
+          // pi-claude's review of the first version: a subscription that is unpaid, or has no status on record, is not over; one that is canceled is
+          Object.assign(st.accounts['unpaid716@test.invalid'] || {}, { subscription: 'sub_test716u', subStatus: 'unpaid' }); Object.assign(st.accounts['blank716@test.invalid'] || {}, { subscription: 'sub_test716b', subStatus: null }); Object.assign(st.accounts['ended716@test.invalid'] || {}, { subscription: 'sub_test716e', subStatus: 'canceled' });
+          // and what hangs on an email outside the account: a reset link, a confirmation link, a sign-in that owes its second step; link716 has a passkey and two-factor as well
+          Object.assign(st.accounts['link716@test.invalid'] || {}, { passkeys: [{ id: 'pk716', name: 'old key', at: 1 }], totp: { secret: 'JBSWY3DPEHPK3PXP', enabledAt: 1 } });
+          st.resets ||= {}; st.verifications ||= {}; st.mfaPending ||= {};
+          for (const n of ['link716', 'self716']) { st.resets[shaD('reset-' + n)] = { email: n + '@test.invalid', expires: soon }; st.verifications[shaD('verify-' + n)] = { email: n + '@test.invalid', expires: soon }; st.mfaPending[shaD('mfa-' + n)] = { email: n + '@test.invalid', expires: soon }; }
+          fs.writeFileSync(accD, JSON.stringify(st)); } await upD();
+        const lin = async name => (await cD('POST', '/account/login', null, { email: name + '@test.invalid', password: PWD })).json;
+        const F = await lin('own716'), S = await lin('paid716'), SA = await lin('site716'), codeF = await inviteOf(F.token);
+        const U = await lin('unpaid716'), B = await lin('blank716'), E = await lin('ended716'), Z = await lin('self716');   // link716 has two-factor now: nobody signs in as it, and nobody needs to
+        const hangs = () => { const st = JSON.parse(fs.readFileSync(accD, 'utf8')), n = e => ['resets', 'verifications', 'mfaPending'].reduce((s, k) => s + Object.values(st[k] || {}).filter(v => v && v.email === e).length, 0); return { link: n('link716@test.invalid'), self: n('self716@test.invalid'), acctLink: !!st.accounts['link716@test.invalid'], acctSelf: !!st.accounts['self716@test.invalid'] }; }, hangs0 = hangs();
+        const AD = await su('adm716', { join: codeF }), M = await su('mem716', { join: codeF }), G = await su('gone716', { join: codeF }), K = await su('keep716', { join: codeF }), P = await su('spare716', { join: codeF }), Y = await su('two716', { join: codeF });
+        const X = await su('out716'), codeX = await inviteOf(X.token), jX = await cD('POST', '/account/join', X.token, { code: codeF }), jY = await cD('POST', '/account/join', Y.token, { code: codeX });   // out716: home in a workspace of their own, here as a second; two716: home here, in out716's as a second
+        const roleAD = await cD('POST', '/account/workspace/role', F.token, { username: 'adm716', role: 'admin' });
+        // only the owner and admins make agent keys: gone716 is an admin while making one, then a member again
+        const AGT = (await cD('POST', '/account/workspace/tokens', F.token, { name: 'Owner bot', username: 'obot716' })).json; await cD('POST', '/account/workspace/role', F.token, { username: 'gone716', role: 'admin' });
+        const GB = (await cD('POST', '/account/workspace/tokens', G.token, { name: 'Gone bot', username: 'gbot716' })).json, roleG = await cD('POST', '/account/workspace/role', F.token, { username: 'gone716', role: 'member' });
+        const ap0 = await cD('POST', '/account/workspace', F.token, { approval: { approvers: ['own716', 'gone716'] }, password: PWD });
+        await cD('POST', '/api/messages', G.token, { username: 'gone716', room: 'general', text: 'gone716 was here', type: 'message' });
+        const namesIn = async () => ((await cD('GET', '/api/presence', F.token)).json.presence || []).map(x => x.username), keyBefore = (await cD('GET', '/api/me', GB.token)).status, presentBefore = await namesIn();
+        const setup = { accounts: [F0, S0, A0, U0, B0, E0, L0, Z0, F, S, SA, U, B, E, Z, AD, M, G, K, P, Y, X].every(a => !!(a && a.token)), hangs0, paid: (JSON.parse(fs.readFileSync(accD, 'utf8')).accounts['paid716@test.invalid'] || {}).subStatus, site: (JSON.parse(fs.readFileSync(accD, 'utf8')).accounts['site716@test.invalid'] || {}).role, jX: jX.status, jY: jY.status, role: roleAD.status, roleG: roleG.status, keys: !!AGT.token && !!GB.token, approvers: ap0.status, why: [jX.json.error, jY.json.error, AGT.error, GB.error].filter(Boolean) };
+        const setupOk = setup.accounts && hangs0.link === 3 && hangs0.self === 3 && hangs0.acctLink && hangs0.acctSelf && setup.paid === 'active' && setup.site === 'admin' && setup.jX === 200 && setup.jY === 200 && setup.role === 200 && setup.roleG === 200 && setup.keys && setup.approvers === 200;
+
+        const who = { admin: (await del(AD.token, 'spare716')).status, member: (await del(M.token, 'spare716')).status, agent: (await del(AGT.token, 'spare716')).status, nobody: (await del(null, 'spare716')).status };
+        check('T-0716 D1: only the workspace owner may delete a person\'s account: an admin, a member, an agent and a visitor who is not signed in are refused, and the person is still there',
+          setupOk && who.admin === 403 && who.member === 403 && [401, 403].includes(who.agent) && who.nobody === 401 && await alive(P), JSON.stringify([setup, who]));
+
+        const no = { unknown: await del(F.token, 'nobody716'), agent: await del(F.token, 'obot716'), elsewhere: await del(F.token, 'out716'), two: await del(F.token, 'two716'), paid: await del(F.token, 'paid716'), unpaid: await del(F.token, 'unpaid716'), blank: await del(F.token, 'blank716'), site: await del(F.token, 'site716'),
+          noWord: await cD('POST', '/account/workspace/people/delete', F.token, { username: 'keep716' }), wrongCase: await del(F.token, 'keep716', { confirm: 'KEEP716' }), otherWord: await del(F.token, 'keep716', { confirm: 'gone716' }) };
+        check('T-0716 D2: the owner is refused, in words, for a name with no account here (unknown, or an agent), for a person who is also in another workspace (home there, or home here), for a person with a subscription of their own that has not ended (running, unpaid, or with no status on record), for a site admin, and when the person\'s name is not typed exactly; every one of them is still there',
+          no.unknown.status === 404 && no.agent.status === 404 && no.elsewhere.status === 409 && no.two.status === 409 && /another workspace/.test(no.elsewhere.json.error || '') && /another workspace/.test(no.two.json.error || '') && [no.paid, no.unpaid, no.blank].every(r => r.status === 400 && /subscription of their own that has not ended/.test(r.json.error || '')) && no.site.status === 400 && /is a site admin of this server/.test(no.site.json.error || '')
+            && [no.noWord, no.wrongCase, no.otherWord].every(r => r.status === 400 && /Type keep716 to confirm/.test(r.json.error || '')) && await allAlive([X, Y, S, U, B, SA, K, AGT]), JSON.stringify(Object.entries(no).map(([k, r]) => [k, r.status, String(r.json.error || '').slice(0, 60)])));
+
+        await cD('POST', '/api/_test/recheck-age', F.token, {});   // this sign-in's last password check is now long ago
+        const stale = await del(F.token, 'mem716'), badPw = await del(F.token, 'mem716', { password: 'not-the-password' }), stillM = await alive(M), okPw = await del(F.token, 'mem716', { password: PWD }), goneM = !(await alive(M));
+        check('T-0716 D3: deleting an account always asks the owner to confirm it is them: with the last password check more than 5 minutes old it is refused as "confirm it is you" (the page then asks and sends the request again), a wrong password sent along is refused, and in both cases nobody is deleted; with the right password it goes through',
+          stale.status === 403 && stale.json.recheckRequired === true && stale.json.minutes === 5 && badPw.status === 403 && !badPw.json.recheckRequired && stillM && okPw.status === 200 && goneM, JSON.stringify([stale.status, stale.json, badPw.status, badPw.json, stillM, okPw.status, okPw.json, goneM]));
+
+        const rc = await cD('POST', '/account/recheck', F.token, { password: PWD }), later = (ms, fn) => new Promise(r => setTimeout(r, ms)).then(fn), tD = Date.now();   // the page's way: the password is entered, then the same request goes again
+        // gone716 has a long poll open while the account is deleted; a message comes after (as T-0485 does for an agent key)
+        const [pollG, gone] = await Promise.all([cD('GET', '/api/events/wait?rooms=general&timeout=8', G.token), later(400, () => del(F.token, 'gone716')), later(1000, () => cD('POST', '/api/messages', F.token, { username: 'own716', room: 'general', text: 'after-716-secret', type: 'message' }))]), tookD = Date.now() - tD;
+        const after = { me: (await cD('GET', '/api/me', G.token)).status, acct: (await cD('GET', '/account/me', G.token)).status, login: (await cD('POST', '/account/login', null, { email: 'gone716@test.invalid', password: PWD })).status,
+          members: ((await cD('GET', '/account/workspace', F.token)).json.members || []).map(x => x.username), present: await namesIn(), person: ((await cD('GET', '/account/workspace/people', F.token)).json.people || []).find(x => x.username === 'gone716') || null,
+          msgs: ((await cD('GET', '/api/messages?room=general', F.token)).json.messages || []).some(x => x.username === 'gone716' && x.text === 'gone716 was here'), again: (await del(F.token, 'gone716')).status };
+        check('T-0716 D4: the owner deletes the account of a person who belongs to this workspace only: every sign-in of theirs ends, they cannot log in again, the name leaves the members and People and Agents and is listed as removed, and their messages stay',
+          rc.status === 200 && gone.status === 200 && gone.json.username === 'gone716' && after.me === 401 && after.acct === 401 && after.login !== 200 && !after.members.includes('gone716') && after.members.includes('adm716') && presentBefore.includes('gone716') && !after.present.includes('gone716')
+            && !!(after.person && after.person.removed) && after.person.state === 'left' && after.msgs && after.again === 404, JSON.stringify([rc.status, gone.status, gone.json, after, presentBefore]));
+
+        check('T-0716 D8: a long poll the person had open when their account was deleted does not get the next message: it is ended, empty',
+          !JSON.stringify(pollG.json).includes('after-716-secret') && (pollG.status === 401 || (pollG.status === 200 && pollG.json.ended === true && (pollG.json.events || []).length === 0)) && tookD < 5000, JSON.stringify([pollG.status, pollG.json, tookD]));
+
+        const keyAfter = (await cD('GET', '/api/me', GB.token)).status, apA = ((await cD('GET', '/account/workspace', F.token)).json.approval || {}).approvers || [];
+        const N1 = await cD('POST', '/account/signup', null, { email: 'new716@test.invalid', username: 'gone716', password: PWD, join: codeF }), N2 = await cD('POST', '/account/workspace/tokens', F.token, { name: 'Taker', username: 'Gone716' });
+        check('T-0716 D5: what the deleted person made here stops working (their agent key is refused), they are no longer a named approver, and nobody can take their name in this workspace: not a newcomer with the invite link, not an agent key',
+          keyBefore === 200 && keyAfter === 401 && !apA.some(n => String(n).toLowerCase() === 'gone716') && apA.includes('own716') && N1.status === 409 && N2.status === 409, JSON.stringify([keyBefore, keyAfter, apA, N1.status, N1.json, N2.status, N2.json]));
+
+        const audD = ((await cD('GET', '/account/workspace/audit?format=json', F.token)).json.entries || []).filter(e => e.action === 'account-delete'), one = n => audD.filter(e => e.username === n);
+        check('T-0716 D6: each deletion is on the activity record once, with who was deleted and who did it', one('gone716').length === 1 && one('mem716').length === 1 && [...one('gone716'), ...one('mem716')].every(e => JSON.stringify(e).includes('own716')), JSON.stringify(audD));
+
+        const ended = await del(F.token, 'ended716'), endedGone = !(await alive(E));
+        check('T-0716 D9: a person whose own subscription is over (canceled) can be deleted: the rule refuses what is not ended, not everyone who ever paid', ended.status === 200 && endedGone, JSON.stringify([ended.status, ended.json, endedGone]));
+
+        // nothing waits for a new account with the same email: delete, sign up again with that email, try the old reset link
+        const again = async (old, name) => { const N = (await cD('POST', '/account/signup', null, { email: old + '@test.invalid', username: name, password: PWD })).json, pk = (await cD('GET', '/account/passkeys', N.token)).json,
+          reset = await cD('POST', '/account/reset', null, { token: 'reset-' + old, password: 'another-password-716' });
+          return { signedUp: !!N.token, passkeys: Array.isArray(pk.passkeys) ? pk.passkeys.length : -1, totp: pk.totp, reset: reset.status, resetWords: String(reset.json.error || '').slice(0, 60),
+            oldPw: (await cD('POST', '/account/login', null, { email: old + '@test.invalid', password: PWD })).status, newPw: (await cD('POST', '/account/login', null, { email: old + '@test.invalid', password: 'another-password-716' })).status }; };
+        const fresh = r => r.signedUp && r.passkeys === 0 && r.totp === false && r.reset === 400 && /invalid or has expired/.test(r.resetWords) && r.oldPw === 200 && r.newPw !== 200;
+        const delL = await del(F.token, 'link716'), hangsL = hangs(), reL = await again('link716', 'again716');
+        check('T-0716 D10: after the owner deletes an account nothing waits for a new account with the same email: the reset link, the confirmation link and the half-done sign-in kept under that email are gone, a new sign-up with it starts with no passkey and no two-factor, and the old reset link is refused (the new password stays)',
+          delL.status === 200 && hangsL.link === 0 && !hangsL.acctLink && hangsL.self === 3 && fresh(reL), JSON.stringify([delL.status, delL.json, hangsL, reL]));
+        const delZ = await cD('POST', '/account/delete', Z.token, { password: PWD, confirm: 'self716' }), hangsZ = hangs(), reZ = await again('self716', 'selfagain716');
+        check('T-0716 D11: the same after a person deletes their own account (the two ways share one clean-up)', delZ.status === 200 && hangsZ.self === 0 && !hangsZ.acctSelf && fresh(reZ), JSON.stringify([delZ.status, delZ.json, hangsZ, reZ]));
+
+        const tr = await cD('POST', '/account/workspace/transfer', F.token, { username: 'adm716', password: PWD }), op = await del(AD.token, 'own716'), selfNew = await del(AD.token, 'adm716');
+        check('T-0716 D7: the person who runs this server is never deleted this way, even after handing the workspace to someone else, and the owner cannot delete their own account here',
+          tr.status === 200 && op.status === 400 && /runs this server/.test(op.json.error || '') && selfNew.status === 400 && /your own account/.test(selfNew.json.error || '') && await allAlive([F, AD]), JSON.stringify([tr.status, tr.json, op.status, op.json, selfNew.status, selfNew.json]));
+        } finally { try { await downD(); } catch {} fs.rmSync(dirD, { recursive: true, force: true }); }
+      }
       // T-0479: who runs a self-hosted server is recorded once. Before, it was worked out on every request as "the oldest account",
       // so when the first account was deleted the next oldest (on a server open to sign-ups, possibly a stranger) got the server console.
       {
@@ -2037,8 +2355,8 @@ function markPaid(...emails) {                                   // simulate a p
       const jsonOf = async r => { try { return await r.json(); } catch { return {}; } };
       const login = async (email, password, { mfa, at } = {}) => { const r = await fetch(BASE + '/account/login', { method: 'POST', headers: H(nextIp(), mfa ? { Cookie: mfa } : {}), body: JSON.stringify({ email, password, ...(at ? { at } : {}) }) }); return { status: r.status, json: await jsonOf(r) }; };
       const B32g = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-      const totpg = s => { let bits = 0, val = 0; const out = []; for (const c of s) { val = (val << 5) | B32g.indexOf(c); bits += 5; if (bits >= 8) { out.push((val >>> (bits - 8)) & 255); bits -= 8; } }
-        const msg = Buffer.alloc(8); msg.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000))); const h = crypto.createHmac('sha1', Buffer.from(out)).update(msg).digest(); const o = h[19] & 15; return String((h.readUInt32BE(o) & 0x7fffffff) % 1e6).padStart(6, '0'); };
+      const totpg = (s, step = Math.floor(Date.now() / 30000)) => { let bits = 0, val = 0; const out = []; for (const c of s) { val = (val << 5) | B32g.indexOf(c); bits += 5; if (bits >= 8) { out.push((val >>> (bits - 8)) & 255); bits -= 8; } }
+        const msg = Buffer.alloc(8); msg.writeBigUInt64BE(BigInt(step)); const h = crypto.createHmac('sha1', Buffer.from(out)).update(msg).digest(); const o = h[19] & 15; return String((h.readUInt32BE(o) & 0x7fffffff) % 1e6).padStart(6, '0'); };
       const newAcct = async u => { const a = (await call('POST', '/account/signup', { body: { email: `${u}@test.invalid`, username: u, password: PWg, invite: INVITE } })).json; await fetch(vlg(u), { redirect: 'manual' }); markPaid(`${u}@test.invalid`); return a; };
       const auditOf = async tok => ((await call('GET', '/account/workspace/audit?format=json', { token: tok })).json || {}).entries || [];
 
@@ -2058,10 +2376,11 @@ function markPaid(...emails) {                                   // simulate a p
 
       // T-0417 + T-0418 with two-factor and remembered devices
       const T2 = await newAcct('rtrust');
-      const su = (await call('POST', '/account/totp/setup', { token: T2.token, body: { password: PWg } })).json; await call('POST', '/account/totp/confirm', { token: T2.token, body: { code: totpg(su.secret) } });
-      const remember = async pw => { const l = await login('rtrust@test.invalid', pw); const r = await fetch(BASE + '/account/login/totp', { method: 'POST', headers: H(nextIp()), body: JSON.stringify({ mfaToken: l.json.mfaToken, code: totpg(su.secret), remember: true }) });
+      // T-0753: a code works once, so of the sign-ins below the first takes the code of the next step and the others a recovery code each
+      const su = (await call('POST', '/account/totp/setup', { token: T2.token, body: { password: PWg } })).json, stepG = Math.floor(Date.now() / 30000), recG = ((await call('POST', '/account/totp/confirm', { token: T2.token, body: { code: totpg(su.secret, stepG) } })).json || {}).recoveryCodes || [];
+      const remember = async (pw, code) => { const l = await login('rtrust@test.invalid', pw); const r = await fetch(BASE + '/account/login/totp', { method: 'POST', headers: H(nextIp()), body: JSON.stringify({ mfaToken: l.json.mfaToken, code, remember: true }) });
         const sc = r.headers.getSetCookie ? r.headers.getSetCookie() : [r.headers.get('set-cookie')], j = await jsonOf(r); return { token: j.token, mfa: (sc.find(c => c && c.startsWith('chamber_mfa=')) || '').split(';')[0] }; };
-      const D1 = await remember(PWg), D2 = await remember(PWg);
+      const D1 = await remember(PWg, totpg(su.secret, stepG + 1)), D2 = await remember(PWg, recG[0]);
       for (let i = 0; i < 10; i++) await login('rtrust@test.invalid', 'wrong-guess-' + i);
       const noDev = await login('rtrust@test.invalid', PWg), withDev = await login('rtrust@test.invalid', PWg, { mfa: D1.mfa });
       check('T-0417: during a pause a device remembered at the two-factor step still signs in; without it the right password is refused', !!D1.mfa && !!D2.mfa && noDev.status === 429 && withDev.status === 200 && !!withDev.json.token && !withDev.json.mfa, JSON.stringify([D1.mfa.length, noDev.status, withDev.status, withDev.json.mfa]));
@@ -2072,13 +2391,52 @@ function markPaid(...emails) {                                   // simulate a p
       { const f = path.join(TMP, 'accounts.json'), s = JSON.parse(fs.readFileSync(f, 'utf8')); (s.resets ||= {})[crypto.createHash('sha256').update(tokR).digest('hex')] = { email: 'rtrust@test.invalid', expires: Date.now() + 600e3 }; fs.writeFileSync(f, JSON.stringify(s)); }   // the link a reset email would carry
       for (let i = 0; i < 10; i++) await login('rtrust@test.invalid', 'wrong-again-' + i);
       const paused2 = await login('rtrust@test.invalid', NEWPW);
-      const rs = await fetch(BASE + '/account/reset', { method: 'POST', headers: H(nextIp()), body: JSON.stringify({ token: tokR, password: PWg, code: totpg(su.secret) }) });
+      const rs = await fetch(BASE + '/account/reset', { method: 'POST', headers: H(nextIp()), body: JSON.stringify({ token: tokR, password: PWg, code: recG[1] }) });
       const k3 = await login('rtrust@test.invalid', PWg), k4 = await login('rtrust@test.invalid', PWg, { mfa: D1.mfa });
       check('T-0417 + T-0418: a password reset ends the pause, and every remembered device, the kept one too, is asked for the code again', paused2.status === 429 && rs.status === 200 && k3.status === 200 && k3.json.mfa === true && k4.status === 200 && k4.json.mfa === true, JSON.stringify([paused2.status, rs.status, k3.status, k3.json.mfa, k4.status, k4.json.mfa]));
       { const { execFileSync } = require('child_process');
-        const Dx = await remember(PWg); execFileSync(process.execPath, [path.join(APP, 'accounts.js'), 'set-password', 'rtrust@test.invalid'], { encoding: 'utf8', env: { ...process.env, P: NEWPW, CHAMBER_ACCOUNTS_FILE: path.join(TMP, 'accounts.json') } });
+        const Dx = await remember(PWg, recG[2]); execFileSync(process.execPath, [path.join(APP, 'accounts.js'), 'set-password', 'rtrust@test.invalid'], { encoding: 'utf8', env: { ...process.env, P: NEWPW, CHAMBER_ACCOUNTS_FILE: path.join(TMP, 'accounts.json') } });
         const k5 = await login('rtrust@test.invalid', NEWPW, { mfa: Dx.mfa });
         check('T-0418: a password set by hand (chamber-admin set-password) also forgets the remembered devices', !!Dx.mfa && k5.status === 200 && k5.json.mfa === true, JSON.stringify([k5.status, k5.json.mfa])); }
+      { // T-0753: a two-step code works once. Every step is counted from one fixed step (base), and only it and the one after are used, so a
+        // 30-second step that ends while this runs changes nothing (the server takes the step now, the one before and the one after).
+        const base = Math.floor(Date.now() / 30000), USED = /^That code was used already\. Wait for the next one/;
+        const acct = u => JSON.parse(fs.readFileSync(path.join(TMP, 'accounts.json'), 'utf8')).accounts[u + '@test.invalid'] || {};
+        const mk = async (u, step) => { const a = await newAcct(u), su = (await call('POST', '/account/totp/setup', { token: a.token, body: { password: PWg } })).json || {};
+          const cf = await call('POST', '/account/totp/confirm', { token: a.token, body: { code: totpg(su.secret, step) } }); return { token: a.token, secret: su.secret, on: cf.status, rec: (cf.json || {}).recoveryCodes || [] }; };
+        const second = async (u, code) => { const l = await login(u + '@test.invalid', PWg), r = await fetch(BASE + '/account/login/totp', { method: 'POST', headers: H(nextIp()), body: JSON.stringify({ mfaToken: l.json.mfaToken, code }) }), j = await jsonOf(r);
+          return { status: r.status, in: !!j.token, error: String(j.error || '') }; };
+        const refused = r => r.status === 401 && !r.in && USED.test(r.error);
+        // account 1: the code that switched two-step on; two sign-ins at the same moment with one code; that code once more; a recovery code
+        const A1 = await mk('rcode1', base), a0 = acct('rcode1');
+        const setupAgain = await second('rcode1', totpg(A1.secret, base)), f1 = (acct('rcode1').mfaFail || {}).n;
+        const race = await Promise.all([second('rcode1', totpg(A1.secret, base + 1)), second('rcode1', totpg(A1.secret, base + 1))]);
+        const once = await second('rcode1', totpg(A1.secret, base + 1)), a1 = acct('rcode1'), byRec = await second('rcode1', A1.rec[0]), a2 = acct('rcode1');
+        check('T-0753: the code that switched two-step sign-in on does not sign in afterwards; of two sign-ins sent at the same moment with the next code, each on its own connection, one gets in and the other is told the code was used already; that code once more is refused; a recovery code still signs in',
+          A1.on === 200 && refused(setupAgain) && race.filter(r => r.status === 200 && r.in).length === 1 && race.filter(refused).length === 1 && refused(once) && byRec.status === 200 && byRec.in,
+          JSON.stringify([A1.on, setupAgain, race, once, byRec]));
+        check('T-0753: the accounts file keeps the number of the last step taken and no code; a used code counts as a wrong one, and a right one clears the count',
+          Object.keys(a0.totp || {}).sort().join() === 'enabledAt,lastStep,secret' && a0.totp.lastStep === base && f1 === 1 && Object.keys(a1.totp || {}).sort().join() === 'enabledAt,lastStep,secret' && a1.totp.lastStep === base + 1
+          && (a1.mfaFail || {}).n === 2 && !a2.mfaFail && (a2.totpRecovery || []).length === 7 && (a2.totp || {}).lastStep === base + 1,
+          JSON.stringify([Object.keys(a0.totp || {}), (a0.totp || {}).lastStep - base, f1, (a1.totp || {}).lastStep - base, a1.mfaFail, a2.mfaFail, (a2.totpRecovery || []).length]));
+        // account 2: after a used code is refused, the next one signs in. Account 3 switched two-step on with the code of the step after: the step before it was never used itself
+        const B1 = await mk('rcode2', base), usedB = await second('rcode2', totpg(B1.secret, base)), nextB = await second('rcode2', totpg(B1.secret, base + 1));
+        const C1 = await mk('rcode3', base + 1), earlierC = await second('rcode3', totpg(C1.secret, base)), stepC = (acct('rcode3').totp || {}).lastStep;
+        check('T-0753: after a used code is refused, the next code signs in; a code of an earlier step that was never used itself is refused once a later one was taken',
+          B1.on === 200 && refused(usedB) && nextB.status === 200 && nextB.in && C1.on === 200 && stepC === base + 1 && refused(earlierC), JSON.stringify([B1.on, usedB, nextB, C1.on, stepC - base, earlierC]));
+        // a password reset (account 2) and switching two-step off (account 3) with a used code, then with a recovery code
+        const tok753 = crypto.randomBytes(24).toString('base64url'), NEW753 = 'another-password-753';
+        { const f = path.join(TMP, 'accounts.json'), s = JSON.parse(fs.readFileSync(f, 'utf8')); (s.resets ||= {})[crypto.createHash('sha256').update(tok753).digest('hex')] = { email: 'rcode2@test.invalid', expires: Date.now() + 600e3 }; fs.writeFileSync(f, JSON.stringify(s)); }   // the link a reset email would carry
+        const reset = async code => { const r = await fetch(BASE + '/account/reset', { method: 'POST', headers: H(nextIp()), body: JSON.stringify({ token: tok753, password: NEW753, code }) }), j = await jsonOf(r); return { status: r.status, mfa: j.mfa === true, error: String(j.error || '') }; };
+        const rsUsed = await reset(totpg(B1.secret, base + 1)), oldPw = (await login('rcode2@test.invalid', PWg)).status, newPw = (await login('rcode2@test.invalid', NEW753)).status;
+        const rsRec = await reset(B1.rec[0]), newPwNow = (await login('rcode2@test.invalid', NEW753)).status;
+        const off = async code => { const r = await call('POST', '/account/totp/disable', { token: C1.token, body: { password: PWg, code } }); return { status: r.status, error: String((r.json || {}).error || '') }; };
+        const isOn = async () => ((await call('GET', '/account/totp', { token: C1.token })).json || {}).enabled;
+        const offUsed = await off(totpg(C1.secret, base + 1)), stillOn = await isOn(), offRec = await off(C1.rec[0]), nowOn = await isOn();
+        check('T-0753: a password reset and switching two-step sign-in off refuse a used code with the same words and change nothing; each then works with a recovery code',
+          rsUsed.status === 403 && rsUsed.mfa && USED.test(rsUsed.error) && oldPw === 200 && newPw === 401 && rsRec.status === 200 && newPwNow === 200
+          && offUsed.status === 401 && USED.test(offUsed.error) && stillOn === true && offRec.status === 200 && nowOn === false,
+          JSON.stringify([rsUsed, oldPw, newPw, rsRec.status, newPwNow, offUsed, stillOn, offRec.status, nowOn])); }
       { // T-0565: chamber-admin hands the password to accounts.js on standard input; it is on no command line and in no environment
         const { spawnSync } = require('child_process'), STDPW = 'typed-on-standard-input-1';
         const envS = { ...process.env, CHAMBER_PW_STDIN: '1', CHAMBER_ACCOUNTS_FILE: path.join(TMP, 'accounts.json') }; delete envS.P;
@@ -3279,7 +3637,11 @@ function markPaid(...emails) {                                   // simulate a p
       check('T-0345: recording an outcome takes the how-to-answer line off the question and keeps the command and the question number',
         !!re && !/Allow once or Deny|means no/.test(done) && /\(question A-12\)/.test(done) && /\nls\n/.test(done) && srv345.includes("m.text.replace(ASK_HOWTO, '\\n($1)')"), done); }
     check('T-0641: the API reference says that a detail that is not text makes the question cut, for every tool',
-      /For every tool, <code>detail<\/code> is text \(the input written as JSON\): a <code>detail<\/code> of any other type \(an object, a number, a list, true or false\) makes the question cut \(T-0641\)/.test(fs.readFileSync(path.join(APP, 'public', 'api.html'), 'utf8')));
+      /For every tool, <code>detail<\/code> is text \(the input written as JSON\): a <code>detail<\/code> of any other type \(an object, a number, a list, true or false\) makes the question cut\. Any other tool: with a <code>detail<\/code>/.test(fs.readFileSync(path.join(APP, 'public', 'api.html'), 'utf8')));
+    { const api675 = fs.readFileSync(path.join(APP, 'public', 'api.html'), 'utf8');
+      check('T-0675: the API reference names the five fields a command\'s input may hold, so no reader takes command itself for a field that makes the question cut',
+        api675.includes('the input may hold these five fields and no other: <code>command</code>, <code>description</code>, <code>timeout</code>, <code>run_in_background</code>, <code>dangerouslyDisableSandbox</code>; any other field, or a value that cannot be said, makes the question cut); a question whose detail names another command')
+        && !api675.includes('a field other than <code>description</code>')); }
     console.log('reply mode (T-0341)');
     { const app341 = fs.readFileSync(path.join(APP, 'public', 'index.html'), 'utf8');
       const box = app341.indexOf('<div class="composer">'), hint = app341.indexOf('<div id="reply-hint"', box), bar = app341.indexOf('<div class="input-bar">', box);
@@ -5221,6 +5583,29 @@ function markPaid(...emails) {                                   // simulate a p
           check('T-0647: a command that holds a character Chamber shows as a code is marked so (coded), on the question and in the waiting list the phone\'s notification reads, and a command where an agent typed the same code as text is not; both are asked and can be allowed (pi-claude, reviews of part a and part b2)',
             cc.st === 201 && cc.g.cut !== true && cc.g.coded === true && ccL.coded === true && ccL.canAnswer === true && ccA.status === 200 && ct.st === 201 && ct.g.cut !== true && ct.g.coded !== true && ctL.id === ct.id && ctL.coded !== true && ctA.status === 200,
             JSON.stringify([cc.st, cc.g.cut, cc.g.coded, ccL.coded, ccL.canAnswer, ccA.status, ct.st, ct.g.cut, ct.g.coded, ctL.id === ct.id, ctL.coded, ctA.status]));
+          // T-0670: Chamber also says WHERE it wrote a code (codes: the place of each in the command as shown), so the app can box its own codes and leave a typed
+          // backslash-u plain. mix670 holds a real tab, then the same code typed as text, then a real U+202E: only the first and the last get a place.
+          const tab670 = String.fromCharCode(9), mix670 = 'printf a' + tab670 + 'b \\u0009 ' + hid647, shown670 = 'printf a\\u0009b \\u0009 \\u202e';
+          const cm = await q604(['Bash', 'run this command: ' + shown670, D({ command: mix670 })]), cmL = await wl647(cm.id); await ans604(cm.id, { decision: 'deny' });
+          const cx = await q604(['Bash', 'run this command: printf ab', D({ command: mix670 })]); await ans604(cx.id, { decision: 'deny' });   // the same input shown without its codes: a cut question
+          const cg = await q604(['Grep', 'use Grep: ' + D({ pattern: 'a' + hid647 + 'b' }).replace(hid647, '\\u202e'), D({ pattern: 'a' + hid647 + 'b' })]); await ans604(cg.id, { decision: 'deny' });   // another tool
+          const many670 = async n => { const q = await q604(['Bash', 'run this command: x' + '\\u0009'.repeat(n), D({ command: 'x' + tab670.repeat(n) })]); await ans604(q.id, { decision: 'deny' }); return q; };
+          const c200 = await many670(200), c201 = await many670(201);
+          check('T-0670: a command question says where Chamber wrote a code (codes: the place of each in the command as shown), on the question and in the waiting list; a code the agent typed as text has no place in that list; a cut question, another tool\'s question and a command with more than 200 such characters carry none',
+            cm.st === 201 && cm.g.cut !== true && cm.g.coded === true && JSON.stringify(cm.g.codes) === '[8,23]' && JSON.stringify(cmL.codes) === '[8,23]' && shown670.slice(8, 14) === '\\u0009' && shown670.slice(23, 29) === '\\u202e'
+            && ct.g.codes === undefined && cx.st === 201 && cx.g.cut === true && cx.g.codes === undefined && cg.st === 201 && cg.g.cut !== true && cg.g.codes === undefined
+            && c200.st === 201 && c200.g.cut !== true && Array.isArray(c200.g.codes) && c200.g.codes.length === 200 && c200.g.codes[199] === 1 + 199 * 6 && c201.st === 201 && c201.g.cut !== true && c201.g.coded === true && c201.g.codes === undefined,
+            JSON.stringify([cm.st, cm.g.cut, cm.g.coded, cm.g.codes, cmL.codes, ct.g.codes, cx.st, cx.g.cut, cx.g.codes, cg.st, cg.g.cut, cg.g.codes, c200.st, c200.g.cut, (c200.g.codes || []).length, (c200.g.codes || [])[199], c201.st, c201.g.cut, c201.g.coded, c201.g.codes]));
+          // T-0736 (pi-claude, both reviews of T-0670): the places are counted in the units the server writes codes in, so a character beyond the first 65,536 (most emoji) is two codes and two places
+          const em736 = await q604(['Bash', 'run this command: abcd\\ud83d\\ude00', D({ command: 'abcd' + String.fromCodePoint(0x1f600) })]); await ans604(em736.id, { decision: 'deny' });
+          check('T-0736: a character beyond the first 65,536 is two codes and two places: one emoji after four letters is asked whole, not cut, and its codes are at the places 4 and 10',
+            em736.st === 201 && em736.g.cut !== true && em736.g.coded === true && JSON.stringify(em736.g.codes) === '[4,10]', JSON.stringify([em736.st, em736.g.cut, em736.g.coded, em736.g.codes]));
+          { const app670 = fs.readFileSync(path.join(APP, 'public', 'index.html'), 'utf8'), help670 = fs.readFileSync(path.join(APP, 'public', 'help.html'), 'utf8'), api670 = fs.readFileSync(path.join(APP, 'public', 'api.html'), 'utf8');
+            check('T-0670: the app boxes only the places the server names and shows the command plain when a place does not hold a code; its line under a boxed command says a code without a box is plain text the agent typed; Help and the API reference say the same',
+              app670.includes("at = Array.isArray(a.codes) && !a.cut ? a.codes : [];") && app670.includes("return { html: esc(c), boxed: false };") && app670.includes('(cmd => `<pre>${cmd.html}</pre>') && app670.includes("`)(askCmd(a)) : ''}") && app670.split('(askCmd(a))').length === 2 && !app670.includes('askCmd(a).') && app670.includes(".ask-item pre .ask-code::before { content: 'hidden character: '; position: absolute; width: 1px; height: 1px;")
+              && app670.includes('The codes in a box are characters of this command written as codes by Chamber') && app670.includes('A code without a box is plain text the agent typed.') && app670.includes('.ask-item pre .ask-code { border: 1px solid var(--warn);')
+              && help670.includes('A code the agent typed as plain text has no box') && help670.includes('the ones in a box are the real hidden characters. A command with more than 200') && !help670.includes('the screen does not say which codes were typed')
+              && api670.includes('<code>codes</code>: the place, counted from 0, of each escape Chamber wrote in the command as shown')); }
           check('T-0647: a question that quotes the file\'s path and the address as texts are quoted, and writes a command or another tool\'s input with every character outside printable ASCII as a \\u escape, as the connector does (a direction mark and a line break in a path, a path holding a second change, a character beyond the first 65,536, a tab, a carriage return), is asked, not marked as cut, and can be allowed; a command keeps its line breaks',
             Object.keys(w647).length === 7 && Object.values(w647).every(v => JSON.stringify(v) === JSON.stringify([201, false, true, 200, 'allowed'])) && lines647.st === 201 && lines647.g.cut !== true, JSON.stringify([w647, lines647.st, lines647.g.cut]));
           check('T-0647: the same questions as connectors before 3.47.3 put them (the path and the address not quoted, the command and the input as sent, so a path can pass for a second change) are marked as cut: Allow is refused and Deny works',
@@ -5529,6 +5914,16 @@ function markPaid(...emails) {                                   // simulate a p
               for (const a of [lW, lWS]) if (a.id) await c16('POST', `/api/asks/${a.id}/dismiss`, { token: O.token, body: {} });
               check('T-0634: a timed-out command question that names its time limit is offered a standing OK for exactly its command; one run with its sandbox off is offered none',
                 lW.status === 'expired' && lW.suggest?.kind === 'exact' && lW.suggest.text === 'git status' && lWS.status === 'expired' && lWS.suggest === undefined, JSON.stringify([lW.status, lW.suggest, lWS.status, lWS.suggest]));
+            }
+            { // T-0674: a timed-out question marked as cut is offered no standing OK: the same command shown WITHOUT words while its input has the sandbox off
+              const tC = await run('git status', { waitSec: 1, detail: JSON.stringify({ command: 'git status', dangerouslyDisableSandbox: true }) }); await new Promise(r => setTimeout(r, 1400));
+              const gC = tC.json?.id ? (await c16('GET', `/api/asks/${tC.json.id}`, { token: O.token })).json || {} : {};
+              const lC = ((await c16('GET', '/api/asks?status=open', { token: O.token })).json?.asks || []).find(a => a.id === tC.json?.id) || {};
+              const mC = ((await c16('GET', '/api/messages?room=general&limit=500', { token: O.token })).json?.messages || []).find(m => m.id === lC.msgId) || {};
+              if (lC.id) await c16('POST', `/api/asks/${lC.id}/dismiss`, { token: O.token, body: {} });
+              check('T-0674: a timed-out question marked as cut (a command shown without words whose input has its sandbox off) is offered no standing OK, and its message speaks of none',
+                tC.status === 201 && gC.cut === true && lC.status === 'expired' && lC.suggest === undefined && !!mC.text && /No answer in time/.test(mC.text) && !/standing OK/.test(mC.text),
+                JSON.stringify([tC.status, tC.json?.error, gC.cut, lC.status, lC.suggest, (mC.text || '').slice(-160)]));
             }
             const app461 = fs.readFileSync(path.join(APP, 'public', 'index.html'), 'utf8'), help461 = fs.readFileSync(path.join(APP, 'public', 'help.html'), 'utf8');
             check('T-0461: the app has the form with the read-only tick and says what Chamber cannot check; a timed-out question offers Add a standing OK; Help explains it',
@@ -5907,8 +6302,10 @@ function markPaid(...emails) {                                   // simulate a p
           && m1[0].text.includes(`(${qA})`) && /Work on it has started\./.test(m1[0].text) && m1[0].text.includes(`${B17}/requests`) && /To stop these emails/.test(m1[0].text), JSON.stringify(m1).slice(0, 400));
         await act(M, qA, 'release', { note: 'handing it back for a moment' }); await act(M, qA, 'claim'); const m2 = await mails();
         check('T-0205: a request that is handed back and taken again says nothing twice', m2.length === 1 && (await tk(qA)).status === 'in_progress', String(m2.length));
-        const cls = await act(M, qA, 'close', { note: `The contact form is on the shop page now.\n\`\`\`js\nconst secretCode = 1;\n\`\`\`\nIt reuses the mailer from ${qOther}. CHECK: ran it once. RESULT: it worked. FAIL-IF: it did not.` }), m3 = await mails(), done = m3[1] || {};
+        const cls = await act(M, qA, 'close', { note: `The contact form is on the shop page now.\n\`\`\`js\nconst secretCode = 1;\n\`\`\`\nIt reuses the mailer from ${qOther}.\n\`\`\`\`diff\n+ const innerCode = 2;\n\`\`\`\n+ const tailCode = 3;\n\`\`\`\`\nAfter both. CHECK: ran it once. RESULT: it worked. FAIL-IF: it did not.` }), m3 = await mails(), done = m3[1] || {};
         check('T-0205: when it is done the email carries the closing note, without code and without other tickets', cls.status === 200 && m3.length === 2 && /is done$/.test(done.subject || '') && /The contact form is on the shop page now\./.test(done.text) && /\(code left out\)/.test(done.text) && !/secretCode/.test(done.text) && !done.text.includes(qOther) && /another ticket/.test(done.text), JSON.stringify(done).slice(0, 500));
+        check('T-0748: the email leaves out a block opened with four backticks whole, also the part after a line of three inside it, and keeps the words after the block',
+          /\(code left out\)[\s\S]*\(code left out\)/.test(done.text || '') && !/innerCode|tailCode/.test(done.text || '') && /After both\. CHECK: ran it once\./.test(done.text || ''), JSON.stringify(done).slice(0, 600));
         const qB = await send(R, 'Rebuild the whole site in a week'), rj = await act(O, qB, 'reject', { reason: 'Too big for one request. Please send the parts one by one.' }), m4 = await mails(), no = m4[2] || {};
         check('T-0205: when it is turned down the email gives the reason', rj.status === 200 && m4.length === 3 && /is not going ahead$/.test(no.subject || '') && /Too big for one request/.test(no.text), JSON.stringify(no).slice(0, 300));
         const offBad = await c17('POST', '/api/requests/mail', { token: R.token, body: { on: 'no' } }), offAg = await c17('POST', '/api/requests/mail', { token: AG, body: { on: false } }), off = await c17('POST', '/api/requests/mail', { token: R.token, body: { on: false } });
@@ -6133,6 +6530,106 @@ function markPaid(...emails) {                                   // simulate a p
         try { left8 = Object.values(JSON.parse(fs.readFileSync(path.join(dir5, 'accounts.json'), 'utf8')).accounts).map(a => a.username).sort().join(','); } catch (e) { left8 = 'unreadable: ' + String(e.message || e).slice(0, 80); }
         check('T-0394: an open sign-up whose email is never confirmed is removed after 7 days, as the Terms say (not at 6 days); confirmed ones are not', !(h6.removed || []).includes('opc') && (h8.removed || []).includes('opc') && !(h8.removed || []).includes('opa') && !(h8.removed || []).includes('opb') && /\bopa\b/.test(left8) && !/\bopc\b/.test(left8), JSON.stringify({ h6: h6.removed, h8: h8.removed, left8 }));
       } finally { srv5.kill(); try { fs.rmSync(dir5, { recursive: true, force: true }); } catch {} }
+    }
+    // T-0695: three fixes after the 17 Dec probing, on a hosted server of their own (open sign-up, 3 new accounts a day)
+    console.log('bodies that cannot be text, schedule pace, sign-ups by invite link (T-0695)');
+    { const port6 = await freePort(), B6 = `http://127.0.0.1:${port6}`, dir6 = fs.mkdtempSync(path.join(os.tmpdir(), 'chamber-t0695-')), PW6 = 'password-for-tests';
+      const env6 = { ...env, CHAMBER_OPEN_SIGNUP: '1', CHAMBER_TRIAL_SIGNUPS_PER_IP_DAY: '3', CHAMBER_MAX_MEMBERS: '25' /* a paying workspace has room, whatever happened before */, CHAMBER_PUBLIC_URL: B6, CHAMBER_PORT: String(port6), CHAMBER_DATA: path.join(dir6, 'chamber.json'), CHAMBER_REVIEWS: path.join(dir6, 'reviews.json'), CHAMBER_TICKETS_FILE: path.join(dir6, 'tickets.json') };
+      delete env6.CHAMBER_TRIAL_DAYS; delete env6.CHAMBER_SCHEDULE_MIN_GAP_MINUTES; delete env6.CHAMBER_LINK_SIGNUPS_PER_IP_DAY;
+      const srv6 = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(APP, 'server.js')], { env: env6, stdio: ['ignore', 'pipe', 'pipe'] }); let log6 = ''; srv6.stdout.on('data', d => log6 += d); srv6.stderr.on('data', d => log6 += d);
+      const c6 = async (method, p, { token, body, raw, headers } = {}) => { const r = await fetch(B6 + p, { method, headers: { 'Content-Type': 'application/json', ...(headers || {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: raw !== undefined ? raw : body === undefined ? undefined : JSON.stringify(body) }); const text = await r.text(); let json = null; try { json = JSON.parse(text); } catch {} return { status: r.status, json, text }; };
+      const confirm6 = async name => { const l = (log6.match(new RegExp('\\[accounts\\] verify link for ' + name + ': (\\S+)')) || [])[1]; if (l) await fetch(l, { redirect: 'manual' }); return !!l; };
+      const su6 = (name, join) => c6('POST', '/account/signup', { body: { email: name + '@test.invalid', username: name, password: PW6, ...(join ? { join } : {}) } });
+      const link6 = async token => String((await c6('GET', '/account/workspace', { token })).json?.inviteUrl || '').split('/join/')[1];
+      const file6 = path.join(dir6, 'accounts.json'), edit6 = fn => { const st = JSON.parse(fs.readFileSync(file6, 'utf8')); fn(st); fs.writeFileSync(file6, JSON.stringify(st)); };
+      try {
+        for (let i = 0; i < 50; i++) { try { if ((await c6('GET', '/api/health')).status === 200) break; } catch {} await new Promise(r => setTimeout(r, 100)); }
+        const oa = await su6('t695a'), ob = await su6('t695b'), A = oa.json?.token, Bt = ob.json?.token; await confirm6('t695a'); await confirm6('t695b');
+        // 1. a field NAMED toString or valueOf can never be text (String() of the object throws); __proto__ becomes a prototype when copied
+        const hook = await c6('POST', '/account/workspace/hooks', { token: A, body: { name: 't695 hook', room: 'general' } }), hookPath = hook.json?.url ? new URL(hook.json.url).pathname : '/hooks/none';
+        const T = '{"toString":1}', V = '{"valueOf":1}', bad = [
+          ['sign-up, email', '/account/signup', `{"email":${T},"username":"t695x","password":"${PW6}"}`], ['sign-in, email', '/account/login', `{"email":${T},"password":"x"}`],
+          ['sign-in, password', '/account/login', `{"email":"t695a@test.invalid","password":${T}}`], ['reset', '/account/reset', `{"token":${T},"password":${T}}`],
+          ['webhook name', '/account/workspace/hooks', `{"name":${T},"room":"general"}`, A], ['schedule text', '/account/workspace/schedules', `{"spec":"0 7 * * *","text":${T}}`, A], ['forwarding room', '/account/workspace/mirrors', `{"room":${T},"kind":"slack","url":"https://hooks.slack.com/x"}`, A],
+          ['message text', '/api/messages', `{"text":${T}}`, A], ['message text, in a list', '/api/messages', `{"text":[${T}]}`, A], ['message text, valueOf', '/api/messages', `{"text":${V}}`, A],
+          ['deep in a field nobody reads', '/api/messages', `{"text":"a plain message","extra":{"deep":[1,{"more":${T}}]}}`, A]];
+        const got = []; for (const [what, p, raw, token] of bad) got.push([what, (await c6('POST', p, { token, raw })).status]);
+        const proto = await c6('POST', '/api/messages', { token: A, raw: '{"text":"a message with a prototype","__proto__":{"admin":true}}' }), words = await c6('POST', '/api/messages', { token: A, body: { text: 'call toString and valueOf, then __proto__' } });
+        const seen = ((await c6('GET', '/api/messages?since=0', { token: A })).json?.messages || []).map(m => m.text);
+        const wrong = got.filter(([what, st]) => !(st >= 400 && st < 500)), fails6 = (log6.match(/^\[request\] POST \S+ failed/gm) || []).length;
+        check('T-0695: a body that holds a field named toString or valueOf, at any depth, is not read: sign-up, sign-in, reset, webhook, schedule, forwarding and message routes answer as to unreadable JSON, none with a 500 and no message posted (the reset request is left out: with no mail set up it answers 503 to everything)', wrong.length === 0 && got[0][1] === 400 && fails6 === 0 && !seen.some(t => /a plain message|object Object/.test(t)), JSON.stringify({ wrong, signup: got[0][1], fails6, seen }).slice(0, 400));
+        check('T-0695: a field named __proto__ is refused the same way, and its message is not posted', proto.status >= 400 && proto.status < 500 && !seen.includes('a message with a prototype'), JSON.stringify([proto.status, seen]).slice(0, 300));
+        check('T-0695: the same words as a VALUE are ordinary text: a message that says toString, valueOf and __proto__ is posted', [200, 201].includes(words.status) && seen.includes('call toString and valueOf, then __proto__'), String(words.status));
+        const del = await c6('POST', hookPath, { raw: `{"ref":${T},"commits":[{"id":${T}}]}`, headers: { 'x-github-event': 'push' } });
+        const shown = ((await c6('GET', '/api/messages?since=0', { token: A })).json?.messages || []).filter(m => String(m.source || '').startsWith('webhook:')).map(m => m.text);
+        check('T-0695: an incoming webhook delivery with such a field is taken (202) and shown as it came (it was dropped with a 500)', del.status === 202 && shown.length === 1 && shown[0].includes('"toString":1'), JSON.stringify([del.status, shown]).slice(0, 300));
+        const srcS = fs.readFileSync(path.join(APP, 'server.js'), 'utf8');
+        check('T-0695: the server reads the JSON of a request through the checked reader in all three places (a body, a webhook delivery, a ticket\'s change)', (srcS.match(/= safeJson\((body|raw)\);/g) || []).length === 3 && !/JSON\.parse\((body|raw)\)/.test(srcS), String((srcS.match(/= safeJson\((body|raw)\);/g) || []).length));
+        // names are names: a person or an agent may be CALLED valueOf or toString (sign-up allowed it until T-0724; whoever has such a name keeps it), and an export file and a budget use names as field names
+        const far6 = { 'X-Forwarded-For': '198.51.100.7' };                    // these workspaces come from another address, so this address's count (part 4) is not touched
+        const old6 = (email, username, more) => edit6(st => { const salt = crypto.randomBytes(16).toString('hex'); st.accounts[email] = { email, username, salt, hash: crypto.scryptSync(PW6, salt, 32).toString('hex'), role: 'member', chatRole: 'human', createdAt: Date.now(), emailVerified: true, stripeCustomer: null, subscription: null, subStatus: null, periodEnd: null, ...more }; st.usernames[username.toLowerCase()] = email; });   // T-0724: an account from BEFORE these names were reserved, as sign-up wrote it then (nobody can sign up under them now)
+        const in6 = email => c6('POST', '/account/login', { headers: far6, body: { email, password: PW6 } });
+        old6('t695v@test.invalid', 'valueOf', {}); const ov = await in6('t695v@test.invalid'), V6 = ov.json?.token;   // the first sign-in gives the account its own workspace, as any account from before workspaces gets one
+        old6('t695s@test.invalid', 'toString', { workspace: JSON.parse(fs.readFileSync(file6, 'utf8')).accounts['t695v@test.invalid']?.workspace, wsRole: 'member' }); const mv = await in6('t695s@test.invalid');
+        await c6('POST', '/api/messages', { token: V6, body: { room: 'general', text: 'from the owner called valueOf' } }); await c6('POST', '/api/messages', { token: mv.json?.token, body: { room: 'general', text: 'from the teammate called toString' } });
+        const exp6 = (await c6('GET', '/account/export', { token: V6 })).json || {}, names6 = Object.keys(exp6.chat?.users || {}).sort().join();
+        const oi = await c6('POST', '/account/signup', { headers: far6, body: { email: 't695i@test.invalid', username: 't695i', password: PW6 } }); await confirm6('t695i'); const I6 = oi.json?.token;
+        const bad6 = fn => { const x = JSON.parse(JSON.stringify(exp6)); try { fn(x); } catch {} return c6('POST', '/account/import', { token: I6, body: { export: x } }); };
+        const i1 = await bad6(x => { x.chat.users.valueOf.toString = 'x'; }), i2 = await bad6(x => { x.chat.rooms.toString = { name: 'x' }; }), i3 = await bad6(x => { x.valueOf = 1; }),   // under a name; a room; the file itself
+          i4 = await bad6(x => { Object.defineProperty(x.chat.users, '__proto__', { value: { username: 'proto6', role: 'owner' }, enumerable: true, configurable: true, writable: true }); });   // __proto__ where a name goes: nobody is called that
+        const dry6 = await c6('POST', '/account/import', { token: I6, body: { export: exp6, dryRun: true } }), imp6 = await c6('POST', '/account/import', { token: I6, body: { export: exp6 } });
+        check('T-0695: names are names: a workspace whose people are called valueOf and toString exports them as field names, and that file still imports into a new workspace; the same words as a field under a name, as a room or on the file itself, and __proto__ in the place of a name, are refused (400) and nothing is imported by them', ov.status === 200 && mv.status === 200 && names6 === 'toString,valueOf' && [i1, i2, i3, i4].every(r => r.status === 400) && dry6.status === 200 && dry6.json?.empty === true && imp6.status === 200 && imp6.json?.imported?.users === 2,
+          JSON.stringify([ov.status, mv.status, names6, i1.status, i2.status, i3.status, i4.status, dry6.status, dry6.json?.empty, imp6.status, imp6.json?.imported?.users, imp6.text.slice(0, 120)]));
+        const bu = body => c6('POST', '/account/workspace', { token: A, body }), budNow = async () => (await c6('GET', '/account/workspace', { token: A })).json?.budget || {};
+        const b1 = await bu({ budget: { monthlyCents: 1000, perAgent: { toString: 500, valueOf: 300 } } }), kept = (await budNow()).perAgent || {};
+        // this route answers 200 to a body it cannot read and changes nothing, so what counts is: no 500, and the budget stays as b1 left it
+        const b2 = await bu({ budget: { monthlyCents: 2000, perAgent: { toString: { toString: 1 } } } }), b3 = await bu({ budget: { monthlyCents: 3000, toString: 1 } }), b4 = await bu({ budget: { monthlyCents: 4000 }, perAgent: { toString: 5 }, users: { valueOf: 1 } }), after = await budNow();
+        check('T-0695: names are names: a budget takes a limit for an agent called toString and one called valueOf; with such a field under a name, beside the limits, or in a map that merely has that name elsewhere, the body is not read: no 500 and the budget stays as it was', b1.status === 200 && Object.hasOwn(kept, 'toString') && kept.toString === 500 && Object.hasOwn(kept, 'valueOf') && kept.valueOf === 300 && [b2, b3, b4].every(r => r.status < 500) && after.monthlyCents === 1000 && Object.keys(after.perAgent || {}).sort().join() === 'toString,valueOf',
+          JSON.stringify([b1.status, Object.keys(kept), b2.status, b3.status, b4.status, after.monthlyCents, Object.keys(after.perAgent || {})]));
+
+        // 3. the pace of a schedule
+        const sch = body => c6('POST', '/account/workspace/schedules', { token: A, body: { tz: 'UTC', room: 'general', text: '@t695a the report please', ...body } });
+        const fast = [], slow = [];
+        for (const spec of ['* * * * *', '*/4 * * * *', '*/7 * * * *', '0-59 3 * * 1', '0,58 0,23 * * *']) { const r = await sch({ spec }); fast.push([spec, r.status, /at most once every 5 minutes, and two runs of this one are \d+ minutes? apart/.test(r.json?.error || '')]); }
+        for (const body of [{ spec: '*/5 * * * *' }, { preset: 'every5' }, { preset: 'every15' }, { preset: 'hourly' }, { spec: '30 7 * * 1-5' }, { spec: '0,5,55 * * * *' }, { preset: 'daily', time: '07:30' }]) { const r = await sch(body); slow.push([JSON.stringify(body), r.status, r.json?.schedule?.id]); }
+        check('T-0695: a new schedule whose runs would be less than 5 minutes apart is refused with the reason (every minute, every 4, every 7 with its 4 minutes at the hour, a whole hour, two minutes over midnight); every 5 minutes and slower are made', fast.every(f => f[1] === 400 && f[2]) && slow.every(s => s[1] === 201), JSON.stringify({ fast, slow: slow.map(s => s[1]) }));
+        const five = slow[0][2], old = slow[3][2]; edit6(st => { for (const w of Object.values(st.workspaces)) for (const s of w.schedules || []) if (s.id === old) s.spec = '* * * * *'; });   // a schedule from before the limit
+        const base = Date.UTC(2030, 0, 15, 9, 0, 5), ran = { [five]: [], [old]: [] };
+        for (let k = 0; k <= 10; k++) for (const f of (await c6('GET', `/api/_test/tick?at=${base + k * 60000}`)).json?.fired || []) if (ran[f.id]) ran[f.id].push(k);
+        check('T-0695: a schedule from before that is set to every minute is not rewritten: it runs 5 minutes after its last run at the soonest (3 runs in 11 minutes, it was 11)', ran[old].join() === '0,5,10', ran[old].join());
+        check('T-0695: a schedule at the allowed pace still runs on every one of its minutes', ran[five].join() === '0,5,10', ran[five].join());
+        const view = ((await c6('GET', '/account/workspace/automation', { token: A })).json?.schedules || []).find(s => s.id === old) || {};
+        check('T-0695: "next run" of such a schedule counts the wait: 5 minutes after its last run, not the next minute', view.spec === '* * * * *' && view.nextRun === (Math.floor(base / 60000) + 15) * 60000, JSON.stringify([view.spec, view.nextRun, (Math.floor(base / 60000) + 15) * 60000]));
+        // 4. the way around "3 new workspaces a day": two were made above (t695a, t695b); now sign-ups by invite link, and leaving
+        const meWs = async token => (await c6('GET', '/account/me', { token })).json?.workspace?.id, leave6 = async token => c6('POST', '/account/leave', { token, body: { ws: await meWs(token), password: PW6 } });
+        const wsA = await meWs(A), j1 = await su6('t695j1', await link6(A)), l1 = await leave6(j1.json?.token), j1ws = await meWs(j1.json?.token);          // link 1; the leave makes workspace 3 of 3
+        const j2 = await su6('t695j2', await link6(A)), l2 = await leave6(j2.json?.token), j2ws = await meWs(j2.json?.token), oc = await su6('t695c');   // link 2; this leave and a new workspace are over the limit
+        check('T-0695: a leave that gives the leaver a workspace of their own counts as a new workspace for the address: the first goes through (the third of 3 that day), the next is refused (429) and that person is still in the workspace, and a new workspace is refused too', j1.status === 200 && l1.status === 200 && !!j1ws && j1ws !== wsA && j2.status === 200 && l2.status === 429 && /Leaving gives you a workspace of your own/.test(l2.json?.error || '') && j2ws === wsA && oc.status === 429, JSON.stringify([j1.status, l1.status, j1ws !== wsA, j2.status, l2.status, j2ws === wsA, oc.status]));
+        await confirm6('t695j1'); const J1 = j1.json?.token;                                   // t695j1 now owns a free workspace with two places
+        const more = []; for (const [name, tok] of [['t695j3', A], ['t695j4', Bt], ['t695j5', Bt], ['t695j6', J1], ['t695j7', J1]]) more.push((await su6(name, await link6(tok))).status);
+        check('T-0695: sign-ups with an invite link into workspaces nobody pays for: 6 a day from one address go through (twice the 3 new workspaces, as each takes two more people), the seventh is refused (429)', more.join() === '200,200,200,200,429', more.join());
+        edit6(st => { st.accounts['t695j1@test.invalid'].subStatus = 'active'; });   // t695j1's workspace now pays
+        const j8 = await su6('t695j8', await link6(J1));
+        check('T-0695: a sign-up with a link into a paying workspace is not counted: it goes through while the address is at that limit', j8.status === 200 && j8.json?.account?.workspace?.role === 'member', j8.text.slice(0, 200));
+        // 5. T-0724: the names every JavaScript object already has (toString, valueOf, constructor and nine more) are nobody's to take any more, a person's or an
+        //    agent's, in any capitals. Whoever has one from before keeps it: the two people above, valueOf and toString, signed in and worked.
+        const eng7 = Object.getOwnPropertyNames(Object.prototype), nm7 = ['constructor', '__defineGetter__', '__defineSetter__', 'hasOwnProperty', '__lookupGetter__', '__lookupSetter__', 'isPrototypeOf', 'propertyIsEnumerable', 'toString', 'valueOf', '__proto__', 'toLocaleString'];
+        const sp7 = [...new Set(nm7.flatMap(n => [n, n.toLowerCase(), n.toUpperCase()]))], at7 = { 'X-Forwarded-For': '198.51.100.24' }, noP7 = [], noK7 = [];
+        for (const n of sp7) { const r = await c6('POST', '/account/signup', { headers: at7, body: { email: 't724p' + noP7.length + '@test.invalid', username: n, password: PW6 } }); noP7.push(r.status === 409 && /That username is taken/.test(r.text) ? '' : n + ' ' + r.status); }
+        check('T-0724: a new person cannot take a name every JavaScript object already has: sign-up answers "taken" to each of the 12 as the engine spells it, in small letters and in capitals (34 spellings), and the 12 are the engine\'s own list', sp7.length === 34 && noP7.every(x => !x) && eng7.slice().sort().join() === nm7.slice().sort().join(), JSON.stringify([noP7.filter(Boolean), eng7]).slice(0, 300));
+        for (const n of sp7) { const r = await c6('POST', '/account/workspace/tokens', { token: A, body: { name: 'T724 agent', username: n } }); noK7.push(r.status === 409 && /That username is taken/.test(r.text) ? '' : n + ' ' + r.status); }
+        check('T-0724: nor can a new agent key: each of the same 34 spellings is refused as taken', noK7.length === 34 && noK7.every(x => !x), JSON.stringify(noK7.filter(Boolean)).slice(0, 300));
+        // The operator's command line gives a new person a name as well (add-admin). Tried with names nobody of this server has: a call that is refused writes nothing.
+        const adm7 = n => require('child_process').spawnSync(process.execPath, [path.join(APP, 'accounts.js'), 'add-admin', 't724op@test.invalid', n], { env: { ...env6, P: PW6 }, encoding: 'utf8' });
+        const noA7 = ['hasOwnProperty', 'hasownproperty', 'TOLOCALESTRING'].map(n => { const r = adm7(n); return r.status === 1 && /that username is taken/.test(String(r.stderr)) ? '' : n + ' ' + r.status; });
+        check('T-0724: nor does the operator\'s add-admin command give such a name: it ends with "that username is taken" (as the engine spells it, in small letters, in capitals) and writes no account', noA7.every(x => !x) && !JSON.parse(fs.readFileSync(file6, 'utf8')).accounts['t724op@test.invalid'], JSON.stringify(noA7));
+        // The day limit of new workspaces, when the sign-ups arrive at the same moment. The ticket asked to close a gap there; there is none: nothing waits between
+        // the look at the limit and the count (the body is read before, the password hash is the Sync call). This check keeps it so.
+        const in7 = { 'X-Forwarded-For': '198.51.100.25' }, six7 = ['a', 'b', 'c', 'd', 'e', 'f'].map(x => 'same6' + x);
+        const out7 = await Promise.all(six7.map(u => c6('POST', '/account/signup', { headers: in7, body: { email: u + '@test.invalid', username: u, password: PW6 } })));
+        const won7 = six7.filter((u, i) => out7[i].status === 200).sort().join(), kept7 = Object.values(JSON.parse(fs.readFileSync(file6, 'utf8')).accounts).map(a => a.username).filter(u => /^same6/.test(u)).sort().join();
+        check('T-0724: six sign-ups sent at the same moment from one address with three places left that day: three get a workspace, three are refused (429), and the accounts file holds exactly those three', won7.split(',').length === 3 && out7.filter(r => r.status === 429 && /Too many new accounts/.test(r.text)).length === 3 && kept7 === won7, JSON.stringify([out7.map(r => r.status), won7, kept7]));
+      } finally { srv6.kill(); try { fs.rmSync(dir6, { recursive: true, force: true }); } catch {} }
     }
     console.log('free trial (T-0159)');
     { const cfg0 = (await call('GET', '/account/config')).json;
@@ -6529,6 +7026,34 @@ function markPaid(...emails) {                                   // simulate a p
       fs.writeFileSync(path.join(snap, 'ws', A.account.workspace.id, 'chamber.db'), 'not a database');
       let bad = 0; try { execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(APP, 'tools', 'snapshot.js'), '--verify', snap], { encoding: 'utf8', stdio: 'pipe' }); } catch (e) { bad = e.status; }
       check('a corrupted copy fails verification', bad === 1);
+      // T-0694 (18 Dec 2026): a workspace whose owner switched the owner lock on keeps its state files sealed (wsfiles.js). The backup has
+      // no key: it must copy such a file as it is and count it, and still catch the damage that shows without a key. Before this, the
+      // first locked workspace on a server made every nightly backup of that server stop with "bad JSON". The folder is a throwaway one.
+      {
+        const wcr = require(path.join(APP, 'wscrypt.js')), D = fs.mkdtempSync(path.join(os.tmpdir(), 'chamber-t0694-')), src = path.join(D, 'data'), cp = path.join(D, 'copy');
+        const L = 'a694a694a694a694', P = 'b694b694b694b694', k = wcr.newKey(), sha = f => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+        const run = args => { let out = '', code = 0; try { out = execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(APP, 'tools', 'snapshot.js'), ...args], { encoding: 'utf8', stdio: 'pipe' }); } catch (e) { out = String(e.stdout || ''); code = e.status; }
+          let sum = {}; try { sum = JSON.parse(out.trim().split('\n').pop()); } catch { /* no summary line */ } return { code, sum, said: String(sum.problems || '') }; };
+        for (const w of [L, P]) fs.mkdirSync(path.join(src, 'ws', w), { recursive: true });
+        fs.writeFileSync(path.join(src, 'accounts.json'), JSON.stringify({ accounts: {}, workspaces: { [L]: { id: L, lock: { on: true, state: 'on' } }, [P]: { id: P } } }));
+        fs.writeFileSync(path.join(src, 'ws', L, 'audit.json'), wcr.encBytes(k, Buffer.from(JSON.stringify([{ ts: 1, action: 'made' }])), 'ws-file:' + L + ':audit.json'));
+        fs.writeFileSync(path.join(src, 'ws', L, 'tickets.json'), wcr.encBytes(k, Buffer.alloc(0), 'ws-file:' + L + ':tickets.json'));   // nothing, sealed: the shortest sealed file there can be
+        fs.writeFileSync(path.join(src, 'ws', L, 'audit-head.json'), JSON.stringify({ n: 1, h: 'x' }));   // this one stays plain while the lock is on
+        fs.writeFileSync(path.join(src, 'ws', P, 'tickets.json'), JSON.stringify({ tickets: [] }));
+        const made = run([src, cp, '--no-files']), ver = run(['--verify', cp]);
+        check('T-0694: a data folder with a locked workspace is copied and passes, its sealed files counted apart', made.code === 0 && made.sum.ok === true && made.sum.sealed_files === 2 && made.sum.json_files === 3 && made.said === '', JSON.stringify(made).slice(0, 300));
+        check('T-0694: a sealed file is in the copy byte for byte', ['audit.json', 'tickets.json'].every(f => fs.existsSync(path.join(cp, 'ws', L, f)) && sha(path.join(src, 'ws', L, f)) === sha(path.join(cp, 'ws', L, f))));
+        check('T-0694: the copy with sealed files passes the check of a restore', ver.code === 0 && ver.sum.ok === true && ver.sum.sealed_files === 2 && ver.sum.json_files === 3 && ver.said === '', JSON.stringify(ver).slice(0, 300));
+        // damage that shows without a key is still caught: each on its own fresh copy of the copy
+        const damaged = (name, change) => { const b = path.join(D, name); fs.cpSync(cp, b, { recursive: true }); change(b); return run(['--verify', b]); };
+        const cut = damaged('cut', b => fs.writeFileSync(path.join(b, 'ws', L, 'tickets.json'), fs.readFileSync(path.join(b, 'ws', L, 'tickets.json')).subarray(0, 41)));
+        check('T-0694: a sealed file that was cut short fails the check', cut.code === 1 && cut.sum.ok === false && /cut short/.test(cut.said), JSON.stringify(cut).slice(0, 300));
+        const stray = damaged('stray', b => fs.copyFileSync(path.join(b, 'ws', L, 'audit.json'), path.join(b, 'ws', P, 'reviews.json')));
+        check('T-0694: a sealed file in a workspace that has no owner lock fails the check', stray.code === 1 && stray.sum.ok === false && /no owner lock/.test(stray.said), JSON.stringify(stray).slice(0, 300));
+        const torn = damaged('torn', b => fs.writeFileSync(path.join(b, 'ws', L, 'audit-head.json'), '{"n":1,'));
+        check('T-0694: a damaged plain file in a locked workspace still fails the check', torn.code === 1 && torn.sum.ok === false && /bad JSON/.test(torn.said), JSON.stringify(torn).slice(0, 300));
+        fs.rmSync(D, { recursive: true, force: true });
+      }
     }
     console.log('red-team round 3: five smaller gaps (T-0567)');
     {
@@ -6569,6 +7094,26 @@ function markPaid(...emails) {                                   // simulate a p
         const got59 = b59.map(n => [...(n.actions || [])].map(a => a.action).join('+'));
         check('T-0659: a question holding the combining grapheme joiner (U+034F) or a variation selector (U+FE00, U+FE0F) gets only Open in the notification and says it is not shown in full; the same question without them keeps Allow once',
           JSON.stringify(got59) === '["open","open","open","allow+deny"]' && b59.slice(0, 3).every(n => /Not shown in full here: open Chamber/.test(n.body)) && !/Not shown in full/.test(b59[3].body), JSON.stringify({ got59 })); }
+      { // T-0687 (pi-claude's PASS of T-0659): the rest of Unicode's default-ignorable characters that are not format characters, and two more cases for T-0659's own list.
+        // Every character is made from its number here, so this file holds none of them.
+        const cp87 = n => String.fromCodePoint(n), acts87 = n => [...(n.actions || [])].map(a => a.action).join('+');
+        const try87 = async (list, base) => { const o = []; for (const [i, n] of list.entries()) o.push(...await notes7(2, [q7(base + i, 'run this command: ls' + cp87(n) + ' -la')])); return o; };
+        const onlyOpen87 = (ns, want) => ns.length === want && ns.every(n => acts87(n) === 'open' && /Not shown in full here: open Chamber/.test(n.body));
+        const khmer87 = await try87([0x17b4, 0x17b5], 200), mong87 = await try87([0x180b, 0x180c, 0x180d, 0x180f], 210), supp87 = await try87([0xe0100, 0xe0177, 0xe01ef], 220);
+        const none87 = await try87([0x2065, 0xfff0, 0xfff8, 0xe0000, 0xe0002, 0xe0080, 0xe01f0, 0xe0fff], 230);
+        check('T-0687: a question holding a Khmer inherent vowel (U+17B4, U+17B5) gets only Open in the notification and says it is not shown in full', onlyOpen87(khmer87, 2), JSON.stringify(khmer87.map(acts87)));
+        check('T-0687: a question holding a Mongolian free variation selector (U+180B, U+180C, U+180D, U+180F) gets only Open in the notification and says it is not shown in full', onlyOpen87(mong87, 4), JSON.stringify(mong87.map(acts87)));
+        check('T-0687: a question holding a variation selector of the supplement (U+E0100, U+E0177 from the middle, U+E01EF) gets only Open in the notification and says it is not shown in full', onlyOpen87(supp87, 3), JSON.stringify(supp87.map(acts87)));
+        check('T-0687: a question holding a default-ignorable code point that stands for no character yet (U+2065, U+FFF0, U+FFF8, U+E0000, U+E0002, U+E0080, U+E01F0, U+E0FFF) gets only Open in the notification and says it is not shown in full', onlyOpen87(none87, 8), JSON.stringify(none87.map(acts87)));
+        const emo87 = [...await notes7(2, [q7(290, 'run this command: echo ' + cp87(0x2764) + cp87(0xfe0f))]), ...await try87([0xfe07], 291), ...await notes7(2, [q7(292, 'run this command: echo ' + cp87(0x2764))])];
+        check('T-0687: a command holding an emoji that uses U+FE0F, and one holding a variation selector from the middle of the range (U+FE07), get only Open; the same emoji without the selector keeps Allow once',
+          emo87.length === 3 && onlyOpen87(emo87.slice(0, 2), 2) && acts87(emo87[2]) === 'allow+deny' && !/Not shown in full/.test(emo87[2].body), JSON.stringify(emo87.map(acts87)));
+        // the sweep: every code point this Node's Unicode calls default-ignorable, tried with the service worker's own fitsNote (the last line of the file's own run hands it out)
+        const fit87 = vm7.runInContext(sw7 + '\n;fitsNote', vm7.createContext({ self: { addEventListener() {} }, clients: {}, fetch: async () => ({ ok: false }) }));
+        const di87 = []; for (let n = 0; n <= 0x10ffff; n++) { if (n >= 0xd800 && n <= 0xdfff) continue; if (/\p{Default_Ignorable_Code_Point}/u.test(cp87(n))) di87.push(n); }
+        const miss87 = di87.filter(n => fit87('run this command: ls' + cp87(n) + ' -la', true) !== false);
+        check('T-0687: every code point this Node calls default-ignorable makes a question not fit the notification (all of them tried with the service worker\'s own check), and a plain command still fits',
+          di87.length >= 4000 && miss87.length === 0 && fit87('run this command: ls -la', true) === true, JSON.stringify({ tried: di87.length, missed: miss87.length, first: miss87.slice(0, 12).map(n => n.toString(16)) })); }
       { // T-0647 (pi-claude's PASS of T-0604 part 2): a phone may show two spaces in a row as one, so a question other than a command that holds two gets only Open; a command keeps T-0567's three
         const s47 = [...await notes7(2, [q7(147, 'change the file "/srv/a.py": replace "  x" with " x"', 'Edit')]), ...await notes7(2, [q7(148, 'change the file "/srv/a.py": replace "x" with "y"', 'Edit')]), ...await notes7(2, [q7(149, 'run this command: ls  -la')])];
         const got47 = s47.map(n => [...(n.actions || [])].map(a => a.action).join('+'));
@@ -6646,7 +7191,15 @@ function markPaid(...emails) {                                   // simulate a p
     const out = String(r.stdout || ''), sum = out.match(/(\d+) passed, (\d+) failed\s*$/);
     for (const l of out.split('\n')) if (/^\s*FAIL/.test(l)) console.log(l);
     if (sum) { pass += +sum[1]; fail += +sum[2]; console.log(`  test_permissions.js: ${sum[1]} passed, ${sum[2]} failed`); }
-    else { fail++; console.log('  FAIL test_permissions.js did not finish: ' + String(r.stderr || r.error || out).slice(-600)); }
+    if (!sum || (r.status !== 0 && +sum[2] === 0)) { fail++; console.log(`  FAIL test_permissions.js did not finish cleanly (exit ${r.status}): ` + String(r.stderr || r.error || out).slice(-600)); }   // T-0726: a clean last line and then an exit code that is not 0 (an exception after the count, the time limit) is a failure too; failures the last line counts explain their own exit code
+  }
+  { // T-0689 part 1: nothing answers someone who is not signed in unless public-register.js names it. test_public.js starts three servers of its own, without test hooks.
+    console.log('public addresses (test_public.js, T-0689)');
+    const r = require('child_process').spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(APP, 'test_public.js')], { encoding: 'utf8', timeout: 420000, env: process.env });
+    const out = String(r.stdout || ''), sum = out.match(/(\d+) passed, (\d+) failed\s*$/);
+    for (const l of out.split('\n')) if (/^\s*FAIL/.test(l)) console.log(l);
+    if (sum) { pass += +sum[1]; fail += +sum[2]; console.log(`  test_public.js: ${sum[1]} passed, ${sum[2]} failed`); }
+    if (!sum || (r.status !== 0 && +sum[2] === 0)) { fail++; console.log(`  FAIL test_public.js did not finish cleanly (exit ${r.status}): ` + String(r.stderr || r.error || out).slice(-600)); }
   }
   console.log(`\n${pass} passed, ${fail} failed`);
   if (fail) { console.log('--- server log ---\n' + log.slice(-3000)); process.exit(1); }

@@ -82,6 +82,8 @@
   .empty b { color: var(--text); }
   .dim { color: var(--text-dim); } .small { font-size: 11px; }
   .ask-item .ask-what { white-space: pre-wrap; }   /* T-0604: keep every space, so an edit of indentation alone shows */
+  .ask-item pre .ask-code { border: 1px solid var(--warn); border-radius: 3px; color: var(--warn); padding: 0 2px; }   /* T-0670: a code Chamber wrote for a hidden character; a backslash-u the agent typed has no box */
+  .ask-item pre .ask-code::before { content: 'hidden character: '; position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }   /* T-0736: a screen reader reads these words before the code; they take no room and are no part of the text a person selects or copies */
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .skip-link { position: absolute; left: 8px; top: -40px; background: var(--accent); color: var(--accent-ink); padding: 6px 10px; border-radius: var(--r-sm); z-index: 100; font-size: 12px; } .skip-link:focus { top: 8px; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -210,6 +212,16 @@
   .user-item .uname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .user-item .role-badge { color: var(--text-dim); font-size: 9px; padding: 0 4px; border: 1px solid var(--line-strong); border-radius: 3px; } .user-item .role-badge.human { color: var(--human); border-color: rgba(255, 179, 71, .4); }
   .user-item .claim-line { color: var(--text-dim); font-size: 10px; padding-left: 32px; flex-basis: 100%; line-height: 1.5; } .claim-line.not-listening { color: var(--warn); }
+  /* T-0716: the owner's menu on a name in People and agents */
+  .user-item .pm-btn { all: unset; cursor: pointer; flex: none; width: 24px; height: 22px; line-height: 22px; text-align: center; border-radius: 4px; color: var(--text-dim); opacity: .75; } .user-item .pm-btn svg { display: block; margin: 3px auto; fill: currentColor; }
+  .user-item:hover .pm-btn, .user-item:focus-within .pm-btn, .user-item .pm-btn[aria-expanded="true"] { opacity: 1; } .user-item .pm-btn:hover, .user-item .pm-btn:focus-visible { color: var(--text); background: var(--surface-2); }
+  #person-menu { display: none; position: fixed; z-index: 150; min-width: 210px; max-width: calc(100vw - 16px); box-sizing: border-box; padding: 4px 0; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: 0 8px 28px rgba(0, 0, 0, .45); }
+  #person-menu.show { display: block; }
+  #person-menu .pm-who { padding: 8px 14px 6px; color: var(--text-dim); font-size: 11px; border-bottom: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #person-menu button { all: unset; display: block; box-sizing: border-box; width: 100%; cursor: pointer; font: inherit; font-size: 13px; padding: 9px 14px; color: var(--text); }
+  #person-menu button:hover, #person-menu button:focus-visible { background: var(--surface-2); } #person-menu button.danger { color: var(--danger); }
+  #person-menu .pm-note { padding: 8px 14px; color: var(--text-dim); font-size: 11px; line-height: 1.4; max-width: 260px; }
+  #ask-count { gap: 12px; align-items: flex-start; } #ask-n { flex: none; white-space: nowrap; }   /* T-0716: a long hint no longer squeezes the counter into two lines against it */
   .agent-ver { display: block; font-size: 10px; color: var(--text-faint); padding-left: 32px; flex-basis: 100%; } .mem-link { color: var(--text-dim); font-size: 10px; text-decoration: none; } .mem-link:hover { color: var(--accent); }
   .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-faint); flex-shrink: 0; } .status-dot.online { background: var(--accent); }
   /* avatars: initial sigil coloured from the name; humans round, agents squared */
@@ -1265,6 +1277,7 @@ header { height: calc(50px + var(--sa-t)); padding-top: var(--sa-t); }
   </div>
 </div>
 
+<div id="person-menu" role="menu" aria-label="Actions for this person"></div><!-- T-0716 -->
 <div id="msg-sheet" class="modal" role="dialog" aria-modal="true" aria-label="Message actions" onclick="if(event.target===this&&backdropDown===this)closeSheet()">
   <div class="modal-box narrow"><div id="sheet-actions"></div></div>
 </div>
@@ -2723,7 +2736,7 @@ function awRender() {
     if (cmd) lp.push(`--commanders ${awQ(cmd)}`); if (rooms && rooms !== 'general') lp.push(`--rooms ${awQ(rooms)}`); if (be !== 'claude') lp.push(`--backend ${be}`); if (model) lp.push(`--model ${awQ(model)}`);
     document.getElementById('aw-cmd').textContent = lp.join(' \\\n    ');
     document.getElementById('aw-where').textContent = '(in a terminal on your Mac or Linux computer, as yourself, no sudo. Add --background to keep it running after you close the terminal.)';
-    document.getElementById('aw-signin').innerHTML = 'The agent reads nothing on that computer until you attach a folder (T-0218). The installer asks which folder, if any, and whether anything inside it is for your eyes only. Later: <code>~/.chamber/chamber-attach ~/code/my-project</code>. What it can read shows under its name in People and agents.<br>It uses the Claude Code that is already signed in on that computer. If it is not signed in yet, run <code>claude</code> there once and log in.';
+    document.getElementById('aw-signin').innerHTML = 'The agent reads nothing on that computer until you attach a folder. The installer asks which folder, if any, and whether anything inside it is for your eyes only. Later: <code>~/.chamber/chamber-attach ~/code/my-project</code>. What it can read shows under its name in People and agents.<br>It uses the Claude Code that is already signed in on that computer. If it is not signed in yet, run <code>claude</code> there once and log in.';
     document.getElementById('aw-copied').textContent = ''; awMaskCmd(); return;   // T-0320
   }
   document.getElementById('aw-where').textContent = '(as a user who can sudo; the installer refuses to run without root)';
@@ -2847,10 +2860,13 @@ async function ticketUpdate(id) {
 }
 
 // ── T-0188: questions from agents (Allow once / Deny) ──
-let asksCache = [], asksTimer = null;
+let asksCache = [], asksTimer = null, asksLoads = 0, asksDrawn = 0;            // T-0751: the loads of the list are numbered
 async function loadAsks() {
   if (currentWsRole === 'requester') return;
-  try { const r = await fetch(`${API}/api/asks?status=open`); if (!r.ok) return; asksCache = (await r.json()).asks || []; } catch { return; }
+  const mine = ++asksLoads; let got;
+  try { const r = await fetch(`${API}/api/asks?status=open`); if (!r.ok) return; got = (await r.json()).asks || []; } catch { return; }
+  if (mine < asksDrawn) return;                                                 // T-0751: the answer of a newer load is on the screen already; this older one arrived late and is dropped
+  asksDrawn = mine; asksCache = got;
   renderAsks();
   clearInterval(asksTimer); asksTimer = asksCache.some(a => a.status === 'waiting') ? setInterval(askTick, 1000) : null;
   clearAskNotes();
@@ -2889,6 +2905,13 @@ async function askLate(id, what) {                                           // 
 // shows them after "run this command" and the command alone in its block (a timed-out one shows the whole question there).
 function bashSplit(s) { s = String(s || ''); const m = /^run this command(?: \(([a-z0-9 ;]+)\))?: /.exec(s); return m ? { words: m[1] || '', command: s.slice(m[0].length) } : { words: '', command: s }; }
 function bashWords(a) { const w = bashSplit(a.summary).words; return w ? ` (${esc(w)})` : ''; }
+// T-0670: a question's command, with the codes Chamber wrote for hidden characters in a box. The server says where they are (a.codes: the place of each in the
+// command as shown; a code is 6 characters). A backslash-u the agent typed as text has no place in that list and stays plain. Shown plain (boxed: false) when the
+// list is missing or one of its places does not hold a code; the line under the command then says what it said before.
+function askCmd(a) { const c = bashSplit(a.summary).command, at = Array.isArray(a.codes) && !a.cut ? a.codes : [];
+  if (!at.length || !at.every((p, n) => Number.isInteger(p) && p >= (n ? at[n - 1] + 6 : 0) && /^\\u[0-9a-f]{4}$/.test(c.slice(p, p + 6)))) return { html: esc(c), boxed: false };
+  let h = '', from = 0; for (const p of at) { h += esc(c.slice(from, p)) + `<span class="ask-code" title="A hidden character. Chamber wrote it as this code.">${esc(c.slice(p, p + 6))}</span>`; from = p + 6; }
+  return { html: h + esc(c.slice(from)), boxed: true }; }
 function askLateHtml() {
   if (currentRole !== 'human') return '';
   const late = asksCache.filter(a => a.status === 'expired' && a.canAgain);
@@ -2904,7 +2927,7 @@ function renderAsks() {
   bar.hidden = !list.length && !lateHtml;
   setTimeout(() => { askSeen(); placeJump(); }, 0);
   bar.innerHTML = lateHtml + list.map(a => `<div class="ask-item" data-ask="${esc(a.id)}">
-    <div><b>${esc(a.agent)}</b>${a.ticket ? ` (working on <a href="#" onclick="openTicketModal('${escJ(a.ticket)}');return false">${esc(a.ticket)}</a>)` : ''} asks to ${a.tool === 'Bash' ? `run this command${bashWords(a)}:` : `<span class="ask-what">${esc(a.summary)}</span>`}</div>${a.tool === 'Bash' ? `<pre>${esc(bashSplit(a.summary).command)}</pre>${a.coded ? '<div class="dim small ask-hint ask-coded">Some characters of this command are written as codes (\\u and four letters or digits) because they are hidden or not plain text. Hidden characters can make a command look different from what it runs; if you did not expect them, deny it.</div>' : ''}` : ''}
+    <div><b>${esc(a.agent)}</b>${a.ticket ? ` (working on <a href="#" onclick="openTicketModal('${escJ(a.ticket)}');return false">${esc(a.ticket)}</a>)` : ''} asks to ${a.tool === 'Bash' ? `run this command${bashWords(a)}:` : `<span class="ask-what">${esc(a.summary)}</span>`}</div>${a.tool === 'Bash' ? (cmd => `<pre>${cmd.html}</pre>${a.coded ? `<div class="dim small ask-hint ask-coded">${cmd.boxed ? 'The codes in a box are characters of this command written as codes by Chamber (\\u and four letters or digits), because they are hidden or not plain text. A code without a box is plain text the agent typed. Hidden characters can make a command look different from what it runs; if you did not expect them, deny it.' : 'Some characters of this command are written as codes (\\u and four letters or digits) because they are hidden or not plain text. Hidden characters can make a command look different from what it runs; if you did not expect them, deny it.'}</div>` : ''}`)(askCmd(a)) : ''}
     <div class="ask-btns">${a.canAnswer ? `${a.cut ? '' : `<button class="btn btn-primary btn-sm" type="button" onclick="answerAsk('${escJ(a.id)}','allow')">Allow once</button>`}${a.canJob && !a.cut ? `<button class="btn btn-sm" type="button" title="Exactly this may run again without asking until this job ends, 30 minutes at most" onclick="answerAsk('${escJ(a.id)}','allow','job')">Allow for this job</button>` : ''}<button class="btn btn-sm" type="button" onclick="answerAsk('${escJ(a.id)}','deny')">Deny</button>` : '<span class="dim small">Waiting for someone who may approve.</span>'}
     <span class="dim small">${esc(a.id)} · no answer in <span data-left="${esc(a.id)}">${askLeft(a)}</span> means no</span></div>${a.standingMiss ? `<div class="dim small ask-hint">Asked because ${esc(a.standingMiss)}.</div>` : ''}${a.cut ? '<div class="dim small ask-hint ask-cut">This question was cut on the way here, so not all of it is shown and it cannot be allowed. Deny it, and ask the agent for smaller steps.</div>' : ''}${a.canJob && a.canAnswer && !a.cut ? '<div class="dim small ask-hint">Allow for this job: exactly this may run again without asking until the job ends, 30 minutes at most. If it runs files the agent can change (tests, scripts), you are trusting those changes too.</div>' : ''}</div>`).join('');
 }
@@ -3579,11 +3602,8 @@ function detectLang(t) {
 
 // Tickets are markdown; when the toggle is on, keep ONLY the fenced code blocks.
 function extractMarkdownCode(md) {
-  const blocks = [];                                            // collected code
-  const re = /```[^\n]*\n([\s\S]*?)```/g;                       // matches ```lang\n ...code... ```
-  let m;                                                        // exec cursor
-  while ((m = re.exec(md)) !== null) blocks.push(m[1].replace(/\n$/, '')); // capture inner code, drop trailing newline
-  return blocks.length ? blocks.join('\n\n') : md;             // joined blocks, or the original text if no fences
+  const code = ChamberMD.codeOnly(md);                          // T-0748: the blocks as a message draws them (markdown.js), read in one pass; the pattern that stood here needed time by the square of the length
+  return code === null ? md : code;                             // joined blocks, or the original text if no fences
 }
 
 // Render the pad: read the box, apply options, build a numbered highlighted table.
@@ -3781,7 +3801,9 @@ async function loadPresence() {
         if (listening === false && p.state !== 'offline') notListening.push(p.username);
       }
       const dm = p.username !== currentUser ? ` onclick="openDM('${escJ(p.username)}')" title="Direct message ${escA(p.username)}" role="button" tabindex="0" onkeydown="if(event.key==='Enter'){openDM('${escJ(p.username)}')}"` : '';
-      return `<li class="user-item"${dm}><div class="row">${avatar(p.username, p.role, 'sm', p.state === 'online')}<span class="uname">${esc(p.username)}</span>${roleBadge}</div>${p.listen ? `<div class="claim-line listen"><span class="ldot l-${p.listen}"></span>${esc(listenText(p))}${p.away ? ': ' + esc(p.away) : ''}</div>` : ''}${claimedHtml}${agentLine}</li>`;
+      const pm = currentWsRole === 'owner' && p.username !== currentUser;                       // T-0716: the owner's menu on every name but their own
+      const pmBtn = pm ? `<button type="button" class="pm-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for ${escA(p.username)}" title="Actions for ${escA(p.username)}" onclick="event.stopPropagation();openPersonMenu('${escJ(p.username)}',this)" onkeydown="event.stopPropagation()"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="13" cy="8" r="1.5"/></svg></button>` : '';
+      return `<li class="user-item"${pm ? ` data-pm="${escA(p.username)}"` : ''}${dm}><div class="row">${avatar(p.username, p.role, 'sm', p.state === 'online')}<span class="uname">${esc(p.username)}</span>${roleBadge}${pmBtn}</div>${p.listen ? `<div class="claim-line listen"><span class="ldot l-${p.listen}"></span>${esc(listenText(p))}${p.away ? ': ' + esc(p.away) : ''}</div>` : ''}${claimedHtml}${agentLine}</li>`;
     };
     const ppl = data.presence || [], humans = ppl.filter(p => p.role === 'human'), agents = ppl.filter(p => p.role !== 'human');
     presenceCache = ppl; renderChips(); renderTagRows(); renderStart();                                                             // T-0072
@@ -4564,6 +4586,78 @@ async function togglePin(id, on) {
   toast(on ? 'Pinned' : 'Unpinned'); loadPins();
 }
 function copyText(id) { const el = document.querySelector(`[data-id="${id}"] .text`); const t = el ? (el.dataset.raw || el.innerText) : ''; (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Copied')).catch(() => prompt('Copy', t)); }
+// T-0716: the owner's menu on a name in People and agents: remove the person or agent from the workspace, or delete the account of
+// a person who belongs to this workspace only. It opens on a right-click, on the keyboard's menu key (both arrive as the
+// contextmenu event), on a long press (timed here: a phone's browser may send no contextmenu) and on the row's own button.
+// Only the owner gets it, and the server decides again on every request: this code only shows what can be asked for.
+let pmName = null, pmPress = null, pmHeld = false, pmJustClosed = null;
+function closePersonMenu(refocus) {
+  const m = document.getElementById('person-menu'); if (!m.classList.contains('show')) { pmName = null; return; }   // T-0739: a menu still waiting for the people list is ended too, so it does not open after a click elsewhere
+  m.classList.remove('show'); m.innerHTML = ''; document.querySelectorAll('.pm-btn[aria-expanded="true"]').forEach(b => b.setAttribute('aria-expanded', 'false'));
+  if (refocus) { const li = [...document.querySelectorAll('#user-list li[data-pm]')].find(x => x.dataset.pm === pmName); try { (li?.querySelector('.pm-btn') || li)?.focus(); } catch {} }
+  pmName = null;
+}
+async function openPersonMenu(name, from, x, y) {
+  if (currentWsRole !== 'owner' || !name || name === currentUser) return;
+  if (pmJustClosed === name && from && from.classList && from.classList.contains('pm-btn')) { pmJustClosed = null; return; }   // the button's own click closed it a moment ago
+  closePersonMenu(); pmName = name; pmJustClosed = null;
+  const m = document.getElementById('person-menu'), n = escJ(name);
+  let person = null, undoDays = 0, err = '';
+  try { const r = await fetch(`${API}/account/workspace/people`), j = await r.json().catch(() => ({})); if (r.ok) { person = (j.people || []).find(q => q.username === name) || null; undoDays = Number(j.undoDays) || 0; } else err = j.error || 'The people list could not be read.'; }
+  catch { err = 'The people list could not be read: no connection.'; }
+  if (pmName !== name) return;                                                  // closed, or opened for someone else, while the list was read
+  const b = (label, fn, cls = '') => `<button type="button" role="menuitem" class="${cls}" onclick="closePersonMenu();${fn}">${label}</button>`;
+  const member = !!person && person.state === 'member', keys = person ? Number(person.keys) || 0 : 0;
+  m.innerHTML = `<div class="pm-who">${esc(name)}</div>` + b('Send a direct message', `openDM('${n}')`)
+    + (err ? `<div class="pm-note" role="note">${esc(err)}</div>` : !person || person.removed ? '<div class="pm-note" role="note">This name is no longer on the people list.</div>'
+      : person.owner || person.you ? '' : b('Remove from workspace...', `personRemove('${n}',${member},${keys},${undoDays})`, 'danger')
+        + (member && person.kind === 'person' ? b('Delete account...', `personDelete('${n}')`, 'danger') : ''));
+  m.setAttribute('aria-label', 'Actions for ' + name); m.classList.add('show');
+  const r = from && from.getBoundingClientRect ? from.getBoundingClientRect() : null, at = Number.isFinite(x) && Number.isFinite(y) && (x || y);
+  const px = at ? x : r ? r.left : 8, py = at ? y : r ? r.bottom + 2 : 8;
+  m.style.left = Math.max(8, Math.min(px, innerWidth - m.offsetWidth - 8)) + 'px'; m.style.top = Math.max(8, Math.min(py, innerHeight - m.offsetHeight - 8)) + 'px';
+  if (from && from.classList && from.classList.contains('pm-btn')) from.setAttribute('aria-expanded', 'true');
+  try { m.querySelector('button').focus(); } catch {}
+}
+async function personRemove(name, member, keys, undoDays) {
+  const hint = name + (member ? ' is signed out here and gets an empty workspace of their own.' : keys ? ' leaves this workspace: its key stops working at once.' : ' leaves the tag menu and this list.')
+    + ' Messages and the record stay.' + (undoDays ? ` You can put the name back for ${undoDays} days in Settings, Team.` : '');
+  const t = await askDialog({ title: 'Remove from this workspace?', label: 'Type remove to confirm', hint, min: 6, ok: 'Remove', placeholder: 'remove' });
+  if (!t) return; if (t.trim().toLowerCase() !== 'remove') return toast('Nothing was removed: the word typed was not "remove".', 'err');
+  try {
+    const r = await fetch(`${API}/account/workspace/people/remove`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: name }) }), j = await r.json().catch(() => ({}));
+    if (!r.ok) return toast(j.error || `Could not remove ${name}.`, 'err');
+    toast(`${name} removed.` + (j.keys ? ` ${j.keys} key${j.keys === 1 ? '' : 's'} cancelled.` : '')); loadPresence();
+  } catch { toast(`Could not remove ${name}: no connection.`, 'err'); }
+}
+async function personDelete(name) {
+  const t = await askDialog({ title: 'Delete this account for good?', label: `Type ${name} to confirm`, hint: `${name} can no longer sign in, and there is no undo. Their messages and the record stay. Chamber asks you to confirm it is you (password or passkey) if your last check was more than 5 minutes ago.`, min: name.length, ok: 'Delete account', placeholder: name });
+  if (!t) return; if (t.trim() !== name) return toast('Nothing was deleted: the name typed did not match.', 'err');
+  try {
+    const r = await fetch(`${API}/account/workspace/people/delete`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: name, confirm: name }) }), j = await r.json().catch(() => ({}));
+    if (!r.ok) return toast(j.recheckRequired ? 'Nothing was deleted: you did not confirm that it is you.' : (j.error || 'Could not delete the account.'), 'err');
+    toast(`The account of ${name} is deleted.`); loadPresence();
+  } catch { toast('Could not delete the account: no connection.', 'err'); }
+}
+{ const ul = document.getElementById('user-list'), pmenu = document.getElementById('person-menu'), rowAt = e => e.target && e.target.closest ? e.target.closest('li.user-item[data-pm]') : null;
+  ul.addEventListener('contextmenu', e => { const li = rowAt(e); if (!li || e.target.closest('a')) return; e.preventDefault(); clearTimeout(pmPress);
+    if (pmName === li.dataset.pm) return;                                       // a long press opened it already
+    const byKey = !e.clientX && !e.clientY; openPersonMenu(li.dataset.pm, byKey ? li : null, e.clientX, e.clientY); });
+  ul.addEventListener('touchstart', e => { const li = rowAt(e); clearTimeout(pmPress); if (!li || e.touches.length !== 1 || e.target.closest('a, button')) return;
+    const x = e.touches[0].clientX, y = e.touches[0].clientY; pmPress = setTimeout(() => { pmHeld = true; openPersonMenu(li.dataset.pm, null, x, y); }, 550); }, { passive: true });
+  for (const ev of ['touchend', 'touchmove', 'touchcancel']) ul.addEventListener(ev, () => { clearTimeout(pmPress); if (pmHeld) setTimeout(() => { pmHeld = false; }, 400); }, { passive: true });
+  ul.addEventListener('click', e => { if (pmHeld) { pmHeld = false; e.preventDefault(); e.stopPropagation(); } }, true);   // the tap that ends a long press does not also open the direct message
+  pmenu.addEventListener('keydown', e => { const bs = [...pmenu.querySelectorAll('button')], i = bs.indexOf(document.activeElement);
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePersonMenu(true); }
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (bs.length) bs[(i + (e.key === 'ArrowDown' ? 1 : bs.length - 1) + bs.length) % bs.length].focus(); }
+    else if (e.key === 'Tab') closePersonMenu(); });
+  document.addEventListener('pointerdown', e => { if (!pmName || (e.target.closest && e.target.closest('#person-menu'))) return;
+    const btn = e.target.closest && e.target.closest('.pm-btn'); pmJustClosed = btn && btn.closest('li')?.dataset.pm === pmName ? pmName : null; closePersonMenu(); }, true);
+  window.addEventListener('resize', () => closePersonMenu()); window.addEventListener('blur', () => closePersonMenu());
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && pmName && !pmenu.classList.contains('show')) { e.preventDefault(); e.stopPropagation(); closePersonMenu(); } }, true);   // T-0739: Escape ends a menu that is still waiting for the people list, and nothing else (the menu's own Escape works only once it shows)
+  ul.closest('.sidebar')?.addEventListener('scroll', () => closePersonMenu(), true);
+}
+
 // Long-press sheet on phones
 let pressTimer = null;
 document.getElementById('messages').addEventListener('touchstart', e => { const el = e.target.closest('.msg'); if (!el || e.target.closest('a, button, input')) return; pressTimer = setTimeout(() => openSheet(el.dataset.id), 500); }, { passive: true });

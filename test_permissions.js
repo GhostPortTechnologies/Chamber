@@ -331,6 +331,7 @@ if (p.match(/^\/api\/fine$/)) e(); if (/^(api|account)$/i.test(first)) f();`);
       'ws.settings': { run: role => call('POST', '/account/workspace', { token: T[role], body: { retentionDays: 0 } }) },
       'ws.members': { run: role => call('POST', '/account/workspace/remove', { token: T[role], body: { username: 'nobody-here' } }) },
       'ws.people': { run: role => call('POST', '/account/workspace/people/remove', { token: T[role], body: { username: 'nobody-here' } }) },   // T-0357
+      'ws.people.delete': { run: role => call('POST', '/account/workspace/people/delete', { token: T[role], body: { username: 'nobody-here', confirm: 'nobody-here' } }) },   // T-0716
       'ws.peoplelist': { run: role => call('GET', '/account/workspace/people', { token: T[role] }) },   // T-0357
       'ws.invites': { run: role => call('POST', '/account/workspace/invite-reset', { token: T[role], body: { role: 'nonsense' } }) },
       'ws.roles': { run: role => call('POST', '/account/workspace/role', { token: T[role], body: { username: 'nobody-here', role: 'member' } }) },

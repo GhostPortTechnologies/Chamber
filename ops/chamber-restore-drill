@@ -1,6 +1,6 @@
 #!/bin/bash
 # chamber-restore-drill (T-0026): prove the newest backup actually restores. Weekly (Sunday 04:30 UTC) or by hand.
-#  1. Download the newest chamber-*.tgz, compare its sha256 with the metadata written at upload time.
+#  1. Download the newest chamber-* archive (.tar.zst since T-0711, .tgz before), compare its sha256 with the metadata written at upload time.
 #  2. Extract to a scratch dir and run tools/snapshot.js --verify (integrity_check on every db, JSON parses).
 #  3. Boot a throwaway Chamber on 127.0.0.1:<a free port below the kernel's outgoing range, T-0602> against the restored copy
 #     and require /api/health = 200 from it.
@@ -62,7 +62,10 @@ aws s3 cp "s3://$BUCKET/$KEY" "$W/b.tgz" --only-show-errors || fail "download fa
 WANT=$(aws s3api head-object --bucket $BUCKET --key "$KEY" --query 'Metadata.sha256' --output text 2>/dev/null)
 GOT=$(sha256sum "$W/b.tgz" | cut -d' ' -f1)
 if [ -n "$WANT" ] && [ "$WANT" != None ]; then [ "$WANT" = "$GOT" ] || fail "sha256 mismatch (upload $WANT, download $GOT)"; else echo "note: $KEY has no sha256 metadata (pre-v2 backup), skipping checksum"; fi
-as_app tar -C "$W/restore" -xzf - < "$W/b.tgz" || fail "extract failed"       # unpacked by the app's account into its own subfolder; root only hands it the bytes
+case "$KEY" in   # unpacked by the app's account into its own subfolder; root only hands it the bytes. T-0711: the archive's name says how it is packed (the download is called b.tgz either way)
+  *.tar.zst) as_app zstd -dc < "$W/b.tgz" | as_app tar -C "$W/restore" -xf - || fail "extract failed" ;;   # pipefail, set above: a damaged or cut archive fails here (zstd's own checksum)
+  *) as_app tar -C "$W/restore" -xzf - < "$W/b.tgz" || fail "extract failed" ;;
+esac
 R="$W/restore/chamber"
 VER=$(as_app node --disable-warning=ExperimentalWarning "$APP/tools/snapshot.js" --verify "$R" 2>&1 | tail -1) || fail "verification: $VER"
 # T-0602 (2026-12-12): the port. It was 30000 + RANDOM % 20000, and most of that is the kernel's range for outgoing connections

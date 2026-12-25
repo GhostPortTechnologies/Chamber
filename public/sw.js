@@ -15,7 +15,7 @@ const askTag = id => 'ask-' + id, isAskTag = t => /^ask-A-\d+$/.test(t || '');
 // characters, blank fillers). Otherwise the notification shows the start and only Open, so a command padded after a harmless
 // start cannot be allowed unread. The app shows all of it.
 const FIT = 80;
-const fitsNote = (s, cmd) => s.length <= FIT && !(cmd ? /\s{3}/ : /\s{2}/).test(s) && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u034f\u115f\u1160\u2800\u3164\uffa0\ufe00-\ufe0f]/u.test(s);   // T-0598: U+2800 (Braille blank) too; T-0659: U+034F and the variation selectors U+FE00 to U+FE0F (no width, nothing shown, and not format characters)
+const fitsNote = (s, cmd) => s.length <= FIT && !(cmd ? /\s{3}/ : /\s{2}/).test(s) && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180f\u2065\ufff0-\ufff8\u2800\u3164\uffa0\ufe00-\ufe0f\u{e0000}-\u{e0fff}]/u.test(s);   // T-0598: U+2800 (Braille blank) too; T-0659: U+034F and the variation selectors U+FE00 to U+FE0F (no width, nothing shown, and not format characters); T-0687: the rest of Unicode's default-ignorable characters that are not format characters (U+17B4, U+17B5, U+180B to U+180D, U+180F, U+2065, U+FFF0 to U+FFF8, and all of U+E0000 to U+E0FFF), written out, not as a property a browser might not know
 async function waitingAsks() {                                                // the questions this person may answer; null when Chamber cannot be asked (signed out, offline)
   try {
     const quick = self.AbortSignal && AbortSignal.timeout ? { signal: AbortSignal.timeout(5000) } : {};   // a slow line must not hold the notification back

@@ -19,6 +19,49 @@ if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(BASE)) { console.error('refusing: this c
 let pass = 0, fail = 0;
 const check = (name, ok, detail = '') => { if (ok) { pass++; console.log('  ok   ' + name); } else { fail++; console.log('  FAIL ' + name + (detail ? '  -> ' + String(detail).slice(0, 300) : '')); } };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// T-0750, reads that cannot go stale. In playwright-core 1.64.1 six reads of a locator take TWO steps (Locator._withElement: evaluate,
+// evaluateHandle, boundingBox, screenshot, scrollIntoViewIfNeeded, selectText): the element is found, then acted on. A part of the page
+// that script builds can be drawn again in between; the second step then acts on a node that is no longer in the page: a read comes
+// back empty, a scroll throws (24 Dec 2026: release 10 stopped that way, on a page that was right). safe750 gives every locator of
+// this check three reads of its own. Their second step asks first, in the same call inside the page, whether the element is still in
+// the page; when it is not, the element is found again. Only public calls of the library (elementHandle, a handle's evaluate), and
+// nothing changes at the places that read. Any other two-step read is written down in raw750. A pass ends with two checks.
+let raw750 = [], hook750 = null;                    // hook750: for the check's own test, something to do between the two steps, once
+const DEF750 = 12000;                               // a read with no limit of its own gets the limit most pages of this check set (setDefaultTimeout; two set 15000); the FIND keeps the page's own, as before
+const between750 = async () => { const k = hook750; if (k) { hook750 = null; await k(); } };
+const safe750 = page => { const proto = Object.getPrototypeOf(page.locator('body')), plain = proto._withElement;
+  if (proto._safe750) return true; if (typeof plain !== 'function' || typeof proto.elementHandle !== 'function') return false;   // the library changed: the checks at the end of the pass fail and say so
+  proto._safe750 = true;
+  proto._withElement = function (task, options) { raw750.push(((options && options.title) || 'read') + ': ' + String(this._selector).slice(0, 150));
+    return plain.call(this, async (h, left) => { await between750(); return task(h, left); }, options); };
+  const on750 = true;                               // a control copy turns the three reads off; the library's own are then used, and the test's redraw shows the stale read
+  if (!on750) return true;
+  const plainEvaluate = proto.evaluate;
+  proto.evaluate = async function (fn, arg, options) {
+    if (typeof fn !== 'function') return plainEvaluate.call(this, fn, arg, options);
+    const inPage = new Function('el', 'a', 'if (!el.isConnected) return { gone750: true }; return Promise.resolve((' + String(fn) + ')(el, a)).then(v => ({ v }));');
+    const lim = options && options.timeout;
+    for (const end = Date.now() + (lim || DEF750); ;) {
+      const h = await this.elementHandle(lim ? { timeout: Math.max(1, end - Date.now()) } : {});
+      try { await between750(); const r = await h.evaluate(inPage, arg); if (!r.gone750) return r.v; } finally { await h.dispose().catch(() => {}); }
+      if (Date.now() > end) throw new Error('T-0750: the element left the page each time it was found: ' + this._selector);
+      await sleep(30); } };
+  // as the library gives it: null only for an element that is not laid out (display none); no frame inside a page is read this way in this check
+  proto.boundingBox = function (options) { return this.evaluate(el => { if (!el.getClientRects().length) return null; const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }, undefined, options); };
+  // as the library does it: wait until the element can be seen (a size in both directions, not hidden) and has kept its place for
+  // two frames, then scroll (in Chromium the element's own scrollIntoViewIfNeeded centres it when it is out of view, as the library's call does)
+  proto.scrollIntoViewIfNeeded = async function (options) { const lim = options && options.timeout;
+    for (const end = Date.now() + (lim || DEF750); ;) {
+      const r = await this.evaluate(async el => { const at = () => { const b = el.getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; };
+        for (let a = at(), i = 0; i < 30; i++) { await new Promise(f => requestAnimationFrame(f)); if (!el.isConnected) return 'the element left the page'; const b = at();
+          if (a.join() === b.join()) { if (!(b[2] > 0 && b[3] > 0) || getComputedStyle(el).visibility !== 'visible') return 'the element cannot be seen';
+            if (el.scrollIntoViewIfNeeded) el.scrollIntoViewIfNeeded(true); else el.scrollIntoView({ block: 'center', inline: 'center' }); return 'done'; }
+          a = b; }
+        return 'the element keeps moving'; }, undefined, { timeout: Math.max(1, end - Date.now()) });
+      if (r === 'done') return;
+      if (Date.now() > end) throw new Error('T-0750: could not scroll into view (' + r + '): ' + this._selector);
+      await sleep(30); } };
+  return true; };
 const SIZES = {
   phone: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1' },
   desktop: { viewport: { width: 1280, height: 800 } },
@@ -64,6 +107,7 @@ async function run(size) {
     return p; };
   { const nc = browser.newContext.bind(browser); browser.newContext = async (...a) => { const c = await nc(...a); const np = c.newPage.bind(c); c.newPage = async (...b) => quietLoads(await np(...b)); return c; }; }
   const ctx = await browser.newContext(SIZES[size]); const page = await ctx.newPage(); page.setDefaultTimeout(12000);
+  raw750 = []; const safeOn = safe750(page);   // T-0750
   let errs = [];
   const expectedRefusals = new Set();                  // T-0596: "<status> <path>" of a refusal a step asks for on purpose
   page.on('pageerror', e => errs.push('script error: ' + e.message));
@@ -674,6 +718,24 @@ async function run(size) {
       const scopeJ = await page.evaluate(async id => ((await (await fetch('/api/asks')).json()).asks || []).find(a => a.id === id)?.scope, madeJ);
       check(`${size}: an agent that can honour it gets a third button, Allow for this job, with what it trusts said plainly, inside the screen; a tap answers for the job`, /Allow once/.test(txtJ) && /Allow for this job/.test(txtJ) && /Deny/.test(txtJ) && /you are trusting those changes too/.test(txtJ) && fitsJ && scopeJ === 'job', JSON.stringify({ txtJ: txtJ.slice(0, 240), fitsJ, scopeJ }));
     });
+    await step('the bar of open questions: an older answer that arrives late does not overwrite a newer one (T-0751)', async () => {
+      const made = await page.evaluate(async () => { const r = await fetch('/api/asks', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sessionStorage.getItem('bcAsker') }, body: JSON.stringify({ room: 'general', tool: 'Bash', summary: 'run this command: git status --short', waitSec: 300 }) }); return r.status; });
+      await page.evaluate(() => loadAsks()); const it = page.locator('#ask-bar .ask-item', { hasText: 'git status --short' }).first(); await it.waitFor();
+      // The answer to the NEXT load of the list is fetched at once (so it holds the list as it is now, with the question in it) and
+      // handed to the page only when the test says so: after the question was answered and the bar redrawn from a newer load.
+      let held = false, fetched, release; const got = new Promise(r => { fetched = r; }), gate = new Promise(r => { release = r; });
+      const hold = async route => { if (held) return route.continue(); held = true; const resp = await route.fetch(); fetched(); await gate; await route.fulfill({ response: resp }).catch(() => {}); };
+      await page.route('**/api/asks?status=open', hold);
+      try {
+        page.evaluate(() => { loadAsks(); }).catch(() => {});                                 // the older load: asked now, answered late
+        await Promise.race([got, sleep(5000)]);
+        await it.locator('button', { hasText: 'Deny' }).click(); await page.locator('#ask-bar').waitFor({ state: 'hidden' });   // answered; the newer load has drawn the empty bar
+        const before = await page.evaluate(() => ({ shown: !!document.querySelector('#ask-bar .ask-item'), loads: typeof asksLoads === 'number' ? asksLoads : null }));
+        release(); await sleep(500);                                                           // the older answer reaches the page now
+        const after = await page.evaluate(() => ({ shown: [...document.querySelectorAll('#ask-bar .ask-item')].some(e => e.offsetParent && /git status --short/.test(e.textContent)), bar: !!document.getElementById('ask-bar')?.offsetParent }));
+        check(`${size}: T-0751: an answer for the list of open questions that arrives after a newer one is dropped: the question that was answered meanwhile does not come back into the bar`, made === 201 && held && before.shown === false && after.shown === false && after.bar === false, JSON.stringify({ made, held, before, after }));
+      } finally { release(); await page.unroute('**/api/asks?status=open', hold).catch(() => {}); await page.evaluate(() => loadAsks()).catch(() => {}); }
+    });
     await step('a question arrives as a notification with Allow once / Deny', async () => {       // T-0210
       // The test browser (headless shell) cannot display notifications at all, so the two display calls of the service worker are
       // replaced by a recorder. Everything else is the real thing: the push event, the worker's own request for the waiting
@@ -883,8 +945,8 @@ async function run(size) {
     });
     await step('a scheduled message says it was scheduled', async () => {                              // T-0214
       const made = await page.evaluate(async () => {
-        const r = await fetch('/account/workspace/schedules', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ spec: '* * * * *', tz: 'UTC', room: 'general', text: 'Scheduled check: is everything still running?' }) });
-        const d = await r.json(); await fetch('/api/_test/tick?at=' + Date.now());
+        const r = await fetch('/account/workspace/schedules', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ spec: '*/5 * * * *', tz: 'UTC', room: 'general', text: 'Scheduled check: is everything still running?' }) });   // T-0695: every 5 minutes is the fastest a schedule may run
+        const d = await r.json(); await fetch('/api/_test/tick?at=' + Math.floor(Date.now() / 300000) * 300000);   // the last minute such a schedule was due
         return { status: r.status, id: d.schedule && d.schedule.id };
       });
       await page.click('.tab[data-view="chat"]'); await page.evaluate(() => { if (currentRoom !== 'general') switchRoom('general'); });
@@ -893,6 +955,29 @@ async function run(size) {
       const fits = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
       check(`${size}: a message a schedule posted carries a Scheduled tag next to the name, says nobody typed it, and links to that schedule; ordinary messages have no tag`, made.status === 201 && info.text === 'Scheduled' && info.href === '/billing#sched-' + made.id && /Nobody typed this just now/.test(info.title || '') && info.plain < info.all && fits, JSON.stringify({ made, info, fits }));
       await page.evaluate(async id => { await fetch('/account/workspace/schedules/' + id, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ delete: true }) }); }, made.id);
+    });
+    await step('code boxes in the room: a review part between four backticks is one box, and so is a command between three on one line', async () => {   // T-0685 part B and T-0725: ONE step, two messages, two checks
+      const f3 = '`'.repeat(3), f4 = '`'.repeat(4), head = 'A made-up review part, 1 of 1';   // no fingerprint in this one: the second message has one
+      const body = " const open = '" + f3 + "bash';\n-" + f3 + "old\n+" + f3 + "js\n " + f3 + "\n+the line after the inner three";
+      const post = text => page.evaluate(async text => { const r = await fetch('/api/messages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: currentUser, room: 'general', text }) }); return { status: r.status, id: ((await r.json()).message || {}).id }; }, text);
+      const look = async (sent, name) => { const row = page.locator(`.msg[data-id="${sent.id}"]`); await row.waitFor(); await row.scrollIntoViewIfNeeded(); await shot(name);
+        return row.evaluate(el => { const t = el.querySelector('.text') || el, pres = [...t.querySelectorAll('pre')], rest = t.cloneNode(true); rest.querySelectorAll('.codeblock, pre').forEach(x => x.remove());
+          return { boxes: pres.length, code: pres[0] ? pres[0].textContent : '', lang: (t.querySelector('.codebar .lang') || {}).textContent || '', want: ChamberMD.detectLang('ls -la'), outside: rest.textContent.replace(/\s+/g, ' ').trim(), links: [...t.querySelectorAll('a.shalink')].map(a => a.textContent), fits: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1 }; }); };
+      const part = await post(head + '\n' + f4 + 'diff\n' + body + '\n' + f4);
+      const line = await post('run ' + f3 + 'ls -la' + f3 + ' here\nPASS 0123456789abcdef on a made-up change\nfixed in 5e0ef8a');   // made up: a review's fingerprint is 16 hex digits
+      await page.click('.tab[data-view="chat"]'); await page.evaluate(() => { if (currentRoom !== 'general') switchRoom('general'); });
+      const a = await look(part, 'review-part'), b = await look(line, 't0725-one-line-block');
+      check(`${size}: a review part between four backticks, with lines of three inside, is drawn in the room as ONE code box that holds every line; only its first line stands outside the box, and the page is not wider than the screen (T-0685)`,
+        part.status === 201 && a.boxes === 1 && a.code === body && a.lang === 'diff' && a.outside === head && a.fits, JSON.stringify(a).slice(0, 500));
+      check(`${size}: three backticks, a command and three backticks on ONE line are drawn in the room as one code box that holds the command; no word of it is taken for the language, the words around it stay, the 16 digits after PASS are no commit link while the commit in the next line is one, and the page is not wider than the screen (T-0725)`,
+        line.status === 201 && b.boxes === 1 && b.code === 'ls -la' && b.lang === b.want && b.lang !== 'ls' && /^run here ?PASS 0123456789abcdef on a made-up change ?fixed in 5e0ef8a$/.test(b.outside) && b.links.length === 1 && b.links[0] === '5e0ef8a' && b.fits, JSON.stringify(b).slice(0, 500));
+      // T-0748: the Code tab's "extract code from markdown" reads a text's blocks as a message draws them (it had a pattern of its own)
+      await page.click('.tab[data-view="code"]'); await page.fill('#code-input', 'words\n' + f4 + 'js\nconst a = b;\n' + f3 + '\nconst c = d;\n' + f4 + '\nmore words ' + f3 + 'ls -la' + f3 + ' and the end');   // no digit in this sample: the Code tab's highlighter breaks a line with a number (found by this step's first run; T-0761)
+      const whole = await page.locator('#code-output td.src').count(); await page.check('#code-mdextract');
+      const only = (await page.locator('#code-output td.src').allTextContents()).map(x => x.replace(/\u00a0/g, '')), stat = (await page.textContent('#code-stat')) || ''; await shot('t0748-only-the-code');
+      await page.uncheck('#code-mdextract'); await page.fill('#code-input', ''); await page.click('.tab[data-view="chat"]');
+      check(`${size}: the Code tab's "extract code from markdown" keeps a block of four whole, with the line of three inside it, and reads a block on one line, as a message draws them (T-0748)`,
+        whole === 7 && only.join('\n') === 'const a = b;\n' + f3 + '\nconst c = d;\n\nls -la' && /^5 lines/.test(stat), JSON.stringify({ whole, only, stat }));
     });
     await step('accent row: RGB and the custom colour (Settings > Display, T-0329)', async () => {                            // 2026-11-13: RGB added; the colour chooser used to look like a sixth ready-made colour
       await page.click('.tab[data-view="chat"]');
@@ -1171,11 +1256,41 @@ async function run(size) {
       expectedRefusals.add('403 /account/workspace/ownerkey');     // as above: only the wrong password's own refusal
       try { await page.fill('#rec-chg-pw', 'not-the-password'); await page.click('#rec-key-rewrap'); await page.locator('#rec-key-msg', { hasText: /Password is wrong/ }).waitFor({ timeout: 60000 }); }
       finally { expectedRefusals.delete('403 /account/workspace/ownerkey'); }
+      // T-0664 (pi-claude's PASS of T-0595, point 2): the wrong password changed nothing on the server. The page is loaded afresh, so its keys come from the server,
+      // and the first passphrase must still open the saved copy. Then the change form is filled again for the right password.
+      await page.goto(BASE + '/billing', { waitUntil: 'networkidle' }); await page.evaluate(() => { location.hash = 'data'; }); await page.locator('#rec-saved .row-item').first().waitFor();
+      await page.fill('#rec-open-pass', 'a passphrase for the browser check'); await page.locator('#rec-saved .row-item').first().locator('a[data-open]').click();
+      const stillOpens = await page.locator('#rec-saved-msg', { hasText: /Opened here in your browser/ }).waitFor({ timeout: 20000 }).then(() => true, () => false);   // T-0738: 20 s, not 60: a failure here is named inside the time a pass may take
+      await page.locator('#rec-key-change').scrollIntoViewIfNeeded(); await page.fill('#rec-old', 'a passphrase for the browser check'); await page.fill('#rec-new', 'a second passphrase for the check');
       await page.fill('#rec-chg-pw', pw); await page.click('#rec-key-rewrap'); await page.locator('#rec-key-msg', { hasText: /Passphrase changed/ }).waitFor({ timeout: 60000 }); await shot('t0595-passphrase-changed');
       const cleared = await page.evaluate(() => ['rec-old', 'rec-new', 'rec-chg-pw'].every(id => document.getElementById(id).value === ''));
       await page.fill('#rec-old', 'a second passphrase for the check'); await page.fill('#rec-new', 'a passphrase for the browser check'); await page.fill('#rec-chg-pw', pw); await page.click('#rec-key-rewrap');
       await page.locator('#rec-key-msg', { hasText: /Passphrase changed/ }).waitFor({ timeout: 60000 });
-      check(`${size}: changing the passphrase asks for the account password every time: none and a wrong one change nothing, the right one changes it and the fields are emptied (T-0595)`, cleared);
+      check(`${size}: changing the passphrase asks for the account password every time: none and a wrong one change nothing, the right one changes it and the fields are emptied (T-0595)`, cleared && stillOpens, JSON.stringify({ cleared, stillOpens }));
+      // T-0664 point 1: "Lost both? Start over" sends the account password from the change form's own field (rec-chg-pw), not from the hidden set form's. Before each
+      // try the message is emptied; it is read once it says how the try ended, so a page that read another field fails this check at once, not after a long wait.
+      // The new key gets the same passphrase words, so the later steps and the second screen size go on as before.
+      page.removeAllListeners('dialog');                                            // the keep-for part above leaves a one-time dialog handler behind (no dialog comes there); two handlers on one dialog would both answer it
+      const recCode = () => page.evaluate(() => document.getElementById('rec-code').textContent || '');
+      const fresh = async pwTry => { await page.fill('#rec-new', 'a passphrase for the browser check'); await page.fill('#rec-chg-pw', pwTry);
+        await page.evaluate(() => { document.getElementById('rec-key-msg').textContent = ''; }); page.removeAllListeners('dialog'); page.once('dialog', d => d.accept()); await page.click('#rec-key-fresh');   // T-0738: a try in which no confirm box came leaves no handler behind for the next one
+        const ended = await page.locator('#rec-key-msg', { hasText: /Enter your account password|Password is wrong|Passphrase set|characters or more/ }).waitFor({ timeout: 60000 }).then(() => true, () => false);
+        return { ended, msg: await page.locator('#rec-key-msg').innerText(), code: await recCode() }; };
+      const codeBefore = await recCode(), f0 = await fresh('');
+      expectedRefusals.add('403 /account/workspace/ownerkey');     // as above: only the wrong password's own refusal
+      let f1; try { f1 = await fresh('not-the-password'); } finally { expectedRefusals.delete('403 /account/workspace/ownerkey'); }
+      await page.fill('#rec-old', 'typed as the old passphrase');                    // T-0737: Start over does not read this field; whatever was typed there must be gone after it
+      await page.evaluate(() => { document.getElementById('rec-open-pass').value = 'typed to open a saved copy'; });   // the same for this field (set by script: it may be out of sight)
+      const f2 = await fresh(pw); if (/Passphrase set/.test(f2.msg)) await page.locator('#rec-code-box').scrollIntoViewIfNeeded();   // only when there is a new code to show: a box that stays hidden must fail the check below, not stop the step
+      await shot('t0664-start-over');
+      const left737 = await page.evaluate(() => Object.fromEntries(['rec-old', 'rec-new', 'rec-chg-pw', 'rec-open-pass'].map(id => [id, document.getElementById(id).value.length])));
+      const mask = c => c.replace(/[A-Z2-9]/g, 'X');
+      check(`${size}: "Lost both? Start over" asks for the account password in the change form: none and a wrong one start nothing, the right one makes a new key and shows a new recovery code (T-0664)`,
+        /Enter your account password/.test(f0.msg) && f0.code === codeBefore && /Password is wrong/.test(f1.msg) && f1.code === codeBefore
+        && /Passphrase set/.test(f2.msg) && /^[A-Z2-9]{4}(-[A-Z2-9]{4}){5}$/.test(f2.code) && f2.code !== codeBefore,
+        JSON.stringify({ f0: f0.msg.slice(0, 60), same0: f0.code === codeBefore, f1: f1.msg.slice(0, 60), same1: f1.code === codeBefore, f2: f2.msg.slice(0, 60), code2: mask(f2.code), new2: f2.code !== codeBefore }));
+      check(`${size}: T-0737: after "Lost both? Start over" has made the new key, the change form is empty (the new passphrase, what was typed as the old one, the account password) and so is the field for opening a saved copy`,
+        /Passphrase set/.test(f2.msg) && left737['rec-old'] === 0 && left737['rec-new'] === 0 && left737['rec-chg-pw'] === 0 && left737['rec-open-pass'] === 0, JSON.stringify({ f2: f2.msg.slice(0, 40), left: left737 }));
     });
     await step('account page: owner lock on, locked, unlocked, off', async () => {                     // T-0222
       page.removeAllListeners('dialog');                                            // an earlier step may leave a one-time dialog handler behind
@@ -1518,6 +1633,167 @@ async function run(size) {
         JSON.stringify({ team, teamMore }));
       if (phoneSize) check(`${size}: on a phone the back button returns to the menu of groups (T-0313)`, !!backed && backed.nav && backed.show === '' && backed.groups.length === 0, JSON.stringify(backed));
       check(`${size}: a link to a section (the owner lock) opens its group, Data, with the red Danger zone at the bottom (T-0313)`, data.show === 'data' && data.groups.join() === 'data' && dz.zone && dz.last && data.fits, JSON.stringify({ data, dz }));
+    });
+    await step('Settings on a phone: All settings first in every section, and buttons for roles, transfer, pause and delete (T-0721)', async () => {
+      // Chamber's own answers with one more person and one schedule in them. The calls a tap here would make are answered here, so nothing real changes.
+      const phoneSize = page.viewportSize().width <= 820, mate = 'mate-t0721', sent = { role: null, sched: [], xfer: 0, ws: 0, auto: 0 };
+      const R = { ws: '**/account/workspace', role: '**/account/workspace/role', xfer: '**/account/workspace/transfer', auto: '**/account/workspace/automation', sch: '**/account/workspace/schedules/a0721' };
+      const more = (route, add) => (async () => { const r = await route.fetch(), j = await r.json(); add(j); await route.fulfill({ response: r, json: j }); })().catch(() => route.continue().catch(() => {}));
+      await page.route(R.ws, route => route.request().method() !== 'GET' ? route.continue() : more(route, j => { j.members = [...(j.members || []), { username: mate, role: 'member', chatRole: 'human', lastSeen: Date.now() }]; sent.ws++; }));
+      await page.route(R.auto, route => more(route, j => { j.schedules = [...(j.schedules || []), { id: 'a0721', spec: '0 9 * * 1-5', tz: 'UTC', room: 'general', text: 'Morning check: is everything still running?', enabled: true, nextRun: Date.now() + 36e5, lastRun: 0, runs: 0, by: mate }]; sent.auto++; }));
+      await page.route(R.role, route => { sent.role = JSON.parse(route.request().postData() || '{}'); return route.fulfill({ json: { ok: true } }); });
+      await page.route(R.xfer, route => { sent.xfer++; return route.fulfill({ json: {} }); });
+      await page.route(R.sch, route => { sent.sched.push(JSON.parse(route.request().postData() || '{}')); return route.fulfill({ json: { ok: true } }); });
+      const until = async f => { for (let i = 0; i < 60 && !f(); i++) await page.waitForTimeout(50); return !!f(); };
+      try {
+        // a full load, so the page draws the answers above: the step before leaves the page at /billing#owner-lock, and going to /billing#team from there would change only the # part and load nothing
+        await page.goto(BASE + '/billing', { waitUntil: 'networkidle' }); await page.locator('#set-nav').waitFor({ state: 'attached' });
+        const open = async g => { await page.evaluate(id => { location.hash = id; }, g); await page.waitForFunction(id => document.getElementById('billing-box').dataset.show === id, g, { timeout: 5000 }).catch(() => {});
+          await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))); };
+        // one look at the section on screen: is All settings the first thing, inside the first screen; how big are the things T-0721 names
+        const look = () => page.evaluate(() => { window.scrollTo(0, 0);
+          const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+          const back = document.getElementById('set-back'), br = back.getBoundingClientRect(), cards = [...document.querySelectorAll('#set-main .set-card')].filter(vis), kinds = {}, small = [];
+          const kind = e => e.id === 'set-back' ? 'back' : e.matches('[data-role-open]') ? 'role' : e.closest('.role-pick') ? 'pick' : e.closest('#ws-xfer') ? 'transfer' : e.closest('#sch-list') ? 'schedule' : e.matches('summary') ? 'details' : e.matches('.set-more') ? 'more' : 'remove';
+          for (const e of [...document.querySelectorAll('#set-back, #ws-members .row-actions button, #ws-xfer button, #sch-list .row-actions button, #audit-list .au-more > summary, #set-main .set-more')].filter(vis)) {
+            const r = e.getBoundingClientRect(), k = kind(e); kinds[k] = (kinds[k] || 0) + 1; if (r.width < 43.5 || r.height < 43.5) small.push(`${k} "${e.textContent.trim().slice(0, 20)}" ${Math.round(r.width)}x${Math.round(r.height)}`); }
+          return { first: vis(back) && br.top >= 0 && br.bottom <= innerHeight && cards.length > 0 && cards.every(c => c.getBoundingClientRect().top >= br.bottom - 1), top: Math.round(br.top), cards: cards.length, kinds, small }; });
+        const walk = {}, seen = {}, small = [], w722 = {};
+        // T-0722, a second look at the section on screen: boxes without a label, two boxes side by side in a row of boxes, a hint that does not fit its box,
+        // text under 12 px, a label over a box under 13 px or in capitals, a button marked hidden that still shows
+        const look722 = () => page.evaluate(() => { const root = document.getElementById('billing-box');
+          const vis = e => e.checkVisibility() && getComputedStyle(e).visibility !== 'hidden' && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0;
+          const name = e => (e.id ? '#' + e.id : e.tagName.toLowerCase()) + (e.placeholder ? ` "${e.placeholder.slice(0, 24)}"` : '');
+          const boxes = [...root.querySelectorAll('input, select, textarea')].filter(b => !/^(hidden|checkbox|radio|submit|button|file|color|range)$/.test(b.type) && vis(b));
+          const noLabel = boxes.filter(b => !(b.labels && b.labels.length) && !b.getAttribute('aria-label') && !b.getAttribute('aria-labelledby')).map(name), beside = [], cut = [], tiny = [];
+          for (const row of root.querySelectorAll('.inline-form')) { const bs = boxes.filter(b => row.contains(b)).map(b => [b, b.getBoundingClientRect()]);
+            for (let i = 0; i < bs.length; i++) for (let j = i + 1; j < bs.length; j++) if (bs[i][1].top < bs[j][1].bottom - 1 && bs[j][1].top < bs[i][1].bottom - 1) beside.push(name(bs[i][0]) + ' + ' + name(bs[j][0])); }
+          const pen = document.createElement('canvas').getContext('2d');
+          for (const b of boxes) { if (b.tagName !== 'INPUT' || !b.placeholder || b.value) continue; const cs = getComputedStyle(b); pen.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+            const wide = pen.measureText(b.placeholder).width, room = b.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight); if (wide > room + 1) cut.push(`${name(b)} ${Math.round(wide)} px in ${Math.round(room)}`); }
+          const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+          for (let n = walker.nextNode(); n; n = walker.nextNode()) { const e = n.parentElement, t = n.nodeValue.trim(); if (!t || !e || e.closest('option, script, style') || !vis(e)) continue;
+            const px = parseFloat(getComputedStyle(e).fontSize); if (px < 11.95) tiny.push(`${px}px "${t.slice(0, 24)}"`); }
+          const caps = [...new Set(boxes.flatMap(b => [...(b.labels || [])]))].filter(l => l.htmlFor && vis(l) && (parseFloat(getComputedStyle(l).fontSize) < 12.95 || getComputedStyle(l).textTransform !== 'none')).map(l => l.textContent.trim().slice(0, 24));
+          const marked = [...root.querySelectorAll('button[hidden], .btn[hidden]')].filter(b => { const c = b.closest('.set-card'); return !!c && c.checkVisibility(); });
+          return { boxes: boxes.length, noLabel, beside, cut, tiny: tiny.slice(0, 8), tinyN: tiny.length, caps, marked: marked.length, shown: marked.filter(vis).map(name) }; });
+        let warnWords = [], helpTap = null; const h722 = {};
+        // T-0722, the help texts of the section on screen: none cut off; each folded one shows a first part that ends a sentence and takes at most two lines, with the rest hidden behind More
+        const lookHelp = () => page.evaluate(() => { const out = { folds: 0, cut: [], long: [], open: [] };
+          for (const p of document.querySelectorAll('#billing-box .set-card p.sub')) { if (!p.checkVisibility() || !p.getBoundingClientRect().height) continue;
+            const cs = getComputedStyle(p), m = p.querySelector(':scope > .set-more'), say = t => t.trim().replace(/\s+/g, ' ').slice(0, 32);
+            if ((cs.webkitLineClamp || 'none') !== 'none' || p.classList.contains('clamp') || p.scrollHeight > p.clientHeight + 2) out.cut.push(say(p.textContent));
+            if (!m) continue; out.folds++;
+            let lead = ''; for (let n = p.firstChild; n && n !== m; n = n.nextSibling) lead += n.textContent;
+            const lines = Math.round((m.getBoundingClientRect().top - p.getBoundingClientRect().top) / (parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.5)), rest = m.nextElementSibling;
+            if (!(lines >= 1 && lines <= 2) || !/[.!?]$/.test(lead.trim())) out.long.push(`${lines} lines "${say(lead)}"`);
+            if (!rest || !rest.classList.contains('set-rest') || !rest.hidden || rest.textContent.trim().length < 20) out.open.push(say(lead)); }
+          return out; });
+        // one real tap on the first More that shows: the rest of that help text appears and the button goes
+        const tapMore = async () => { const got = await page.evaluate(() => { const m = [...document.querySelectorAll('#set-main .set-card p.sub > .set-more')].find(b => b.checkVisibility()); if (!m) return false; m.parentElement.dataset.t0722 = '1'; m.scrollIntoView({ block: 'center' }); return true; });
+          if (!got) return null; const p = page.locator('#set-main p.sub[data-t0722]'), rest = e => { const r = e.querySelector('.set-rest'); return { hidden: r ? r.hidden : null, btn: !!e.querySelector('.set-more'), high: !!r && r.getBoundingClientRect().height > 0 }; };
+          const was = await p.evaluate(rest).catch(() => ({})); await p.locator('.set-more').click({ timeout: 5000 }).catch(() => {});
+          const now = await p.evaluate(rest).catch(() => ({})); await shot('t0722-you-more'); return { was: was.hidden, ...now }; };
+        const note = (g, m) => { walk[g] = m; for (const k in m.kinds) seen[k] = (seen[k] || 0) + m.kinds[k]; for (const s of m.small) small.push(g + ': ' + s); };
+        if (phoneSize) {
+          await page.waitForFunction(() => [...document.querySelectorAll('#set-nav [data-go]')].filter(b => !b.hidden).length >= 9, null, { timeout: 8000 }).catch(() => {});
+          w722.menu = await look722();                                                    // the menu itself, and what its two warnings say when they show
+          warnWords = await page.evaluate(() => ['notify', 'ai'].map(g => { const b = document.querySelector(`#set-nav [data-go="${g}"]`); if (!b) return ''; const had = b.classList.contains('warn'); b.classList.add('warn');
+            const words = getComputedStyle(b, '::after').content; if (!had) b.classList.remove('warn'); return words; }));
+          for (const g of await page.evaluate(() => [...document.querySelectorAll('#set-nav [data-go]')].filter(b => !b.hidden).map(b => b.dataset.go))) { await open(g);
+            const need = { team: '#ws-members [data-role-open]', rules: '#sched-a0721', data: '#audit-list .au-more' }[g]; if (need) await page.locator(need).first().waitFor({ timeout: 8000 }).catch(() => {});
+            note(g, await look()); w722[g] = await look722(); h722[g] = await lookHelp(); if (g === 'you') { await shot('t0721-you-top'); helpTap = await tapMore(); }
+            const show = { ai: ['#pair-code', 't0722-ai-labels'], rules: ['#sch-preset', 't0722-rules-new-schedule'], data: ['#rec-key-box', 't0722-data-passphrase'] }[g];
+            if (show) { await page.evaluate(sel => { const e = document.querySelector(sel); if (e) e.scrollIntoView({ block: 'center' }); }, show[0]); await shot(show[1]); }
+            if (g === 'rules') { await page.evaluate(() => { const e = document.querySelector('#gh-form + p.sub'); if (e) e.scrollIntoView({ block: 'center' }); }); await shot('t0722-rules-github'); } }   // the GitHub box, for a person to look at: the key text keeps "for this one repository" in front of More
+        }
+        // Team: one Change role button for the added person; its list holds the four other roles; a role in it is sent
+        await open('team'); const row = page.locator('#ws-members .row-item', { hasText: mate }); await row.locator('[data-role-open]').waitFor({ timeout: 8000 }).catch(() => {});
+        const rowState = () => page.evaluate(u => { const r = [...document.querySelectorAll('#ws-members .row-item')].find(x => x.textContent.includes(u)); if (!r) return null; const b = r.querySelector('[data-role-open]'), l = r.querySelector('.role-pick');
+          return { opens: r.querySelectorAll('[data-role-open]').length, links: r.querySelectorAll('.row-actions a').length, exp: b ? b.getAttribute('aria-expanded') : '', roles: l ? [...l.querySelectorAll('button[data-role]')].filter(x => x.getBoundingClientRect().height > 0).map(x => x.dataset.to).join() : '' }; }, mate);
+        const edge = () => row.evaluate(r => { const b = r.querySelector('[data-remove]') || r.querySelector('[data-role-open]'); return b ? Math.round(r.getBoundingClientRect().right - b.getBoundingClientRect().right) : null; }).catch(() => null);   // how far the row's last button is from the row's right edge
+        const shut = await rowState(), edgeShut = await edge(); await row.locator('[data-role-open]').click({ timeout: 5000 }).catch(() => {}); const opened = await rowState(), edgeOpen = await edge();
+        if (phoneSize) note('team, list open', await look()); await row.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {}); await shot('t0721-team-roles');
+        // the page draws the list again after a change of role: wait for its "Saved" note, so the next tap is not undone by that redraw
+        const wsBefore = sent.ws; await row.locator('.role-pick [data-to="viewer"]').click({ timeout: 5000 }).catch(() => {}); await until(() => sent.role && sent.ws > wsBefore);
+        await page.locator('#ws-members .saved-note', { hasText: 'is now viewer' }).waitFor({ timeout: 8000 }).catch(() => {});
+        check(`${size}: T-0721: each person has one Change role button that opens a list of the other roles, and a role chosen there is sent`,
+          !!shut && !!opened && shut.opens === 1 && shut.links === 0 && shut.exp === 'false' && shut.roles === '' && opened.exp === 'true' && opened.roles === 'admin,approver,viewer,requester' && !!sent.role && sent.role.username === mate && sent.role.role === 'viewer',
+          JSON.stringify({ shut, opened, sent: sent.role }));
+        if (!phoneSize) check(`${size}: T-0721: a person's buttons stay at the right edge of the row while the list of roles is open`, edgeShut !== null && edgeShut <= 2 && edgeOpen !== null && edgeOpen <= 2, JSON.stringify({ edgeShut, edgeOpen }));
+        // Transfer ownership: one button under the list, in no person's row; its form asks who (nobody is picked when it opens), says what happens and asks for the password; Cancel sends nothing
+        const xb = page.locator('#ws-xfer-open'); await xb.waitFor({ timeout: 8000 }).catch(() => {});
+        const x0 = await page.evaluate(() => ({ n: document.querySelectorAll('#ws-xfer-open').length, inRow: !!document.querySelector('#ws-members .row-item #ws-xfer-open, #ws-members [data-transfer]'), form: !!document.getElementById('tr-form'),
+          gap: (() => { const b = document.getElementById('ws-xfer-open'), n = [...document.querySelectorAll('#billing-box p')].find(e => /Agents and old names/.test(e.textContent)); return b && n ? Math.round(n.getBoundingClientRect().top - b.getBoundingClientRect().bottom) : null; })() }));
+        await xb.click({ timeout: 5000 }).catch(() => {});
+        const x1 = await page.evaluate(() => { const f = document.getElementById('tr-form'), who = document.getElementById('tr-who'), pw = document.getElementById('tr-pw');
+          return { form: !!f, who: who ? [...who.options].map(o => o.value) : [], picked: who ? who.value : null, whoLabel: !!(who && who.labels.length), pwLabel: !!(pw && pw.type === 'password' && pw.labels.length), says: !!f && /the owner/.test(f.innerText) && /subscription/.test(f.innerText) }; });
+        const x1b = await page.evaluate(who => { const s = document.getElementById('tr-who'), b = document.getElementById('tr-go'); if (!s || !b) return null; const say = v => { s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); return b.textContent; }; return { picked: say(who), none: say('') }; }, mate);
+        if (phoneSize) note('team, transfer form', await look()); await page.locator('#tr-form').scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {}); await shot('t0721-team-transfer');
+        const wsThen = sent.ws; await page.locator('#tr-cancel').click({ timeout: 5000 }).catch(() => {}); await until(() => sent.ws > wsThen); await xb.waitFor({ timeout: 8000 }).catch(() => {});
+        const x2 = await page.evaluate(() => ({ form: !!document.getElementById('tr-form'), btn: !!document.getElementById('ws-xfer-open') }));
+        check(`${size}: T-0721: Transfer ownership is one button under the list of people, in no person's row, and its form asks who and for the password before anything is sent`,
+          x0.n === 1 && !x0.inRow && !x0.form && x1.form && x1.who.includes(mate) && x1.picked === '' && x1.whoLabel && x1.pwLabel && x1.says && !!x1b && x1b.picked === 'Transfer to ' + mate && x1b.none === 'Transfer ownership' && !x2.form && x2.btn && sent.xfer === 0, JSON.stringify({ x0, x1, x1b, x2, sent: sent.xfer }));
+        check(`${size}: T-0721: there is room between the Transfer ownership button and the text under it`, x0.gap !== null && x0.gap >= 12, JSON.stringify({ gap: x0.gap }));
+        // Rules: Pause and Delete on the added schedule are two buttons with room between them; Delete asks first
+        await open('rules'); const sch = page.locator('#sched-a0721'); await sch.waitFor({ timeout: 8000 }).catch(() => {}); await sch.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {});
+        const s0 = await page.evaluate(() => { const r = document.getElementById('sched-a0721'); if (!r) return null; const p = r.querySelector('[data-sch]'), d = r.querySelector('[data-sch-del]'); if (!p || !d) return { tags: '' };
+          const when = r.querySelector('b'), line = r.querySelector('.meta code');                // T-0722: the schedule in words, its timetable line behind them
+          // T-0722: the Time box beside a free copy of itself (same row, so the same style rules; out of the flow, so as wide as its own text needs)
+          const tb = document.getElementById('sch-time'), row = tb && tb.closest('.inline-form'); let time = null;
+          if (row) { const pr = tb.cloneNode(); pr.removeAttribute('id'); pr.removeAttribute('data-lab'); pr.value = tb.value; pr.style.cssText = 'position:absolute;visibility:hidden;width:auto;min-width:0;flex:none';
+            row.append(pr); time = { box: Math.round(tb.getBoundingClientRect().width * 10) / 10, needs: Math.round(pr.getBoundingClientRect().width * 10) / 10, wrapped: !!tb.closest('.fld') }; pr.remove(); }
+          const labs = ['sch-preset', 'sch-time', 'sch-tz'].map(id => { const l = document.querySelector('label[for="' + id + '"]'), b = document.getElementById(id); return l && b ? { label: Math.round(l.getBoundingClientRect().top * 10) / 10, box: Math.round(b.getBoundingClientRect().height * 10) / 10 } : null; });
+          return { tags: p.tagName + ',' + d.tagName, words: p.textContent + ',' + d.textContent, links: r.querySelectorAll('.row-actions a').length, gap: Math.round(d.getBoundingClientRect().left - p.getBoundingClientRect().right),
+            when: when ? when.textContent : '', line: line ? line.textContent : '', behind: !!when && !!line && !!(when.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING), time, labs }; });
+        await shot('t0721-rules-schedule');
+        await sch.locator('[data-sch-del]').click({ timeout: 5000 }).catch(() => {});
+        const s1 = await page.evaluate(() => (document.querySelector('#sched-a0721 [data-sch-del]') || {}).textContent || ''), sentByDelete = sent.sched.length, autoBefore = sent.auto;
+        await sch.locator('[data-sch]').click({ timeout: 5000 }).catch(() => {}); await until(() => sent.sched.length > 0 && sent.auto > autoBefore);
+        check(`${size}: T-0721: Pause and Delete on a schedule are two buttons with room between them, Delete asks before it deletes, and Pause is sent`,
+          !!s0 && s0.tags === 'BUTTON,BUTTON' && s0.words === 'Pause,Delete' && s0.links === 0 && s0.gap >= 8 && s1 === 'Confirm delete' && sentByDelete === 0 && sent.sched.length === 1 && sent.sched[0].enabled === false,
+          JSON.stringify({ s0, s1, sentByDelete, sent: sent.sched }));
+        check(`${size}: T-0722: a schedule is listed in words, with its timetable line behind them`, !!s0 && s0.when === 'weekdays at 09:00 UTC' && s0.line === '0 9 * * 1-5' && s0.behind === true, JSON.stringify(s0 && { when: s0.when, line: s0.line, behind: s0.behind }));
+        check(`${size}: T-0722: the Time box of a new schedule, under its label, is as wide as its own text needs`, !!s0 && !!s0.time && s0.time.wrapped === true && s0.time.needs > 40 && s0.time.box >= s0.time.needs - 0.5, JSON.stringify(s0 && s0.time));
+        if (!phoneSize) check(`${size}: T-0722: the labels of boxes that share a line stand on one line (a new schedule: How often, Time, Time zone)`, !!s0 && !!s0.labs && s0.labs.every(v => v) && Math.max(...s0.labs.map(v => v.label)) - Math.min(...s0.labs.map(v => v.label)) <= 1, JSON.stringify(s0 && s0.labs));
+        // T-0720: the four account lines, and the lines noted while a workspace was locked, read in words in the Security log (made-up entries in front of Chamber's own answer)
+        { const t720 = Date.UTC(2026, 11, 20, 9, 30), line = (action, also = {}) => ({ ts: Date.now(), actor: mate, kind: 'human', action, ...also });
+          const made = [line('password-change'), line('password-reset', { later: true, at: t720 }), line('email-change', { later: true, at: t720, times: 3, last: t720 + 864e5 }), line('account-delete-self'),
+            line('unlocked', { later: 2, notKept: 1 }), line('unlocked', { later: 1 }), line('unlocked'), line('login-failed', { later: true, times: 3 }), line('login-failed')];   // T-0718: a count line, and the line of an open workspace
+          R.audit = /\/account\/workspace\/audit\?(?!.*format=)/; await page.route(R.audit, route => more(route, j => { j.audit = [...made, ...(j.audit || [])]; }));
+          await open('data'); await page.locator('#au-go').click({ timeout: 5000 }).catch(() => {});
+          await page.waitForFunction(() => { const w = document.querySelector('#audit-list .au-what'); return !!w && w.textContent.startsWith('Changed their password'); }, null, { timeout: 8000 }).catch(() => {});
+          const r720 = await page.evaluate(t => { const d = x => new Date(x).toLocaleString();
+            return { rows: [...document.querySelectorAll('#audit-list .row-item .au-what')].slice(0, 9).map(e => e.textContent),
+              want: ['Changed their password', `Set a new password with the emailed link on ${d(t)}, while the workspace was locked`, `Changed their email address 3 times while the workspace was locked, first on ${d(t)}, last on ${d(t + 864e5)}`, 'Deleted their own account',
+                'Unlocked the workspace; 2 lines noted while it was locked follow; 1 more could not be noted', 'Unlocked the workspace; one line noted while it was locked follows', 'Unlocked the workspace',
+                '3 sign-ins with a wrong password while the workspace was locked', 'A sign-in with a wrong password'] }; }, t720);
+          await page.locator('#audit-list').scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {}); await shot('t0720-data-record-words');
+          check(`${size}: T-0720: the Security log reads the four account lines, and the lines noted while a workspace was locked, in words`, r720.rows.length === 9 && r720.rows.every((r, i) => r === r720.want[i]), JSON.stringify(r720));
+          await page.unroute(R.audit).catch(() => {}); delete R.audit; }
+        if (phoneSize) {
+          await open('data'); await page.locator('#audit-list .au-more').first().scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {}); await shot('t0721-data-details');
+          const late = Object.keys(walk).filter(g => !walk[g].first && !/,/.test(g)).map(g => `${g}: top ${walk[g].top}, ${walk[g].cards} cards`), sections = Object.keys(walk).filter(g => !/,/.test(g)).length;
+          check(`${size}: T-0721: All settings is the first thing in every Settings section, inside the first screen`, sections >= 9 && late.length === 0, JSON.stringify({ sections, late }));
+          const want = ['back', 'role', 'pick', 'transfer', 'schedule', 'details', 'more'], missing = want.filter(k => !seen[k]);
+          check(`${size}: T-0721: All settings, Change role and the roles in its list, Transfer ownership, Pause and Delete on a schedule, details in the Security log and More are each at least 44 px high and wide`,
+            missing.length === 0 && small.length === 0, JSON.stringify({ seen, missing, small: small.slice(0, 12) }));
+          // T-0722: what the second look found, over the menu and every section
+          const all = k => Object.keys(w722).flatMap(g => (w722[g][k] || []).map(x => g + ': ' + x)), sum = k => Object.keys(w722).reduce((n, g) => n + (w722[g][k] || 0), 0), looked = Object.keys(w722).length;
+          check(`${size}: T-0722: every box and pick-list in every Settings section has a label`, looked >= 10 && sum('boxes') >= 20 && all('noLabel').length === 0, JSON.stringify({ looked, boxes: sum('boxes'), noLabel: all('noLabel').slice(0, 12) }));
+          check(`${size}: T-0722: in a row of boxes each box has the line to itself, in every Settings section`, looked >= 10 && all('beside').length === 0, JSON.stringify({ looked, beside: all('beside').slice(0, 12) }));
+          check(`${size}: T-0722: no hint inside a box is cut off, in any Settings section`, looked >= 10 && all('cut').length === 0, JSON.stringify({ looked, cut: all('cut').slice(0, 12) }));
+          check(`${size}: T-0722: no text in Settings is under 12 px, and no label over a box is under 13 px or in capitals`, looked >= 10 && sum('tinyN') === 0 && all('caps').length === 0, JSON.stringify({ looked, tiny: sum('tinyN'), first: all('tiny').slice(0, 12), caps: all('caps').slice(0, 12) }));
+          check(`${size}: T-0722: no button that the page has hidden is shown, in any Settings section`, looked >= 10 && sum('marked') > 0 && all('shown').length === 0, JSON.stringify({ looked, marked: sum('marked'), shown: all('shown').slice(0, 12) }));
+          check(`${size}: T-0722: the two warnings on the Settings menu are words, not a lone mark`, warnWords.length === 2 && warnWords.every(w => /[A-Za-z]{3,} [A-Za-z]{2,}/.test(w)), JSON.stringify(warnWords));
+          const hAll = k => Object.keys(h722).flatMap(g => h722[g][k].map(x => g + ': ' + x)), folds = Object.keys(h722).reduce((n, g) => n + h722[g].folds, 0);
+          const hSec = Object.keys(h722).length;
+          check(`${size}: T-0722: no help text in Settings is cut off`, hSec >= 9 && hAll('cut').length === 0, JSON.stringify({ sections: hSec, cut: hAll('cut').slice(0, 8) }));
+          check(`${size}: T-0722: each long help text shows a whole first sentence in at most two lines before More`, hSec >= 9 && folds >= 10 && hAll('long').length === 0, JSON.stringify({ sections: hSec, folds, long: hAll('long').slice(0, 12) }));
+          check(`${size}: T-0722: the rest of a long help text is in the page, hidden until More`, hSec >= 9 && folds >= 10 && hAll('open').length === 0, JSON.stringify({ sections: hSec, folds, open: hAll('open').slice(0, 8) }));
+          check(`${size}: T-0722: a tap on More shows the rest of its help text and takes the button away`, !!helpTap && helpTap.was === true && helpTap.hidden === false && helpTap.btn === false && helpTap.high === true, JSON.stringify({ helpTap }));
+        }
+      } finally { for (const u of Object.values(R)) await page.unroute(u).catch(() => {}); }
     });
     await step('Settings is the one place: gear menu, Display, search, rooms and quiet hours, links into the app (T-0329)', async () => {
       const phoneSize = page.viewportSize().width <= 820, fitsNow = () => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
@@ -1969,6 +2245,20 @@ async function run(size) {
       check(`${size}: a command's question says how it will run before the command (in the background; time limit 120 seconds), shows the command alone in its block, and has Allow once`,
         fieldsText.includes('asks to run this command (in the background; time limit 120 seconds):') && fieldsPre === 'npm run dev' && JSON.stringify(fieldsButtons) === '["Allow once","Deny"]',
         JSON.stringify({ fieldsText: fieldsText.slice(0, 200), fieldsPre, fieldsButtons }));
+      // T-0675: the same for a command with its sandbox off, the case that matters most, with a time limit that is not whole seconds
+      const sbx = await page.evaluate(async () => {
+        const h = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sessionStorage.getItem('bcAsker') }, cmd = 'npm test';
+        const q = await (await fetch('/api/asks', { method: 'POST', headers: h, body: JSON.stringify({ room: currentRoom, for: currentUser, waitSec: 300, tool: 'Bash',
+          summary: 'run this command (time limit 1500 milliseconds; with its sandbox off): ' + cmd, detail: JSON.stringify({ command: cmd, description: 'run the tests', timeout: 1500, dangerouslyDisableSandbox: true }) }) })).json();
+        await loadAsks(); return q.id;
+      });
+      const sbxItem = page.locator(`#ask-bar .ask-item[data-ask="${sbx}"]`); await sbxItem.waitFor();
+      const sbxText = await sbxItem.innerText(), sbxPre = await sbxItem.locator('pre').innerText(), sbxButtons = await sbxItem.locator('.ask-btns button').allInnerTexts();
+      await sbxItem.scrollIntoViewIfNeeded(); await shot('t0675-command-sandbox-off');
+      await sbxItem.locator('button', { hasText: 'Deny' }).click(); await sbxItem.waitFor({ state: 'detached' });
+      check(`${size}: a command's question with its sandbox off says so before the command, after a time limit in milliseconds (time limit 1500 milliseconds; with its sandbox off), shows the command alone in its block, and has Allow once`,
+        sbxText.includes('asks to run this command (time limit 1500 milliseconds; with its sandbox off):') && sbxPre === 'npm test' && JSON.stringify(sbxButtons) === '["Allow once","Deny"]',
+        JSON.stringify({ sbxText: sbxText.slice(0, 200), sbxPre, sbxButtons }));
     });
     await step('A path with a line break shows the break as a code, and a command with characters written as codes says so (T-0647, pi-claude)', async () => {
       const made = await page.evaluate(async () => {
@@ -1993,6 +2283,35 @@ async function run(size) {
         pathWhat.includes('a.txt\\n: replace \\"evil\\" with \\"x\\"') && !pathWhat.includes('\n') && JSON.stringify(pathButtons) === '["Allow once","Deny"]'
         && codedPre === 'ls \\u202e-la' && /written as codes/.test(codedWhy) && JSON.stringify(codedButtons) === '["Allow once","Deny"]' && typedPre === 'echo \\u202e' && typedLine === 0,
         JSON.stringify({ pathWhat: pathWhat.slice(0, 120), pathButtons, codedPre, codedWhy: codedWhy.slice(0, 120), codedButtons, typedPre, typedLine }));
+    });
+    await step('A command shows the codes Chamber wrote in a box and a code the agent typed as plain text (T-0670)', async () => {
+      const mixed = await page.evaluate(async () => {
+        const h = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sessionStorage.getItem('bcAsker') }, tab = String.fromCharCode(9);
+        const q = await (await fetch('/api/asks', { method: 'POST', headers: h, body: JSON.stringify({ room: currentRoom, for: currentUser, waitSec: 300, tool: 'Bash',
+          summary: 'run this command: printf a\\u0009b \\u0009', detail: JSON.stringify({ command: 'printf a' + tab + 'b \\u0009' }) }) })).json();
+        await loadAsks(); return q.id;
+      });
+      const mixItem = page.locator(`#ask-bar .ask-item[data-ask="${mixed}"]`); await mixItem.waitFor();
+      // The item is found and read in ONE call inside the page. The page draws the ask bar again whenever the asks are loaded (after an answer, on the server's word): a node found
+      // in one call and read in the next can be an old one that is no longer in the page, and its style then reads as empty (24 Dec: 2 checks failed that way on a page that was right).
+      const mix = await page.waitForFunction(id => { const el = document.querySelector('#ask-bar .ask-item[data-ask="' + id + '"]'), pre = el && el.querySelector('pre'); if (!pre) return null;
+        const box = [...pre.querySelectorAll('.ask-code')], cs = box[0] ? getComputedStyle(box[0]) : null;
+        const say = box.map(x => { const b = getComputedStyle(x, '::before'); return { content: b.content, pos: b.position, w: b.width, h: b.height }; }), fit = document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1;   // T-0736: the words a screen reader reads before a boxed code
+        return { pre: pre.innerText, say, fit, boxes: box.map(x => x.textContent), before: box[0] && box[0].previousSibling ? box[0].previousSibling.textContent : null, after: box[0] && box[0].nextSibling ? box[0].nextSibling.textContent : null,
+          border: cs ? cs.borderTopStyle : '', width: cs ? parseFloat(cs.borderTopWidth) : 0, ownColour: cs ? cs.color !== getComputedStyle(pre).color : false,
+          why: (el.querySelector('.ask-coded') || {}).innerText || '', buttons: [...el.querySelectorAll('.ask-btns button')].map(x => x.innerText) }; }, mixed, { timeout: 8000 }).then(h => h.jsonValue())
+        .catch(e => ({ pre: null, say: [], fit: false, boxes: [], before: null, after: null, border: '', width: 0, ownColour: false, why: '', buttons: [], gone: 'the item could not be read in the page: ' + String(e && e.message).slice(0, 80) }));
+      // T-0736: what the browser itself hands a screen reader for this page (its accessibility tree): the words must be there once for each box
+      const ax736 = await (async () => { try { const cdp = await page.context().newCDPSession(page), tree = await cdp.send('Accessibility.getFullAXTree'); await cdp.detach();
+        return tree.nodes.filter(n => !n.ignored && (n.role || {}).value === 'StaticText').map(n => String((n.name || {}).value || '')).filter(s => /^hidden character:\s*$/.test(s)); } catch (e) { return ['could not read the tree: ' + e.message]; } })();
+      await mixItem.scrollIntoViewIfNeeded(); await shot('t0670-codes-in-a-box');
+      await mixItem.locator('button', { hasText: 'Deny' }).click(); await mixItem.waitFor({ state: 'detached' });
+      check(`${size}: a command with a real hidden character and the same code typed as text shows only the real one in a box (a border and a colour of its own) and the typed one as plain text, and the line under it says which is which`,
+        mix.pre === 'printf a\\u0009b \\u0009' && JSON.stringify(mix.boxes) === '["\\\\u0009"]' && mix.before === 'printf a' && mix.after === 'b \\u0009' && mix.border === 'solid' && mix.width > 0 && mix.ownColour === true
+        && /in a box/.test(mix.why) && /A code without a box is plain text the agent typed/.test(mix.why) && JSON.stringify(mix.buttons) === '["Allow once","Deny"]', JSON.stringify(mix));
+      check(`${size}: T-0736: a boxed code is announced as a hidden character: the words are in the tree the browser hands a screen reader, once for the one box, and they take no room on the screen and are no part of the command's text`,
+        mix.say.length === 1 && /hidden character: /.test(mix.say[0].content) && mix.say[0].pos === 'absolute' && mix.say[0].w === '1px' && mix.say[0].h === '1px' && ax736.length === 1 && /^hidden character:/.test(ax736[0]) && mix.fit === true && mix.pre === 'printf a\\u0009b \\u0009',
+        JSON.stringify({ say: mix.say, tree: ax736, fit: mix.fit, pre: mix.pre }));
     });
     await step('Escape closes every window in the app, the way its own Close button does (T-0514)', async () => {
       await page.evaluate(() => { document.querySelectorAll('.modal.show').forEach(m => m.classList.remove('show')); });
@@ -2234,6 +2553,68 @@ async function run(size) {
           && /^Free for up to 3 people, with 2 AI agents each and no time limit\. No card needed\./.test(form.sub) && !/trial/i.test(form.sub) && !form.invite && form.wide <= 1 && !errsN.length, JSON.stringify({ front, form, errsN }));
       } finally { await ctxN.close(); }
     });
+    await step('the owner\'s menu on a name in the sidebar: remove from the workspace, delete the account (T-0716)', async () => {
+      const phoneSize = page.viewportSize().width <= 820, stamp = Date.now().toString(36), kick = `rm${size.slice(0, 1)}${stamp}`, del = `dl${size.slice(0, 1)}${stamp}`, bot = `check-bot-${size}`, how = phoneSize ? 'button' : 'right';
+      const open = async () => { await page.goto(BASE + '/app', { waitUntil: 'networkidle' }); await page.waitForSelector('#msg-input:not([disabled])'); if (phoneSize) { await page.click('#menu-btn'); await page.locator('.sidebar.open').waitFor(); await page.waitForTimeout(300); } };
+      // a new person joins with the workspace's invite link; signed up from here, not in the page, so the owner stays signed in there
+      const join = async u => { const code = await page.evaluate(async () => String((await (await fetch('/account/workspace')).json()).inviteUrl || '').split('/join/')[1] || '');
+        const r = await fetch(BASE + '/account/signup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: `${u}@test.invalid`, username: u, password: 'browser-check-password', join: code }) }); let j = {}; try { j = await r.json(); } catch {} return { status: r.status, ok: !!j.token, error: j.error || '' }; };
+      const signIn = async u => (await fetch(BASE + '/account/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: `${u}@test.invalid`, password: 'browser-check-password' }) })).status;
+      const rowOf = u => page.locator('#user-list li.user-item[data-pm]').filter({ has: page.locator('.uname', { hasText: new RegExp('^' + u + '$') }) }).first();
+      const menu = page.locator('#person-menu.show'), itemsOf = async () => (await menu.locator('button').allTextContents()).join(' | ');
+      // right: a real right-click. key: the contextmenu event as the keyboard's menu key sends it (no pointer position). button: the row's own button, the way on a phone.
+      const openMenu = async (u, way) => { const row = rowOf(u); await row.waitFor(); await row.scrollIntoViewIfNeeded();
+        if (way === 'button') await row.locator('.pm-btn').click(); else if (way === 'key') await row.dispatchEvent('contextmenu', { clientX: 0, clientY: 0, bubbles: true, cancelable: true }); else await row.click({ button: 'right' });
+        await menu.waitFor(); };
+      const listed = u => page.evaluate(async n => { await loadPresence(); return [...document.querySelectorAll('#user-list .uname')].some(x => x.textContent === n); }, u);
+      const asked = () => page.evaluate(() => { const h = document.getElementById('ask-hint').getBoundingClientRect(), n = document.getElementById('ask-n').getBoundingClientRect();   // gap: from the hint's words to the counter; nHigh: the counter's height (two lines are over 20)
+        return { title: document.getElementById('ask-title').textContent, label: document.getElementById('ask-label').textContent, hint: document.getElementById('ask-hint').textContent, gap: Math.round(n.left - h.right), nHigh: Math.round(n.height) }; });
+      const laidOut = a => a.gap >= 8 && a.nHigh > 0 && a.nHigh <= 20;
+
+      const j1 = await join(kick); await open();
+      const mine = await page.evaluate(() => { const li = [...document.querySelectorAll('#user-list li.user-item')].find(x => x.querySelector('.uname')?.textContent === currentUser); const b = document.querySelector('#user-list li.user-item[data-pm] .pm-btn'); return { role: currentWsRole, listed: !!li, menu: !!(li && (li.dataset.pm || li.querySelector('.pm-btn'))), btn: b ? Number(getComputedStyle(b).opacity) : 0, dots: b && b.querySelector('svg') ? Math.round(b.querySelector('svg').getBoundingClientRect().width) : 0 }; });
+      await openMenu(kick, how);
+      const items1 = await itemsOf(), box = await menu.boundingBox(), vp = page.viewportSize(), fits = !!box && box.x >= 0 && box.y >= 0 && box.x + box.width <= vp.width + 1 && box.y + box.height <= vp.height + 1;
+      await shot('t0716-menu');
+      await page.keyboard.press('Escape'); const closed1 = !(await menu.isVisible());
+      await openMenu(bot, phoneSize ? 'button' : 'key'); const itemsBot = await itemsOf(), boxBot = await menu.boundingBox(); await shot('t0716-menu-agent'); await page.keyboard.press('Escape');
+      check(`${size}: the owner has a menu on every other name in People and agents (${phoneSize ? 'the button on the row' : 'right-click, and the menu key\'s event'}): a person's name offers a message, Remove from workspace and Delete account; an agent's name has no Delete account; the owner's own name has no menu; the row's button can be seen without a pointer over it; the menu is inside the screen and Escape closes it (T-0716)`,
+        j1.ok && mine.role === 'owner' && mine.listed && !mine.menu && mine.btn >= 0.5 && mine.dots >= 12 && items1 === 'Send a direct message | Remove from workspace... | Delete account...' && itemsBot === 'Send a direct message | Remove from workspace...' && fits && !!boxBot && boxBot.x >= 0 && boxBot.y >= 0 && closed1, JSON.stringify({ j1, mine, items1, itemsBot, box, boxBot, vp, closed1 }));
+
+      // T-0739 point 1: the people list is held back for a moment; Escape, or a pointer that goes down elsewhere, during that wait must end the menu that is still to come.
+      { let held = 0; const slow = async route => { held++; await new Promise(r => setTimeout(r, 500)); await route.continue().catch(() => {}); };
+        await page.route('**/account/workspace/people', slow);
+        const state = () => page.evaluate(() => ({ name: pmName, shown: document.getElementById('person-menu').classList.contains('show'), side: !!document.querySelector('.sidebar.open') }));
+        const tryIt = async end => { if (phoneSize && !(await state()).side) { await page.click('#menu-btn'); await page.locator('.sidebar.open').waitFor(); await page.waitForTimeout(300); }   // only a control copy gets here with the side list shut
+          const row = rowOf(kick); await row.scrollIntoViewIfNeeded(); const answer = page.waitForResponse(r => r.url().endsWith('/account/workspace/people'), { timeout: 8000 }).catch(() => null);
+          if (how === 'button') await row.locator('.pm-btn').click(); else await row.click({ button: 'right' });
+          const waiting = await state(); await end(); const got = !!(await answer); await page.waitForTimeout(200); const late = await state();
+          if (late.shown) await page.evaluate(() => closePersonMenu(true)); return { got, waiting, late }; };   // a control copy's late menu is shut by the page's own function, wherever the focus is
+        const byKey = await tryIt(() => page.keyboard.press('Escape')), byPointer = await tryIt(() => page.evaluate(() => { document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); }));
+        await page.unroute('**/account/workspace/people', slow);
+        const ended = t => t.got && t.waiting.name === kick && !t.waiting.shown && t.late.name === null && !t.late.shown;
+        check(`${size}: T-0739: a menu that is still waiting for the people list does not open after Escape, and that Escape closes nothing else (the side list stays as it was)`, held >= 2 && ended(byKey) && byKey.late.side === byKey.waiting.side, JSON.stringify({ held, byKey }));
+        check(`${size}: T-0739: a menu that is still waiting for the people list does not open after a pointer went down elsewhere`, held >= 2 && ended(byPointer), JSON.stringify({ held, byPointer })); }
+      await openMenu(kick, how); await menu.locator('button', { hasText: 'Remove from workspace' }).click();
+      await page.locator('#ask-modal.show').waitFor(); await page.waitForTimeout(350); const askR = await asked(); await shot('t0716-remove-ask');
+      await page.fill('#ask-text', 'remove'); await page.click('#ask-ok');
+      await page.locator('#toast.show', { hasText: `${kick} removed.` }).waitFor(); const goneK = !(await listed(kick));
+      check(`${size}: Remove from workspace asks once, says what happens and that the name can be put back, wants the word typed, and then the person is off the list; the counter stays on one line, clear of the words beside it (T-0716)`,
+        askR.title === 'Remove from this workspace?' && askR.label === 'Type remove to confirm' && askR.hint.startsWith(kick + ' is signed out here') && /put the name back for \d+ days/.test(askR.hint) && laidOut(askR) && goneK, JSON.stringify({ askR, goneK }));
+
+      const j2 = await join(del); await open();
+      await page.evaluate(() => fetch('/api/_test/recheck-age', { method: 'POST' }));   // this sign-in's last password check is made old, so the password is asked for
+      expectedRefusals.add('403 /account/workspace/people/delete');   // the server's "confirm it is you" answer, asked for on purpose
+      await openMenu(del, how); await menu.locator('button', { hasText: 'Delete account' }).click();
+      await page.locator('#ask-modal.show').waitFor(); await page.waitForTimeout(350); const askD = await asked(); await shot('t0716-delete-ask');
+      await page.fill('#ask-text', del); await page.click('#ask-ok');
+      await page.locator('#recheck #rc-pw-x').waitFor(); const before = await signIn(del), stillListed = await listed(del); await page.waitForTimeout(350); await shot('t0716-delete-password');
+      await page.fill('#rc-pw-x', pw); await page.click('#rc-ok-x');
+      await page.locator('#toast.show', { hasText: `The account of ${del} is deleted.` }).waitFor(); const goneD = !(await listed(del)), after = await signIn(del);
+      expectedRefusals.delete('403 /account/workspace/people/delete');
+      check(`${size}: Delete account asks for the person's name, then for the owner's password, and only then deletes: until the password is in the person is still there, after it the name is off the list and the person can no longer sign in; the counter stays on one line, clear of the words beside it (T-0716)`,
+        j2.ok && askD.title === 'Delete this account for good?' && askD.label === `Type ${del} to confirm` && askD.hint.startsWith(del + ' can no longer sign in, and there is no undo.') && askD.hint.includes('Chamber asks you to confirm it is you (password or passkey)') && laidOut(askD) && before === 200 && stillListed && goneD && after === 401, JSON.stringify({ j2, askD, before, stillListed, goneD, after }));   // T-0739: the words of the permissions note; 401 is what a name with no account gets at sign-in
+    });
     await step('an invite link joins an account one has already: sign in from the link, then one press; switch and leave (T-0545)', async () => {
       // A person with their own account opens the owner's invite link signed out, logs in from the line under the form, comes back to
       // the link, and joins with one press. Last but one: it adds a builder to the owner's workspace, which no later step counts.
@@ -2320,6 +2701,23 @@ async function run(size) {
     });
     clean('log in');
   }
+  // T-0750: the check's own test. An element is made by script; between the two steps of each read it is taken out and a new one is put in
+  // its place (hook750). The read must come back from the new one. Then one read of a kind that is not guarded: it must be written down.
+  const seen750 = raw750.slice(); let st750 = { err: 'not run' };
+  try { await page.goto('about:blank');             // an empty page: nothing on it navigates or draws by itself
+    const mk = n => page.evaluate(n => { const o = document.getElementById('made750-self'); if (o) o.remove(); const d = document.createElement('div'); d.id = 'made750-self'; d.dataset.n = n;
+      d.style.cssText = 'position:fixed;left:0;top:0;height:20px;width:' + (n === '2' ? 60 : 40) + 'px'; d.textContent = 'x'; document.body.appendChild(d); }, n);   // the first is 40 wide, the one drawn in its place 60
+    const redrawn = () => { hook750 = () => mk('2'); }, loc = page.locator('#made750-self');
+    await mk('1'); redrawn(); const ev = await loc.evaluate(el => el.dataset.n + ':' + el.isConnected), evHook = hook750 === null; hook750 = null;
+    await mk('1'); redrawn(); const box = await loc.boundingBox(), boxHook = hook750 === null; hook750 = null;
+    await mk('1'); redrawn(); let sc = 'done'; try { await loc.scrollIntoViewIfNeeded({ timeout: 3000 }); } catch (e) { sc = String(e.message).split('\n')[0].slice(0, 90); } const scHook = hook750 === null; hook750 = null;
+    const n0 = raw750.length; await mk('1'); const hd = await loc.evaluateHandle(el => el); await hd.dispose(); const noted = raw750.slice(n0);
+    st750 = { ev, evHook, box: box ? Math.round(box.width) + 'x' + Math.round(box.height) : null, boxHook, sc, scHook, noted };
+  } catch (e) { st750 = { err: String(e.message).split('\n')[0].slice(0, 200) }; }
+  check(`${size}: T-0750: a read of an element that the page draws again between the read's two steps comes back from the element that is in the page (evaluate, boundingBox, scrollIntoViewIfNeeded; the test does the redraw between the steps)`,
+    safeOn && st750.ev === '2:true' && st750.evHook && st750.box === '60x20' && st750.boxHook && st750.sc === 'done' && st750.scHook, JSON.stringify({ safeOn, ...st750 }));
+  check(`${size}: T-0750: no step reads an element through a two-step call that is not guarded (a picture of one element, selectText, evaluateHandle), and such a call would be written down`,
+    safeOn && seen750.length === 0 && Array.isArray(st750.noted) && st750.noted.length === 1 && /made750-self/.test(st750.noted[0]), JSON.stringify({ safeOn, n: seen750.length, first: seen750.slice(0, 5), noted: st750.noted || st750.err }));
   await browser.close();
   const slow = took.sort((a, b) => b[0] - a[0]).slice(0, 3).map(([ms, n]) => `${(ms / 1000).toFixed(1)} s "${n.slice(0, 50)}"`);
   console.log(`  time ${size}: ${Math.round((Date.now() - began) / 1000)} s in ${took.length} steps; slowest: ${slow.join(', ')}`);   // T-0369

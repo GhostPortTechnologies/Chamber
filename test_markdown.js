@@ -60,6 +60,98 @@ function run(quiet) {
   t('bash keywords', '```bash\nsudo systemctl restart nginx\n```', '<span class="tok-key">sudo</span> <span class="tok-key">systemctl</span>');
   check('numbered highlight wraps every line', MD.highlight('a\nb', 'text', true) === '<span class="line">a</span><span class="line">b</span>', MD.highlight('a\nb', 'text', true));
   t('js comments after strings with a hash or slashes', '```js\nconst u = "http://x/#a"; // note\n```', '<span class="tok-str">&quot;http://x/#a&quot;</span>; <span class="tok-com">// note</span>');
+  { // T-0685: a block opened with four backticks (or more) holds lines of three; three is as it was
+    const f3 = '`'.repeat(3), f4 = '`'.repeat(4), f5 = '`'.repeat(5), boxes = h => (h.match(/<pre/g) || []).length;
+    const body = " const open = '" + f3 + "bash';\n-" + f3 + "old\n+" + f3 + "js\n " + f3 + "\n+the line after the inner three";
+    const part = r('REVIEW 0123456789abcdef part 1/1\n' + f4 + 'diff\n' + body + '\n' + f4, { codeBlock: (l, c) => '<pre>' + l + '|' + c + '</pre>' });
+    check('T-0685: a block opened with four backticks holds lines of three: ONE box with every line in it, the language read, nothing outside', part === 'REVIEW 0123456789abcdef part 1/1<pre>diff|' + body + '</pre>', JSON.stringify(part));
+    const five = r(f5 + '\na ' + f4 + ' line of four\n' + f3 + '\n' + f5, { codeBlock: (l, c) => '<pre>' + c + '</pre>' });
+    check('T-0685: a block opened with five holds a line of four and a line of three', five === '<pre>a ' + f4 + ' line of four\n' + f3 + '</pre>', JSON.stringify(five));
+    const two = r(f3 + 'js\nconst a = 1;\n' + f3 + '\nbetween\n' + f3 + '\nplain\n' + f3);
+    check('T-0685: two blocks of three in one message are still two boxes with the text between them', boxes(two) === 2 && /<\/pre>between<pre/.test(two), JSON.stringify(two));
+    const fall = r(f4 + '\nopened with four, closed with three\n' + f3 + '\nafter', { codeBlock: (l, c) => '<pre>' + c + '</pre>' });
+    check('T-0685: four backticks with no four after them open a block as before (the first three count)', boxes(fall) === 1 && fall.endsWith('after'), JSON.stringify(fall));
+    const open = r('an opening run that is never closed: ' + f4 + '\nstays text');
+    check('T-0685: a run that is never closed stays text', boxes(open) === 0 && /stays text/.test(open), JSON.stringify(open));
+  }
+  { // T-0725: a block that opens and ends on ONE line holds the words between its two runs; a review's fingerprint is no commit link
+    const f3 = '`'.repeat(3), f4 = '`'.repeat(4), box = { codeBlock: (l, c) => '<pre>' + l + '|' + c + '</pre>' }, repo = { repoUrl: 'https://example.test/repo' };
+    const one = r('run ' + f3 + 'ls -la' + f3 + ' here', box);
+    check('T-0725: three backticks, words and three backticks on ONE line: the words are the code, none of them is taken for the language, and the text around stays', one === 'run <pre>|ls -la</pre> here', JSON.stringify(one));
+    const two = r(f3 + 'a b' + f3 + ' and ' + f3 + 'c' + f3, box);
+    check('T-0725: two such blocks on one line are two boxes with the text between them', two === '<pre>|a b</pre> and <pre>|c</pre>', JSON.stringify(two));
+    const sp = [r(f3 + ' ls ' + f3, box), r(f3 + 'word' + f3, box)];
+    check('T-0725: the spaces inside the two runs are left out, and a single word between them is the code', sp[0] === '<pre>|ls</pre>' && sp[1] === '<pre>|word</pre>', JSON.stringify(sp));
+    const many = r(f3 + 'js title\nconst a = 1;\n' + f3 + ' after', box);
+    check('T-0725: a block over several lines is as before: the first word is the language and the rest of that line is left out', many === '<pre>js|const a = 1;</pre> after', JSON.stringify(many));
+    const four = [r(f4 + 'a ' + f3 + ' b' + f4, box), r(f4 + '\nx ' + f3 + 'y' + f3 + ' z\n' + f4, box)];
+    check('T-0725: a one-line block opened with four ends at four, and one-line blocks inside a block of four stay its text', four[0] === '<pre>|a ' + f3 + ' b</pre>' && four[1] === '<pre>|x ' + f3 + 'y' + f3 + ' z</pre>', JSON.stringify(four));
+    const fp = ['REVIEW 0123456789abcdef part 1/2', 'PASS 0123456789abcdef', 'FAIL 0123456789abcdef the count is wrong', '**PASS** 0123456789abcdef', 'PASS **0123456789abcdef**'].map(x => r(x, repo));
+    check('T-0725: the 16 digits after REVIEW, PASS or FAIL are a fingerprint, not a commit: no commit link, also in bold', fp.every(h => !/shalink/.test(h) && h.includes('0123456789abcdef')), JSON.stringify(fp));
+    const sha = ['fixed in 5e0ef8a', 'PASS 5e0ef8a', 'PASS 0123456789abcdef0123456789abcdef01234567', 'see 0123456789abcdef', 'PASSED 0123456789abcdef', 'BYPASS 0123456789abcdef'].map(x => r(x, repo));
+    check('T-0725: every other run of hex digits is a commit link as before (7 or 40 digits after PASS, 16 after another word)', sha.every(h => (h.match(/class="shalink"/g) || []).length === 1), JSON.stringify(sha));
+    // The block rule by itself (MD.fences) against three patterns, on small made-up messages: every row of up to five pieces, and 20,000
+    // longer rows from a fixed seed. The patterns are fine for small messages; two of them need time by the cube of a run's length.
+    const live = new RegExp(f3 + '([a-zA-Z0-9_+#.-]*)[^\\n]*\\n?([\\s\\S]*?)' + f3, 'g');                                // the rule that was live until this change
+    const b685 = new RegExp('(`{3,})([a-zA-Z0-9_+#.-]*)[^\\n]*\\n?([\\s\\S]*?)\\1', 'g');                                 // T-0685 part B's rule (never live)
+    const asPat = new RegExp('(`{3,})(?:([^\\n]*?)(?<!`)\\1|([a-zA-Z0-9_+#.-]*)[^\\n]*\\n([\\s\\S]*?)(?<!`)\\1|\\1(`*))', 'g');   // the new rule written as a pattern: a later run on the same line, a later run on a later line, the run itself
+    const reader = typeof MD.fences === 'function' ? MD.fences : () => 'this renderer has no block rule of its own';
+    const via = { reader: (raw, b) => reader(raw, (lang, code) => '<' + (b.push([lang, code]) - 1) + '>'),
+      live: (raw, b) => raw.replace(live, (m, lang, code) => '<' + (b.push([lang, code.replace(/\n$/, '')]) - 1) + '>'),
+      b685: (raw, b) => raw.replace(b685, (m, run, lang, code) => '<' + (b.push([lang, code.replace(/\n$/, '')]) - 1) + '>'),
+      asPat: (raw, b) => raw.replace(asPat, (m, run, one, lang, code, self) => '<' + (b.push(one !== undefined ? ['', one.trim()] : self !== undefined ? ['', ''] : [lang, code.replace(/\n$/, '')]) - 1) + '>') };
+    const how = (name, raw) => { const b = []; return JSON.stringify([via[name](raw, b), b]); };
+    const twoOnALine = /`{3}[^\n]*[^`\n][^\n]*`{3}/, longer = /`{4}/;                                                   // a line with two runs of three or more; a run longer than three
+    const msgs = new Set(), P = ['`', f3, f4, 'a', 'js', ' ', '\n'], Q = ['`', '``', f3, f3, f4, f4, '`'.repeat(5), '`'.repeat(6), 'a', 'js', 'x y', ' ', ' ', '\n', '\n', '\n'];
+    const rows = (s, n) => { msgs.add(s); if (n) for (const x of P) rows(s + x, n - 1); };
+    rows('', 5);
+    let seed = 725; const rnd = n => (seed = seed * 48271 % 2147483647) % n;
+    for (let i = 0; i < 20000; i++) { let s = ''; for (let n = 7 + rnd(8); n > 0; n--) s += Q[rnd(Q.length)]; msgs.add(s); }
+    const bad = { asPat: [], live: [], b685: [] }; let nLive = 0, nB = 0;
+    for (const s of msgs) {
+      const got = how('reader', s), alone = !twoOnALine.test(s);
+      if (got !== how('asPat', s)) bad.asPat.push(s);
+      if (alone && !longer.test(s)) { nLive++; if (got !== how('live', s)) bad.live.push(s); }
+      if (alone) { nB++; if (got !== how('b685', s)) bad.b685.push(s); }
+    }
+    check('T-0725: the block rule read by hand gives what the same rule written as a pattern gives, on every small made-up message (' + msgs.size + ')', !bad.asPat.length && msgs.size > 30000, bad.asPat.length + ' differ, the first: ' + JSON.stringify(bad.asPat.slice(0, 3)));
+    check('T-0725: where the runs are three backticks, one on a line at most, the block rule gives what the live pattern gave (' + nLive + ' messages)', !bad.live.length && nLive > 5000, bad.live.length + ' differ, the first: ' + JSON.stringify(bad.live.slice(0, 3)));
+    check('T-0725: where no line has two runs, however long they are, the block rule gives what the pattern of T-0685 part B gave (' + nB + ' messages)', !bad.b685.length && nB > 20000, bad.b685.length + ' differ, the first: ' + JSON.stringify(bad.b685.slice(0, 3)));
+    // Time: the small size first, and nothing after the first slow call: a rule that needs time by the cube of a run or of a word fails
+    // here in a second and is never tried on the big size (minutes). The last shape: the pattern that was live until this change needed
+    // 3 seconds for three backticks and 2,500 letters.
+    const ms = s => { const t0 = process.hrtime.bigint(); MD.render(s, {}); return Number(process.hrtime.bigint() - t0) / 1e6; };
+    const shapes = { 'n backticks': n => '`'.repeat(n), 'n backticks and words after them': n => '`'.repeat(n) + ' and then some words', 'two lines of n/2 backticks': n => '`'.repeat(n / 2) + '\n' + '`'.repeat(n / 2), 'three backticks and n letters with no end': n => '`'.repeat(3) + 'x'.repeat(n) };
+    let slow = '';
+    for (const n of [2000, 20000]) for (const [what, make] of Object.entries(shapes)) { if (slow) break; const t = ms(make(n)); if (t >= 250) slow = what + ', n = ' + n + ': ' + Math.round(t) + ' ms'; }
+    check('T-0725: a message of 20,000 backticks is drawn in under a quarter of a second: alone, with words after it, and as two lines of 10,000; and so are three backticks with 20,000 letters after them and no end (2,000 are tried first)', !slow, slow);
+    // T-0748 (1): the block rule looks for every line end ONCE, however many blocks stand on a line. Counted, not timed: the text is handed
+    // over as a String object whose indexOf adds up the characters it passes, and the answer must be the plain text's answer.
+    { let looked = 0; class Counted extends String { indexOf(what, from) { const at = super.indexOf(what, from); looked += (at === -1 ? this.length : at) - (from || 0) + 1; return at; } }
+      const one = (f3 + 'a' + f3 + ' ').repeat(2000), texts = { 'one line of 2,000 one-line blocks with no line end': one, 'two such lines of 1,000 and a block over three lines after them': one.slice(0, 8000) + '\n' + one.slice(0, 8000) + '\n' + f3 + 'js\nconst a = 1;\n' + f3 };
+      const got = Object.entries(texts).map(([what, s]) => { looked = 0; const b = [], c = []; const out = reader(new Counted(s), (lang, code) => '<' + (b.push([lang, code]) - 1) + '>');
+        return { what, chars: s.length, looked, boxes: b.length, same: out === reader(s, (lang, code) => '<' + (c.push([lang, code]) - 1) + '>') && JSON.stringify(b) === JSON.stringify(c) }; });
+      check('T-0748: the block rule looks for every line end once, however many blocks a line holds: for 2,000 one-line blocks on one line, and for two such lines with a block over three lines after them, it passes fewer characters than three times the text (counted, not timed) and gives the boxes it gives for the plain text',
+        got.every(g => g.same && g.boxes >= 2000 && g.looked > 0 && g.looked <= 3 * g.chars), JSON.stringify(got)); }
+    // T-0748 (2): "only the code" of a text (the Code tab's switch) reads its blocks by the same rule. Where the runs are three backticks, one on a
+    // line at most, that is what the tab's own pattern gave until now; a block of four and a block on one line are read as a message draws them.
+    { const only = typeof MD.codeOnly === 'function' ? MD.codeOnly : () => 'this renderer has no codeOnly';
+      const tab = raw => { const re = new RegExp(f3 + '[^\\n]*\\n([\\s\\S]*?)' + f3, 'g'), b = []; let m; while ((m = re.exec(raw)) !== null) b.push(m[1].replace(/\n$/, '')); return b.length ? b.join('\n\n') : null; };   // the pattern that stood in the page
+      const differ = []; let nTab = 0;
+      for (const s of msgs) if (!twoOnALine.test(s) && !longer.test(s)) { nTab++; if (only(s) !== tab(s)) differ.push(s); }
+      const four = only('words\n' + f4 + 'js\nconst a = 1;\n' + f3 + '\nconst b = 2;\n' + f4 + '\nmore words ' + f3 + 'ls -la' + f3 + ' and the end');
+      check('T-0748: "only the code" of a text gives what the Code tab\'s own pattern gave where the runs are three backticks, one on a line at most (' + nTab + ' messages); it keeps a block of four whole, with the line of three inside it, and reads a block on one line; a text with no block gives null',
+        !differ.length && nTab > 5000 && four === 'const a = 1;\n' + f3 + '\nconst b = 2;\n\nls -la' && only('no block here') === null && only('') === null && only(null) === null, differ.length + ' differ, the first: ' + JSON.stringify(differ.slice(0, 3)) + ' ' + JSON.stringify(four)); }
+    // T-0748 (3): a text without its code (a request's email). Where no run is longer than three backticks that is what the email's own pattern gave
+    // until now; a block of four is left out whole, and a run that is never closed still takes the rest with it.
+    { const without = typeof MD.withoutCode === 'function' ? MD.withoutCode : () => 'this renderer has no withoutCode';
+      const mail = raw => raw.replace(new RegExp(f3 + '[\\s\\S]*?(' + f3 + '|$)', 'g'), '<>');   // the pattern that stood in server.js
+      const differ = []; let nMail = 0;
+      for (const s of msgs) if (!longer.test(s)) { nMail++; if (without(s, '<>') !== mail(s)) differ.push(s); }
+      const four = without('Done.\n' + f4 + 'diff\n+ one\n' + f3 + '\n+ two\n' + f4 + '\nAfter it.', '<>'), open = without('Before ' + f4 + ' and the rest', '<>'), money = without('a ' + f3 + 'x' + f3 + ' b', '$&');
+      check('T-0748: a text without its code gives what the email\'s own pattern gave where no run is longer than three backticks (' + nMail + ' messages); a block of four with a line of three inside is left out whole and the words after it stay; a run that is never closed takes the rest with it; the word put in is taken as it is',
+        !differ.length && nMail > 7000 && four === 'Done.\n<>\nAfter it.' && open === 'Before <>' && money === 'a $& b', differ.length + ' differ, the first: ' + JSON.stringify(differ.slice(0, 3)) + ' ' + JSON.stringify([four, open, money])); }
+  }
   check('language aliases normalise', MD.normLang('JavaScript') === 'js' && MD.normLang('yml') === 'yaml' && MD.normLang('patch') === 'diff');
   const guesses = { 'diff --git a/x b/x\n@@ -1 +1 @@': 'diff', '{"a": [1, 2]}': 'json', '<div class="x">hi</div>': 'html', '#!/bin/bash\necho hi': 'bash', 'SELECT a FROM b WHERE c = 1': 'sql', 'package main\nfunc main() {}': 'go', 'fn main() {\n let mut x = 1;\n}': 'rust', 'def f(x):\n    return x': 'python', 'const x = () => 1': 'js', 'a: 1\nb: two': 'yaml', '.x { color: red; }': 'css', 'just some words': 'text' };
   for (const [code, lang] of Object.entries(guesses)) check(`detectLang → ${lang}`, MD.detectLang(code) === lang, `got ${MD.detectLang(code)} for ${JSON.stringify(code)}`);

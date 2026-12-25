@@ -1580,6 +1580,7 @@ check("3.41.0 (T-0383): the regular ping carries this computer's name, cut to 60
 H651 = "t0651-host-" + str(os.getpid())
 def texts651(mod):
     real, im, out = mod.socket.gethostname, mod.installer_made, []
+    had679 = os.environ.pop("CHAMBER_INSTALL", None)                # T-0679: the helper sets CHAMBER_INSTALL itself for two of its texts, so it starts without it, whatever its caller left there
     mod.socket.gethostname = lambda: H651
     try:
         for inst in (True, False):
@@ -1588,13 +1589,22 @@ def texts651(mod):
         try: out += [mod.signin_help("Not logged in. Please run /login"), mod.codex_signin_help()]
         finally: del os.environ["CHAMBER_INSTALL"]
         out += [mod.codex_signin_help(), mod.codex_blocked_text()]
-    finally: mod.socket.gethostname, mod.installer_made = real, im
+    finally:
+        mod.socket.gethostname, mod.installer_made = real, im
+        if had679 is not None: os.environ["CHAMBER_INSTALL"] = had679   # T-0679: and it puts back what it found
     return out
 t651 = {k: texts651(load("claude", extra=e)) for k, e in (("default", {}), ("off", {"CHAMBER_MACHINE_NAME": "off"}), ("set", {"CHAMBER_MACHINE_NAME": "the shop till"}))}
 check("3.48.1 (T-0651): the sign-in help and Codex's lock-down note name the computer as the ping does: the hostname by default, the chosen name instead of it, and no name with CHAMBER_MACHINE_NAME=off (six texts each)",
       all(len(v) == 6 and all(isinstance(t, str) and t for t in v) for v in t651.values())
       and all("(" + H651 + ")" in t for t in t651["default"]) and all(H651 not in t and "the shop till" not in t for t in t651["off"])
       and all("(the shop till)" in t and H651 not in t for t in t651["set"]), json.dumps(t651)[:900])
+# T-0679: the helper must not lean on its caller. load() takes every CHAMBER_ setting out, so a setting of the account that runs
+# this suite never reaches the helper; one handed to load() does. With CHAMBER_INSTALL=laptop there when the helper starts, the
+# helper of before gave the laptop text three times (four different texts of six) and left the setting removed.
+lap679 = texts651(load("claude", extra={"CHAMBER_INSTALL": "laptop"})); kept679 = os.environ.pop("CHAMBER_INSTALL", None)   # read and taken out again: the rest of the suite runs without it, as before
+check("3.48.1 (T-0679): the six help texts are six different ones in every run; with CHAMBER_INSTALL=laptop set when the helper starts it gives the same six as the default run and leaves the setting as it found it",
+      all(len(set(v)) == 6 for v in t651.values()) and lap679 == t651["default"] and kept679 == "laptop",
+      json.dumps([[len(set(v)) for v in t651.values()], len(set(lap679)), lap679 == t651["default"], kept679]))
 dev651 = {k: load("claude", extra=e).ASK_DEVICE for k, e in (("default", {}), ("off", {"CHAMBER_MACHINE_NAME": "off"}), ("set", {"CHAMBER_MACHINE_NAME": "the shop till"}), ("own", {"CHAMBER_MACHINE_NAME": "off", "CHAMBER_ASK_DEVICE": "demo-box"}))}
 check("3.48.1 (T-0651): the phone assistant's own name is CHAMBER_ASK_DEVICE when set, else the name the ping sends (the hostname by default, the chosen name), else \"this machine\" with CHAMBER_MACHINE_NAME=off",
       dev651 == {"default": _socket.gethostname()[:60], "off": "this machine", "set": "the shop till", "own": "demo-box"}, dev651)

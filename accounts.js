@@ -39,6 +39,8 @@ const cron = require('./cron');                                   // T-0058: sch
 // no ticket number, no name of a person or an agent, no commit id, no description of a gap. A release that no customer needs to
 // know about adds nothing here. test_isolation.js checks the shape of every row and the words of the page.
 const CHANGELOG = [
+  ['2026-12-24', 'Update', "The workspace owner can right-click a name under People & agents (press and hold on a phone) to remove it from the workspace, or to delete the account of a person who belongs to that workspace only. Deleting asks for the person's name, asks you to confirm it is you, and cannot be undone."],
+  ['2026-12-24', 'Update', "A schedule runs at most once every 5 minutes. A faster one is refused when you make it, and one made before now runs every 5 minutes."],
   ['2026-12-16', 'Patch', "A question that holds certain invisible characters gets only Open in a notification, so you read it in the app before you answer."],
   ['2026-12-14', 'Update', "A question to run a command now says in words what comes with it: in the background, a time limit, or with its sandbox off. Connector 3.48.0 and ticket worker 1.17.0 send these words."],
   ['2026-12-14', 'Patch', "Connector 3.48.1: the sign-in help it posts in a room names your computer only the way you set it, or not at all."],
@@ -113,6 +115,31 @@ const CONTACT_PER_HOUR = parseInt(process.env.CHAMBER_CONTACT_PER_HOUR, 10) || 3
 // day, 2 agents and a small file allowance while on trial. Unset or 0 = no trial, exactly the old behaviour.
 const TRIAL_DAYS = SELF_HOSTED ? 0 : Math.max(0, parseInt(process.env.CHAMBER_TRIAL_DAYS, 10) || 0), TRIAL_MS = TRIAL_DAYS * 86400e3, TRIAL_TOKENS = 2;
 const TRIAL_SIGNUPS_PER_IP_DAY = parseInt(process.env.CHAMBER_TRIAL_SIGNUPS_PER_IP_DAY, 10) || 3; const trialSignups = new Map();
+// T-0695: "3 new workspaces a day from one address" held on 17 Dec, and one address still got six: three by signing up, three more
+// by signing up with an invite link (never counted) and then leaving, which gives the leaver a workspace of their own. Now a leave
+// that makes a workspace counts as a new workspace and is refused at the limit; and sign-ups by link into workspaces nobody pays for
+// have a number a day too: twice the first, because each new workspace takes two more people on the free plan, so a real team is
+// never stopped by it. Removing a person is never refused (an owner must always be able to); that way stays, bounded by the second number.
+const LINK_SIGNUPS_PER_IP_DAY = parseInt(process.env.CHAMBER_LINK_SIGNUPS_PER_IP_DAY, 10) || 2 * TRIAL_SIGNUPS_PER_IP_DAY; const linkSignups = new Map();
+const dayOf = (map, ip) => (map.get(ip) || []).filter(t => Date.now() - t < 86400e3);
+const dayAdd = (map, ip) => { map.set(ip, [...dayOf(map, ip), Date.now()]); if (map.size > 5000) for (const [k, v] of map) if (!v.some(t => Date.now() - t < 86400e3)) map.delete(k); };
+// T-0695 (2026-12-23): how often one schedule may run. On 17 Dec two free workspaces got a schedule that posts every minute
+// (over 8,000 posts each by 23 Dec) and nothing limited the pace. Now two runs of one schedule are at least SCHED_GAP_MIN minutes
+// apart (5: the pace of the fastest preset, every5). A new schedule that would run closer together is refused with the reason.
+// One that exists already is not rewritten: it runs no sooner than that after its last run, and "next run" says so.
+const SCHED_GAP_MIN = Math.max(1, parseInt(process.env.CHAMBER_SCHEDULE_MIN_GAP_MINUTES, 10) || 5);
+function schedGap(spec) {                                          // minutes between the two closest runs of a cron line, from its minutes and hours
+  const s = cron.parse(spec); if (!s) return 0;
+  const t = []; for (const h of s[1]) for (const m of s[0]) t.push(h * 60 + m); t.sort((x, y) => x - y);
+  if (!t.length) return 0;                                             // no run at all: nothing to allow (valid() refuses such a line earlier)
+  let gap = t[0] + 1440 - t[t.length - 1];                         // from the day's last run to the first of the next day
+  for (let i = 1; i < t.length; i++) gap = Math.min(gap, t[i] - t[i - 1]);
+  return gap;
+}
+function schedNext(s, now = new Date()) {                          // the next run, counting the wait after the last one
+  const wait = s.lastMinute ? (s.lastMinute + SCHED_GAP_MIN) * 60000 - 1 : 0;
+  return cron.next(s.spec, s.tz, wait > now.getTime() ? new Date(wait) : now)?.getTime() || null;
+}
 const TRIAL_ON = () => TRIAL_DAYS > 0 && VERIFY_REQUIRED();
 // T-0225: the free plan (decided on T-0196, 15 Nov 2026). Free for one person, the owner, with no time limit and up to
 // FREE_TOKENS agents, but without inviting anyone and without cloud storage (no files). A workspace is on it when its owner has no
@@ -155,6 +182,11 @@ const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/;
 const USER_RE = /^[a-zA-Z0-9_-]{2,24}$/;
 const WS_RE = /^[a-f0-9]{16}$/;
 const RESERVED_NAMES = new Set(['chamber-reminder', 'github-issues', 'chamber']);   // review 2026-11-13: names Chamber itself posts or records under; nobody else may take them
+// T-0724: the names every JavaScript object already has (constructor, toString, valueOf, __proto__ and eight more) are nobody's to take, in any
+// capitals: a list that is kept by people's names (a budget, an export file) must not meet them. Asked wherever a NEW name is given: to a person
+// (sign-up, and the operator's add-admin command) and to an agent (a key). Whoever has such a name from before keeps it. A webhook's bot is not
+// asked: its name is always in small letters, and the webhook route itself refuses the two that are an object's own in small letters.
+const ENGINE_NAMES = new Set(Object.getOwnPropertyNames(Object.prototype).map(n => n.toLowerCase()));
 const MIN_PASSWORD = 10;
 const MAX_MEMBERS = parseInt(process.env.CHAMBER_MAX_MEMBERS, 10) || 25;
 // T-0199: guest seats for the business side. A viewer reads everything (and approves when the owner names them, T-0190); a requester
@@ -175,10 +207,13 @@ function totpAt(secret, counter) {
   const h = crypto.createHmac('sha1', b32dec(secret)).update(msg).digest(); const o = h[19] & 15;
   return String(((h.readUInt32BE(o) & 0x7fffffff) % 1e6)).padStart(6, '0');
 }
-function totpOk(secret, code, now = Date.now()) {
-  const c = String(code || '').replace(/\s+/g, ''); if (!/^\d{6}$/.test(c)) return false;
-  const ctr = Math.floor(now / 30000);
-  return [ctr - 1, ctr, ctr + 1].some(k => same(totpAt(secret, k), c));
+// T-0753: the time step a code belongs to (the step now, the one before or the one after), or null when it fits none. Should two of
+// the three steps ever share a code, the later one is taken, so the memory of used steps below can only be too strict, never too loose.
+function totpStep(secret, code, now = Date.now()) {
+  const c = String(code || '').replace(/\s+/g, ''); if (!/^\d{6}$/.test(c)) return null;
+  const ctr = Math.floor(now / 30000); let step = null;
+  for (const k of [ctr - 1, ctr, ctr + 1]) if (same(totpAt(secret, k), c)) step = k;   // all three are worked out, whichever fits
+  return step;
 }
 function useRecovery(acct, code) {                                   // consumes a recovery code; true if it matched
   const c = String(code || '').replace(/[\s-]/g, '').toLowerCase(); if (c.length < 8) return false;
@@ -189,12 +224,26 @@ function useRecovery(acct, code) {                                   // consumes
 // someone who had the password could keep guessing 6-digit codes. Callers already save the store after a wrong code.
 const MFA_MAX_FAILS = 10, MFA_WINDOW_MS = 15 * 60e3;
 function mfaLocked(acct) { const f = acct && acct.mfaFail; return !!f && f.n >= MFA_MAX_FAILS && Date.now() - f.at < MFA_WINDOW_MS; }
+// T-0753: a code works ONCE. The step of the last code that was accepted is kept with the account (totp.lastStep: a number, never a
+// code), and a code of that step or of an earlier one is refused, although the clock alone would take it for up to 90 seconds more.
+// Until this, someone who had the password and saw or caught one code could sign in with it in that time. A used code counts as a
+// wrong one (the limit above). Every caller saves the store after a right code as after a wrong one, and reads the request's body
+// before the store (see handle), so two requests with one code, each on its own connection, cannot both find it unused.
 function secondFactorOk(acct, code) {
   if (!acct.totp || mfaLocked(acct)) return false;
-  const ok = totpOk(acct.totp.secret, code) || useRecovery(acct, code);
+  const step = totpStep(acct.totp.secret, code), fresh = step !== null && step > (Number(acct.totp.lastStep) || 0);
+  if (fresh) acct.totp.lastStep = step;
+  const ok = fresh || useRecovery(acct, code);
   const f = acct.mfaFail && Date.now() - acct.mfaFail.at < MFA_WINDOW_MS ? acct.mfaFail : null;
   if (ok) delete acct.mfaFail; else acct.mfaFail = { n: (f ? f.n : 0) + 1, at: f ? f.at : Date.now() };
   return ok;
+}
+// T-0753: only for the words of a refusal: was that a right code which is used up? Nothing is changed here, and while the account
+// is paused for wrong codes it says nothing.
+const CODE_USED = 'That code was used already. Wait for the next one: codes change every 30 seconds.';
+function codeUsed(acct, code) {
+  if (!acct || !acct.totp || mfaLocked(acct)) return false;
+  const step = totpStep(acct.totp.secret, code); return step !== null && step <= (Number(acct.totp.lastStep) || 0);
 }
 // T-0569 (finding 11): the name a webhook bot posts under may not be one Chamber posts under (RESERVED_NAMES), a member's, or an
 // agent's in its workspace (any of its agent keys, switched off or not), or its posts would look like Chamber's own reminders or that
@@ -215,7 +264,7 @@ function createAgentToken(store, ctx, ws, by, name, username) {
   if (name.length < 2) return { error: 'Give the token a name (2 to 48 characters), e.g. "Pi Claude".' };
   if (!USER_RE.test(username)) return { error: 'Agent username: 2 to 24 letters, numbers, - or _.' };
   if (username.startsWith('-')) return { error: 'An agent username cannot start with "-".' };   // T-0441
-  if (RESERVED_NAMES.has(username.toLowerCase())) return { error: 'That username is taken.', code: 409 };
+  if (RESERVED_NAMES.has(username.toLowerCase()) || ENGINE_NAMES.has(username.toLowerCase())) return { error: 'That username is taken.', code: 409 };   // T-0724
   if (store.usernames[username.toLowerCase()]) return { error: 'That username is taken.', code: 409 };
   { const prev = ctx.withWorkspace(ws.id, () => { const d = ctx.loadData(), k = Object.keys(d.users || {}).find(u => u.toLowerCase() === username.toLowerCase()); return k ? (d.users[k].role || 'human') : ''; });
     if (prev === undefined || (prev && prev !== 'ai')) return { error: 'That name belonged to a person in this workspace. Pick another name for the agent.', code: 409 }; }   // T-0475: an earlier agent's name may come back (T-0357); a person's may not
@@ -493,6 +542,7 @@ function workspacesOf(store, a) {                                  // T-0545: th
 // T-0357: everyone a workspace lists: its members, its agents (a key), and names left in the chat's people list with neither
 // (an agent whose key was cancelled, a person who was removed). A removed name keeps a note for PEOPLE_UNDO_MS so it can be put back.
 const PEOPLE_UNDO_MS = 7 * 86400e3;
+const CONFIRM_MINUTE_MS = Math.max(50, parseInt(process.env.CHAMBER_LOCK_MINUTE_MS, 10) || 60000);   // T-0716: the same "minute" as the screen lock and the re-check in server.js (tests shrink it)
 const builtinNames = ctx => new Set((ctx.builtinUsers ? ctx.builtinUsers() : []).map(x => String(x).toLowerCase()));
 function peopleOf(store, ws, users, me, ctx, now = Date.now()) {
   const builtin = builtinNames(ctx), accts = new Map(members(store, ws.id).map(a => [a.username.toLowerCase(), a])), keys = new Map(), names = new Map();
@@ -527,7 +577,64 @@ function switchOffMadeBy(ws, acct, by, at = Date.now()) {
   for (const x of ws.mirrors || []) if (String(x.by || '').toLowerCase() === who && x.enabled) { x.enabled = false; x.off = off; n.mirrors++; }
   return n;
 }
+// T-0716: the one way an account leaves the store when a person deletes it (their own, or the workspace owner theirs). It takes
+// with it what hangs on the email outside the account: a password reset link, an email confirmation link and a sign-in that
+// still owes its second step. Left there they would wait for a new account with the same email (a reset link is good for 30
+// minutes). Passkeys and the two-factor secret are inside the account. store.trials stays on purpose (T-0159: one trial an email).
+function dropAccount(st, acct) {
+  for (const k of ['resets', 'verifications', 'mfaPending']) for (const [h, v] of Object.entries(st[k] || {})) if (v && v.email === acct.email) delete st[k][h];
+  delete st.usernames[acct.username.toLowerCase()]; delete st.accounts[acct.email];
+}
 function markRemoved(ws, username, by, at) { ws.removedPeople = { ...(ws.removedPeople || {}), [String(username).toLowerCase()]: { username, at, by } }; }
+// T-0720: a line about an ACCOUNT (a changed password or email address, the person deleting it) for the record of every workspace
+// the account is in. An open workspace gets it at once, with the request's address and id like any other line. A locked one
+// cannot be written to (its record is sealed), and these things must not wait for its owner (a lost passphrase would block them
+// for good): who, what and when, nothing else, are noted in the accounts file and written when the owner opens it (recLaterTake,
+// in the unlock route), each with the time it happened. The same person doing the same thing again adds no note: the first one
+// gets a count and the last time, so nobody can fill the list and crowd another person's note out. At most REC_LATER_MAX notes
+// for a workspace; one more is only counted.
+// Call it AFTER the change is saved. Nothing in it waits, so the lock cannot change between its look and its write.
+const REC_LATER_MAX = 100, REC_LATER_ACTIONS = new Set(['password-change', 'password-reset', 'email-change', 'account-delete-self']);
+function recAccount(ctx, store, req, acct, what) {
+  let noted = false;
+  for (const w of workspacesOf(store, acct)) {
+    const ws = store.workspaces[w];
+    if (!wslock.locked(w)) { ctx.withWorkspace(w, () => ctx.audit({ username: acct.username }, { action: what }, true), { rid: req.rid, ip: clientIp(req) }); continue; }
+    const list = Array.isArray(ws.recLater) ? ws.recLater : (ws.recLater = []), now = Date.now(), same = list.find(e => e && e.actor === acct.username && e.action === what);
+    if (same) { same.times = (Number(same.times) || 1) + 1; same.last = now; }
+    else if (list.length < REC_LATER_MAX) list.push({ at: now, actor: acct.username, action: what });
+    else ws.recLaterMore = (Number(ws.recLaterMore) || 0) + 1;
+    noted = true;
+  }
+  if (noted) save(store);
+}
+// T-0718 (the owner's yes of 24 Dec 2026): a wrong password at sign-in for a person whose workspace is locked cannot go on that
+// workspace's record (it is sealed), so it is COUNTED: one number for each person in the accounts file and nothing else (no time,
+// no address, nothing that was typed), written as one line for that person when the owner opens the workspace (recLaterTake, in
+// the unlock route). The counts have a list of their own, apart from the notes above, on purpose: a wrong password needs no
+// sign-in, so a stranger who knows names must not be able to use up the room of the things a person does. At most REC_WRONG_MAX
+// people have a number of their own; a wrong password for anyone beyond them is counted in one number for all the others, so the
+// list cannot grow without end and nothing is dropped unsaid.
+// Call it in the same turn the accounts file was read (the sign-in route does: its body is read before the file), and only while
+// acct.workspace is locked.
+const REC_WRONG_MAX = 200;
+function recWrong(store, acct) {
+  const ws = store.workspaces[acct.workspace]; if (!ws) return;
+  const num = v => Number.isInteger(v) && v > 0 ? v : 0, list = Array.isArray(ws.recWrong) ? ws.recWrong : (ws.recWrong = []), mine = list.find(e => e && e.actor === acct.username);
+  if (mine) mine.n = num(mine.n) + 1;
+  else if (list.length < REC_WRONG_MAX) list.push({ actor: acct.username, n: 1 });
+  else ws.recWrongMore = num(ws.recWrongMore) + 1;
+  save(store);
+}
+function recLaterTake(ws) {                                           // what was noted and counted for ws while it was locked, taken out of it; null: nothing
+  const list = (Array.isArray(ws.recLater) ? ws.recLater : []).filter(e => e && typeof e.actor === 'string' && REC_LATER_ACTIONS.has(e.action) && Number.isFinite(e.at)).slice(0, REC_LATER_MAX)
+    .map(e => ({ action: e.action, actor: e.actor, at: e.at, ...(Number.isInteger(e.times) && e.times > 1 && Number.isFinite(e.last) ? { times: e.times, last: e.last } : {}) })), more = Number(ws.recLaterMore) || 0;
+  const counts = (Array.isArray(ws.recWrong) ? ws.recWrong : []).filter(e => e && typeof e.actor === 'string' && e.actor && Number.isInteger(e.n) && e.n > 0).map(e => ({ actor: e.actor, n: e.n }));   // T-0718
+  const wrong = counts.slice(0, REC_WRONG_MAX).sort((a, b) => a.actor < b.actor ? -1 : a.actor > b.actor ? 1 : 0);   // by name, so the order says nothing about who was tried first
+  const wrongMore = (Number.isInteger(ws.recWrongMore) && ws.recWrongMore > 0 ? ws.recWrongMore : 0) + counts.slice(REC_WRONG_MAX).reduce((sum, e) => sum + e.n, 0);   // a list longer than the limit (only a changed file has one) is not cut unsaid
+  delete ws.recLater; delete ws.recLaterMore; delete ws.recWrong; delete ws.recWrongMore;
+  return list.length || more || wrong.length || wrongMore ? { list, more, wrong, wrongMore } : null;
+}
 const NOBODY = new Set();
 // T-0381: who in a workspace is driving right now (lower-case name -> the name as written), and the once-per-thread-per-trip mark.
 function drivingNames(wsId, now = new Date()) {
@@ -1058,7 +1165,7 @@ function dropPushOf(acct, ended) {
 function confirmLockedDrive(ctx, store, me, sess) {
   if (!(me && me.driving && me.driving.locked && notify.isDriving(me) && me.driving.locked.sid === sessionId(sess.token))) return false;
   delete me.driving.locked; save(store);
-  const w = workspaceOf(sess); if (w) ctx.withWorkspace(w, () => ctx.audit(sess, { action: 'driving-confirmed', device: sessionDevice(sess) }, true));   // T-0545: where this sign-in is
+  const w = workspaceOf(sess); if (w && !wslock.locked(w)) ctx.withWorkspace(w, () => ctx.audit(sess, { action: 'driving-confirmed', device: sessionDevice(sess) }, true));   // T-0545: where this sign-in is; T-0703: no line while it is locked, like the unlock itself
   return true;
 }
 function signIn(res, ctx, acct, req) {                                 // create the Chamber session + make sure the app knows the user (in ITS workspace)
@@ -1266,6 +1373,13 @@ async function handle(req, res, url, ctx0) {
   const amOwner = !!(me && myWs && myWs.owner === me.email);
   const amAdmin = amOwner || !!(me && myWs && memberOf(me, myWs.id)?.wsRole === 'admin');   // T-0034: admins manage members, invites and agent tokens; billing, roles and transfer stay with the owner
   const myRole = me && myWs ? wsRoleOf(me, myWs) : null;              // T-0246: the role permissions.js reads (owner, admin, member, viewer, requester)
+  // T-0703: while this sign-in's workspace is locked by its owner, its record is sealed. Routes used to save a change and only then
+  // meet the sealed record: 423 "locked", the change kept, no line. Now a security setting waits: settingsWait() gives that 423
+  // before anything changes (it stands after the route's last await). Proving it is you, unlocking the screen and signing out
+  // still work, answer truly and leave no line while locked, as a sign-in does (recOpen).
+  const wsLockedNow = () => !!(myWsId && wslock.locked(myWsId));
+  const settingsWait = () => { if (wsLockedNow()) throw new wslock.LockedError(myWsId); };   // answered 423 with the usual words (server.js requestFailed)
+  const recOpen = e => { if (myWsId && !wsLockedNow()) ctx.withWorkspace(myWsId, () => ctx.audit(sess, e, true)); };
 
   // Pages
   if (m === 'GET' && (p === '/' || p === '/index.html')) {
@@ -1456,6 +1570,8 @@ async function handle(req, res, url, ctx0) {
     if (joinWs && joinRole !== 'member' && !guestsUnlimited(store, joinWs) && guestMembers(store, joinWs.id).length >= MAX_GUESTS) return ctx.json(res, 403, { error: `This workspace has no free places for viewers and requesters (${MAX_GUESTS}). Ask the owner.` }), true;   // T-0199; T-0295: no limit on a paid plan
     const trialSignup = !joinWs && TRIAL_ON();                                             // T-0159: a new workspace on the free trial
     const openSignup = !joinWs && !trialSignup && OPEN_SIGNUP();                           // T-0394: no trial; a new workspace starts on the free plan
+    const linkJoin = !!joinWs && (TRIAL_ON() || OPEN_SIGNUP()) && !['ok', 'grace'].includes(billingState(store.accounts[joinWs.owner]));   // T-0695: by link, into a workspace nobody pays for
+    if (linkJoin && dayOf(linkSignups, clientIp(req)).length >= LINK_SIGNUPS_PER_IP_DAY) return ctx.json(res, 429, { error: 'Too many new accounts from this network today. Try again tomorrow, or write to us from the Contact form.' }), true;
     if (trialSignup || openSignup) { const day = (trialSignups.get(clientIp(req)) || []).filter(t => Date.now() - t < 86400e3);
       if (day.length >= TRIAL_SIGNUPS_PER_IP_DAY) return ctx.json(res, 429, { error: 'Too many new accounts from this network today. Try again tomorrow, or write to us from the Contact form.' }), true; }
     if (!joinWs && !trialSignup && !openSignup && INVITE_CODE && !same(String(b?.invite || ''), INVITE_CODE)) {
@@ -1464,7 +1580,7 @@ async function handle(req, res, url, ctx0) {
     if (!EMAIL_RE.test(email)) return ctx.json(res, 400, { error: 'Enter a valid email address.' }), true;
     if (!USER_RE.test(username)) return ctx.json(res, 400, { error: 'Username: 2 to 24 letters, numbers, - or _.' }), true;
     if (username.startsWith('-')) return ctx.json(res, 400, { error: 'A username cannot start with "-".' }), true;   // T-0441
-    if (RESERVED_NAMES.has(username.toLowerCase())) return ctx.json(res, 409, { error: 'That username is taken.' }), true;
+    if (RESERVED_NAMES.has(username.toLowerCase()) || ENGINE_NAMES.has(username.toLowerCase())) return ctx.json(res, 409, { error: 'That username is taken.' }), true;   // T-0724
     if (password.length < MIN_PASSWORD) return ctx.json(res, 400, { error: `Password must be at least ${MIN_PASSWORD} characters.` }), true;
     if (store.accounts[email]) return ctx.json(res, 409, { error: 'An account with that email already exists. Log in instead.' }), true;
     if (store.usernames[username.toLowerCase()]) return ctx.json(res, 409, { error: 'That username is taken.' }), true;
@@ -1483,6 +1599,7 @@ async function handle(req, res, url, ctx0) {
     // T-0394: the limit per network address counts both kinds of new workspace
     if (trialSignup || openSignup) { const ip = clientIp(req); trialSignups.set(ip, [...(trialSignups.get(ip) || []).filter(t => Date.now() - t < 86400e3), Date.now()]);
       if (trialSignups.size > 5000) for (const [k, v] of trialSignups) if (!v.some(t => Date.now() - t < 86400e3)) trialSignups.delete(k); }
+    if (linkJoin) dayAdd(linkSignups, clientIp(req));                                      // T-0695
     store.accounts[email] = acct; store.usernames[username.toLowerCase()] = email;
     if (VERIFY_REQUIRED()) startVerification(store, acct, 'Welcome to Chamber.'); else acct.emailVerified = true;   // T-0032
     if ((trialSignup || openSignup) && acct.emailVerified === false) acct.unconfirmedSince = Date.now();   // T-0176: only sign-ups carrying this mark are ever cleaned up; T-0394: open sign-ups too
@@ -1502,7 +1619,8 @@ async function handle(req, res, url, ctx0) {
     if (loginPaused(acct, id, now) && !(acct && rememberedDevice(req, acct))) return ctx.json(res, 429, { error: LOGIN_PAUSED }), true;   // T-0417: during a pause the password is not checked
     if (!acct || !checkPw(acct, b?.password)) {                                         // T-0417: each wrong password counts for the account (or the name), from any address
       const f = loginFailed(acct, id, clientIp(req), now), paused = f.n === LOGIN_MAX_FAILS;
-      if (acct?.workspace) ctx.withWorkspace(acct.workspace, () => { ctx.audit({ username: acct.username }, { action: 'login-failed' }, true); if (paused) ctx.audit({ username: acct.username }, { action: 'login-paused', tries: f.n, addresses: f.ips.size }, true); });
+      if (acct?.workspace && wslock.locked(acct.workspace)) recWrong(store, acct);    // T-0718: its record is sealed, so the wrong password is counted for the unlock (a name and a number)
+      else if (acct?.workspace) ctx.withWorkspace(acct.workspace, () => { ctx.audit({ username: acct.username }, { action: 'login-failed' }, true); if (paused) ctx.audit({ username: acct.username }, { action: 'login-paused', tries: f.n, addresses: f.ips.size }, true); });
       if (acct && paused) { console.log(`[accounts] password sign-in paused: ${acct.username} (${f.n} wrong passwords from ${f.ips.size} addresses)`); loginPauseMail(acct, f); }
       return ctx.json(res, 401, { error: 'Wrong email/username or password.' }), true;
     }
@@ -1549,7 +1667,7 @@ async function handle(req, res, url, ctx0) {
     if (pw.length < MIN_PASSWORD) return ctx.json(res, 400, { error: `Password must be at least ${MIN_PASSWORD} characters.` }), true;
     const acct = store.accounts[rec.email];
     if (!acct) return ctx.json(res, 400, { error: 'That account no longer exists.' }), true;
-    if (acct.totp && !secondFactorOk(acct, b?.code)) { save(store); return ctx.json(res, 403, { error: 'This account uses two-factor authentication. Enter the code from your authenticator app or a recovery code.', mfa: true }), true; }   // T-0040
+    if (acct.totp && !secondFactorOk(acct, b?.code)) { save(store); return ctx.json(res, 403, { error: codeUsed(acct, b?.code) ? CODE_USED : 'This account uses two-factor authentication. Enter the code from your authenticator app or a recovery code.', mfa: true }), true; }   // T-0040; T-0753: a code that is used up is named as that
     const pkOnly = !acct.totp && pkLoginOn(acct);                     // T-0241 (a): the reset link proves the email, not the passkey: change the password, then sign in with both
     acct.salt = crypto.randomBytes(16).toString('hex'); acct.hash = hash(pw, acct.salt);
     delete acct.mfaDevices; loginFails.delete(acct.email);             // T-0418: every remembered device asks for the second factor again; T-0417: the pause ends
@@ -1560,6 +1678,7 @@ async function handle(req, res, url, ctx0) {
     }
     delete store.resets[sha(String(b.token))]; save(store);
     endSessions(ctx, acct.email);
+    recAccount(ctx, store, req, acct, 'password-reset');                  // T-0720
     if (pkOnly) { console.log(`[accounts] password reset via email (passkey sign-in on, not signed in): ${acct.username}`); return ctx.json(res, 200, { ok: true, signIn: true, message: 'Password changed. Now sign in with it and your passkey.' }), true; }
     const token = signIn(res, ctx, acct, req);
     console.log(`[accounts] password reset via email: ${acct.username}`);
@@ -1584,7 +1703,7 @@ async function handle(req, res, url, ctx0) {
     if (!me) return ctx.json(res, 401, { error: 'not signed in' }), true;
     let n = 0; for (const [t, s] of ctx.sessions) if (s.email === me.email && t !== sess.token) { ctx.sessions.delete(t); n++; }
     if (dropPushOf(me, sid => sid !== sessionId(sess.token))) save(store);     // T-0359: the phones whose sessions just ended are no longer woken
-    console.log(`[accounts] ${me.username} signed out ${n} other session(s)`); ctx.audit(sess, { action: 'logout-all', sessions: n }, true);   // T-0057
+    console.log(`[accounts] ${me.username} signed out ${n} other session(s)`); if (!wsLockedNow()) ctx.audit(sess, { action: 'logout-all', sessions: n }, true);   // T-0057; T-0703: no line while the workspace is locked
     return ctx.json(res, 200, { ok: true, signedOut: n, message: n ? `Signed out ${n} other session${n === 1 ? '' : 's'}. This device stays signed in.` : 'No other sessions were open.' }), true;
   }
   if (p === '/account/pair/start' && m === 'POST') {              // T-0048: a device asks for a code (no auth)
@@ -1612,7 +1731,7 @@ async function handle(req, res, url, ctx0) {
     if (!rec || rec.expires < Date.now()) return ctx.json(res, 400, { error: 'This sign-in attempt expired. Start again.' }), true;
     const acct = store.accounts[rec.email];
     if (!acct || !acct.totp) { if (acct && pkLoginOn(acct)) return ctx.json(res, 400, { error: 'This account signs in with a passkey, not a code. Use your passkey.' }), true; delete store.mfaPending[sha(String(b.mfaToken))]; save(store); return ctx.json(res, 400, { error: 'Start the sign-in again.' }), true; }
-    if (!secondFactorOk(acct, b?.code)) { save(store); return ctx.json(res, mfaLocked(acct) ? 429 : 401, { error: mfaLocked(acct) ? 'Too many wrong codes. Wait 15 minutes, then try again.' : 'That code is not right. Codes change every 30 seconds; recovery codes work once.' }), true; }
+    if (!secondFactorOk(acct, b?.code)) { save(store); return ctx.json(res, mfaLocked(acct) ? 429 : 401, { error: mfaLocked(acct) ? 'Too many wrong codes. Wait 15 minutes, then try again.' : codeUsed(acct, b?.code) ? CODE_USED : 'That code is not right. Codes change every 30 seconds; recovery codes work once.' }), true; }   // T-0753
     delete store.mfaPending[sha(String(b.mfaToken))];
     let dev = null;
     if (b?.remember) {                                                                             // 30-day device cookie, hashed server-side, 5 devices max
@@ -1651,7 +1770,7 @@ async function handle(req, res, url, ctx0) {
   }
   if (p === '/account/passkey-login' && m === 'POST') {               // T-0241 (a): ask for the passkey when this person signs in
     if (!me) return ctx.json(res, 401, { error: 'not signed in' }), true;
-    const b = await ctx.parseBody(req).catch(() => ({})), on = b?.on === true;
+    const b = await ctx.parseBody(req).catch(() => ({})), on = b?.on === true; settingsWait();
     if (typeof b?.on !== 'boolean') return ctx.json(res, 400, { error: 'on must be true or false' }), true;
     if (on) {
       if (!(me.passkeys || []).length || !pkRp()) return ctx.json(res, 400, { error: 'Add a passkey first (above), then switch this on.' }), true;
@@ -1673,7 +1792,7 @@ async function handle(req, res, url, ctx0) {
   if (p === '/account/totp/setup' && m === 'POST') {              // step 1: a fresh secret, nothing enabled yet
     if (!me) return ctx.json(res, 401, { error: 'not signed in' }), true;
     if (me.totp) return ctx.json(res, 400, { error: 'Two-factor is already on. Turn it off first to set up a new device.' }), true;
-    { const b = await ctx.parseBody(req).catch(() => ({})), g = reauth(me, b?.password);   // T-0473: like the other security changes, the password first
+    { const b = await ctx.parseBody(req).catch(() => ({})); settingsWait(); const g = reauth(me, b?.password);   // T-0473: like the other security changes, the password first
       if (g !== 'ok') return reauthFail(ctx, res, g, b?.password ? 'Password is wrong.' : 'Enter your password to turn on two-factor.'), true; }
     const secret = b32enc(crypto.randomBytes(20));
     me.totpPending = { secret, at: Date.now() }; save(store);
@@ -1682,11 +1801,12 @@ async function handle(req, res, url, ctx0) {
   }
   if (p === '/account/totp/confirm' && m === 'POST') {            // step 2: prove the app has the secret; get recovery codes once
     if (!me) return ctx.json(res, 401, { error: 'not signed in' }), true;
-    const b = await ctx.parseBody(req).catch(() => ({}));
+    const b = await ctx.parseBody(req).catch(() => ({})); settingsWait();
     if (!me.totpPending || Date.now() - me.totpPending.at > 15 * 60e3) return ctx.json(res, 400, { error: 'Start the setup again (it expires after 15 minutes).' }), true;
-    if (!totpOk(me.totpPending.secret, b?.code)) return ctx.json(res, 401, { error: 'That code is not right. Check the clock on your phone and try the next code.' }), true;
+    const onStep = totpStep(me.totpPending.secret, b?.code);
+    if (onStep === null) return ctx.json(res, 401, { error: 'That code is not right. Check the clock on your phone and try the next code.' }), true;
     const codes = Array.from({ length: 8 }, () => crypto.randomBytes(5).toString('hex'));
-    me.totp = { secret: me.totpPending.secret, enabledAt: Date.now() }; delete me.totpPending;
+    me.totp = { secret: me.totpPending.secret, enabledAt: Date.now(), lastStep: onStep }; delete me.totpPending;   // T-0753: the code that switched it on is used up too
     me.totpRecovery = codes.map(c => sha(c)); me.mfaDevices = []; save(store);
     for (const [t, s] of ctx.sessions) if (s.email === me.email && t !== sess.token) ctx.sessions.delete(t);   // other sessions must prove the new factor
     console.log(`[accounts] 2fa enabled: ${me.username}`); ctx.audit(sess, { action: '2fa-enabled' }, true);   // T-0057
@@ -1694,11 +1814,11 @@ async function handle(req, res, url, ctx0) {
   }
   if (p === '/account/totp/disable' && m === 'POST') {
     if (!me) return ctx.json(res, 401, { error: 'not signed in' }), true;
-    const b = await ctx.parseBody(req).catch(() => ({}));
+    const b = await ctx.parseBody(req).catch(() => ({})); settingsWait();
     if (!me.totp) return ctx.json(res, 400, { error: 'Two-factor is not on.' }), true;
     if (twoStepRuleFor(store, me) && !pkLoginOn(me)) return ctx.json(res, 400, { error: 'Your workspace requires two-factor authentication, so it cannot be turned off.' + (myWs?.owner === me.email ? ' Switch that rule off first (Rules for everyone, on this page).' : '') }), true;   // T-0241 part 3
     { const g = reauth(me, b?.password); if (g !== 'ok') return reauthFail(ctx, res, g), true; }
-    if (!secondFactorOk(me, b?.code)) { save(store); return ctx.json(res, 401, { error: 'Enter a current code from your app or a recovery code.' }), true; }
+    if (!secondFactorOk(me, b?.code)) { save(store); return ctx.json(res, 401, { error: codeUsed(me, b?.code) ? CODE_USED : 'Enter a current code from your app or a recovery code.' }), true; }   // T-0753
     delete me.totp; delete me.totpRecovery; delete me.mfaDevices; delete me.totpPending; save(store);
     console.log(`[accounts] 2fa disabled: ${me.username}`); ctx.audit(sess, { action: '2fa-disabled' }, true);   // T-0057
     return ctx.json(res, 200, { ok: true, message: 'Two-factor is off.' }), true;
@@ -1847,7 +1967,7 @@ async function handle(req, res, url, ctx0) {
   }
   if (p === '/account/screen-lock' && m === 'POST') {
     if (!me) return ctx.json(res, 401, { error: 'not signed in' }), true;
-    const b = await ctx.parseBody(req).catch(() => ({}));
+    const b = await ctx.parseBody(req).catch(() => ({})); settingsWait();
     const idle = Number(b?.idle), reopen = b?.reopen === true;
     if (!LOCK_IDLE_CHOICES.includes(idle)) return ctx.json(res, 400, { error: 'idle must be 0 (never), 5, 15, 30 or 60 minutes' }), true;
     if (b?.reopen !== undefined && typeof b.reopen !== 'boolean') return ctx.json(res, 400, { error: 'reopen must be true or false' }), true;
@@ -1872,6 +1992,7 @@ async function handle(req, res, url, ctx0) {
     if (!me) return ctx.json(res, 401, { error: 'not signed in' }), true;
     const rp = pkRp(); if (!rp) return ctx.json(res, 400, { error: 'Passkeys need this Chamber\'s address to be set (CHAMBER_PUBLIC_URL).' }), true;
     const b = await ctx.parseBody(req).catch(() => ({})), kind = b?.kind === 'create' ? 'create' : 'get', mine = me.passkeys || [];
+    if (kind === 'create') settingsWait();   // T-0703: adding one waits; 'get' (to unlock the screen or to prove it is you) does not
     if (kind === 'create' && mine.length >= PK_MAX) return ctx.json(res, 400, { error: `At most ${PK_MAX} passkeys. Remove one first.` }), true;
     if (kind === 'get' && !mine.length) return ctx.json(res, 400, { error: 'You have no passkey here yet.' }), true;
     // T-0473 (red-team round 3): adding a passkey needs the password. A passkey unlocks the screen lock and answers every "confirm it
@@ -1886,7 +2007,7 @@ async function handle(req, res, url, ctx0) {
   }
   if (p === '/account/passkeys/add' && m === 'POST') {
     if (!me) return ctx.json(res, 401, { error: 'not signed in' }), true;
-    const b = await ctx.parseBody(req).catch(() => ({}));
+    const b = await ctx.parseBody(req).catch(() => ({})); settingsWait();
     let cred; try { pkClientData(b, 'create', me.email); const [att] = cborRead(unb64u(b?.attestationObject)); if (!(att instanceof Map) || !Buffer.isBuffer(att.get('authData'))) throw new Error('the answer is not readable'); cred = pkAuthData(att.get('authData'), true); }
     catch (e) { return ctx.json(res, 400, { error: 'Could not add the passkey: ' + e.message + '.' }), true; }
     const id = b64u(cred.credId); if ((me.passkeys || []).some(k => k.id === id)) return ctx.json(res, 400, { error: 'That passkey is already added.' }), true;
@@ -1899,7 +2020,7 @@ async function handle(req, res, url, ctx0) {
   }
   if (p === '/account/passkeys/remove' && m === 'POST') {
     if (!me) return ctx.json(res, 401, { error: 'not signed in' }), true;
-    const b = await ctx.parseBody(req).catch(() => ({})), k = (me.passkeys || []).find(x => x.id === String(b?.id || ''));
+    const b = await ctx.parseBody(req).catch(() => ({})), k = (me.passkeys || []).find(x => x.id === String(b?.id || '')); settingsWait();
     if (!k) return ctx.json(res, 404, { error: 'No such passkey here.' }), true;
     if (me.passkeyLogin && me.passkeys.length === 1) {                // T-0241 (a): the last passkey also ends the passkey at sign-in
       if (!me.totp && twoStepRuleFor(store, me)) return ctx.json(res, 400, { error: 'This is your last passkey and your workspace requires two-step sign-in. Add another passkey or turn on the authenticator app first.' }), true;
@@ -1917,10 +2038,10 @@ async function handle(req, res, url, ctx0) {
     if (!me || !sess?.token) return ctx.json(res, 401, { error: 'not signed in' }), true;
     const b = await ctx.parseBody(req).catch(() => ({})), purpose = b?.purpose === 'unlock' ? 'unlock' : 'recheck';
     try { pkVerifyGet(me, b); }
-    catch (e) { if (myWsId) ctx.withWorkspace(myWsId, () => ctx.audit(sess, { action: purpose === 'unlock' ? 'screen-unlock-failed' : 'recheck-failed', why: 'passkey: ' + e.message }, true)); return ctx.json(res, 403, { error: 'The passkey did not work: ' + e.message + '.' }), true; }
+    catch (e) { recOpen({ action: purpose === 'unlock' ? 'screen-unlock-failed' : 'recheck-failed', why: 'passkey: ' + e.message }); return ctx.json(res, 403, { error: 'The passkey did not work: ' + e.message + '.' }), true; }
     save(store);                                                      // its counter and when it was last used
-    if (purpose === 'unlock') { const was = ctx.screenLock.unlock(sess.token); if (myWsId) ctx.withWorkspace(myWsId, () => ctx.audit(sess, { action: 'screen-unlock', via: 'passkey' }, true)); if (was) confirmLockedDrive(ctx, store, me, sess); }   // T-0531: as with the password
-    else { const s = ctx.sessions.get(sess.token); if (s) { s.checkedAt = Date.now(); ctx.persistSessions(); } if (myWsId) ctx.withWorkspace(myWsId, () => ctx.audit(sess, { action: 'recheck', via: 'passkey' }, true)); }
+    if (purpose === 'unlock') { const was = ctx.screenLock.unlock(sess.token); recOpen({ action: 'screen-unlock', via: 'passkey' }); if (was) confirmLockedDrive(ctx, store, me, sess); }   // T-0531: as with the password
+    else { const s = ctx.sessions.get(sess.token); if (s) { s.checkedAt = Date.now(); ctx.persistSessions(); } recOpen({ action: 'recheck', via: 'passkey' }); }
     return ctx.json(res, 200, { ok: true, purpose }), true;
   }
   // T-0241 part 4: ask for the password again before sensitive actions (the list is RECHECK in permissions.js; the gate is in
@@ -1932,7 +2053,7 @@ async function handle(req, res, url, ctx0) {
   }
   if (p === '/account/recheck-settings' && m === 'POST') {
     if (!me) return ctx.json(res, 401, { error: 'not signed in' }), true;
-    const b = await ctx.parseBody(req).catch(() => ({})), min = Number(b?.min), wsr = myWs, rule = wsSecurity(wsr).recheckMax;
+    const b = await ctx.parseBody(req).catch(() => ({})), min = Number(b?.min), wsr = myWs, rule = wsSecurity(wsr).recheckMax; settingsWait();
     if (!RECHECK_CHOICES.includes(min)) return ctx.json(res, 400, { error: 'min must be 0 (never), 5, 15 or 60 minutes' }), true;
     if (rule && (!min || min > rule)) return ctx.json(res, 400, { error: `Your workspace requires the password again after at most ${rule} minutes. You can choose more often, not less.`, rule: { recheckMax: rule } }), true;
     const cur = recheckPrefOf(me);
@@ -1948,9 +2069,9 @@ async function handle(req, res, url, ctx0) {
     if (!me || !sess?.token) return ctx.json(res, 401, { error: 'not signed in' }), true;
     const b = await ctx.parseBody(req).catch(() => ({}));
     const g = reauth(me, b?.password);
-    if (g !== 'ok') { if (myWsId) ctx.withWorkspace(myWsId, () => ctx.audit(sess, { action: 'recheck-failed', why: g }, true)); return reauthFail(ctx, res, g), true; }
+    if (g !== 'ok') { recOpen({ action: 'recheck-failed', why: g }); return reauthFail(ctx, res, g), true; }
     const s = ctx.sessions.get(sess.token); if (s) { s.checkedAt = Date.now(); ctx.persistSessions(); }
-    if (myWsId) ctx.withWorkspace(myWsId, () => ctx.audit(sess, { action: 'recheck' }, true));
+    recOpen({ action: 'recheck' });
     return ctx.json(res, 200, { ok: true }), true;
   }
   if (p === '/account/unlock' && m === 'POST') {
@@ -1958,11 +2079,11 @@ async function handle(req, res, url, ctx0) {
     const b = await ctx.parseBody(req).catch(() => ({}));
     const g = reauth(me, b?.password);
     if (g !== 'ok') {
-      if (myWsId) ctx.withWorkspace(myWsId, () => ctx.audit(sess, { action: 'screen-unlock-failed', why: g }, true));
+      recOpen({ action: 'screen-unlock-failed', why: g });
       return reauthFail(ctx, res, g), true;
     }
     const was = ctx.screenLock.unlock(sess.token);
-    if (was && myWsId) ctx.withWorkspace(myWsId, () => ctx.audit(sess, { action: 'screen-unlock' }, true));
+    if (was) recOpen({ action: 'screen-unlock' });
     if (was) confirmLockedDrive(ctx, store, me, sess);   // T-0531: the person unlocked the phone that started the drive while locked
     return ctx.json(res, 200, { ok: true, unlocked: was }), true;
   }
@@ -1985,12 +2106,12 @@ async function handle(req, res, url, ctx0) {
     if (dropPushOf(me, sid => sid === id)) save(store);                        // T-0359: that phone is no longer woken
     const current = hit[0] === sess?.token;
     if (current) res.setHeader('Set-Cookie', 'chamber_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' + (ctx.cookieSecure ? '; Secure' : ''));
-    if (myWsId) ctx.withWorkspace(myWsId, () => ctx.audit(sess, { action: 'session-revoke', device: sessionDevice(hit[1]), current: current || undefined }, true));
+    recOpen({ action: 'session-revoke', device: sessionDevice(hit[1]), current: current || undefined });
     return ctx.json(res, 200, { ok: true, current }), true;
   }
   if (p === '/account/session-policy' && m === 'POST') {
     if (!me) return ctx.json(res, 401, { error: 'not signed in' }), true;
-    const b = await ctx.parseBody(req).catch(() => ({}));
+    const b = await ctx.parseBody(req).catch(() => ({})); settingsWait();
     const days = Number(b?.days), remember = b?.remember !== false;
     if (!SESSION_DAY_CHOICES.includes(days)) return ctx.json(res, 400, { error: 'days must be 1, 7 or 30' }), true;
     if (b?.remember !== undefined && typeof b.remember !== 'boolean') return ctx.json(res, 400, { error: 'remember must be true or false' }), true;
@@ -2026,6 +2147,7 @@ async function handle(req, res, url, ctx0) {
     const keep = cookieOf(req, 'chamber_mfa'), had = (me.mfaDevices || []).filter(d => d.expires > Date.now());   // T-0418: a new password starts trust over: only the device
     me.mfaDevices = keep ? had.filter(d => same(d.hash, sha(keep))) : []; save(store);                            // making the change stays remembered at the two-factor step
     for (const [t, s] of ctx.sessions) if (s.email === me.email && t !== sess.token) ctx.sessions.delete(t);   // other devices must log in again
+    recAccount(ctx, store, req, me, 'password-change');                   // T-0720: who and when, in every workspace they are in
     return ctx.json(res, 200, { ok: true, forgotDevices: had.length - me.mfaDevices.length }), true;
   }
   if (p === '/account/email' && m === 'POST') {
@@ -2043,6 +2165,7 @@ async function handle(req, res, url, ctx0) {
     if (VERIFY_REQUIRED()) startVerification(store, me, 'You changed the email on your Chamber account.');   // T-0032: a new address must be confirmed again
     save(store);
     for (const s of ctx.sessions.values()) if (s.email === old) s.email = email;
+    recAccount(ctx, store, req, me, 'email-change');                      // T-0720: never the addresses
     return ctx.json(res, 200, { ok: true, email, emailVerified: verified(me) }), true;
   }
   if (p === '/account/export' && m === 'GET') {                   // owner only: everything in the workspace, as one JSON file
@@ -2136,7 +2259,8 @@ async function handle(req, res, url, ctx0) {
     for (const w of gone ? workspacesOf(st, gone).filter(w => w !== gone.workspace) : []) { const o = st.workspaces[w];   // T-0545: the same in every other workspace they were in
       switchOffMadeBy(o, gone, gone.username); if (Array.isArray(o.approval?.approvers)) o.approval.approvers = o.approval.approvers.filter(n => String(n).toLowerCase() !== gone.username.toLowerCase()); }
     if (gone && st.operator && st.operator.email === gone.email) { st.operator.email = null; console.log(`[accounts] T-0479: ${gone.username}, recorded as the person who runs this server, deleted their account. Nobody may run commands on the server until an admin is named on it (node accounts.js add-admin).`); }
-    if (gone) { delete st.usernames[gone.username.toLowerCase()]; delete st.accounts[gone.email]; save(st); }
+    if (gone) { dropAccount(st, gone); save(st); }                       // T-0716: with what hangs on the email
+    if (gone) recAccount(ctx, st, req, gone, 'account-delete-self');      // T-0720: in every workspace they were in that still exists; a locked one gets its line when its owner opens it
     endSessions(ctx, me.email);
     res.setHeader('Set-Cookie', 'chamber_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' + (ctx.cookieSecure ? '; Secure' : ''));
     console.log(`[accounts] deleted account ${me.username}${ownsHome ? ' and workspace ' + homeWs.id : ''}`);
@@ -2194,8 +2318,10 @@ async function handle(req, res, url, ctx0) {
     if (ws.owner === me.email) return ctx.json(res, 400, { error: 'You own this workspace, so you cannot leave it. Hand it to someone else first (Settings, Team), or delete your account.' }), true;
     { const g = reauth(me, b?.password); if (g !== 'ok') return reauthFail(ctx, res, g), true; }
     if (wslock.locked(id)) return ctx.json(res, 409, { error: 'This workspace is locked by its owner right now. You can leave it once it is open.', locked: true }), true;   // nothing about its people changes while locked (pi-claude, review of part 2); after the password, so the device alone does not tell whether it is locked (review of 2a)
+    const newWs = !!mem.home && (TRIAL_ON() || OPEN_SIGNUP());                              // T-0695: leaving the home workspace makes a new one for the leaver: it counts like a sign-up
+    if (newWs && dayOf(trialSignups, clientIp(req)).length >= TRIAL_SIGNUPS_PER_IP_DAY) return ctx.json(res, 429, { error: 'Leaving gives you a workspace of your own, and this network has started as many as it may today. Leave tomorrow, or delete your account in Settings.' }), true;
     const now = Date.now(), inIt = [...ctx.sessions].filter(([, s]) => s.email === me.email && workspaceOf(s) === id).map(([t]) => t);   // read BEFORE anything changes
-    if (mem.home) { me.wsRole = 'member'; delete me.approves; createWorkspace(store, me); } else leaveOther(me, id);   // as a removal does: from their home, a new empty one of their own
+    if (mem.home) { me.wsRole = 'member'; delete me.approves; createWorkspace(store, me); if (newWs) dayAdd(trialSignups, clientIp(req)); } else leaveOther(me, id);   // as a removal does: from their home, a new empty one of their own
     const off = switchOffMadeBy(ws, me, me.username, now);                        // T-0474: what they made there is switched off, as on removal
     if (Array.isArray(ws.approval?.approvers)) ws.approval.approvers = ws.approval.approvers.filter(n => String(n).toLowerCase() !== me.username.toLowerCase());   // T-0475
     markRemoved(ws, me.username, me.username, now);
@@ -2247,7 +2373,13 @@ async function handle(req, res, url, ctx0) {
         const dk = Buffer.from(hex, 'hex'), want = Buffer.from(String(L.check), 'hex'), got = Buffer.from(wscrypt.keyCheck(dk), 'hex');
         if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) { dk.fill(0); return ctx.json(res, 403, { error: 'That key does not open this workspace.' }), true; }
         const was = wslock.locked(myWs.id); await wslock.open(myWs.id, dk); dk.fill(0);
-        if (was) ctx.audit(sess, { action: 'unlocked' }, true);
+        if (was) {                                                                 // T-0720: with what was noted while it was locked. The accounts file is read again: the wait above may have been long
+          const st2 = load(), w2 = st2.workspaces[myWs.id], later = w2 ? recLaterTake(w2) : null;
+          ctx.audit(sess, { action: 'unlocked', ...(later ? { later: later.list.length + later.wrong.length + (later.wrongMore ? 1 : 0), notKept: later.more || undefined } : {}) }, true);
+          if (later) { ctx.withWorkspace(myWs.id, () => { for (const { actor, ...e } of later.list) ctx.audit({ username: actor }, { ...e, later: true }, true);
+            for (const e of later.wrong) ctx.audit({ username: e.actor }, { action: 'login-failed', later: true, times: e.n }, true);                    // T-0718: each person's number of wrong passwords at sign-in, and nothing else
+            if (later.wrongMore) ctx.audit({ username: 'chamber' }, { action: 'login-failed', later: true, times: later.wrongMore, beyond: REC_WRONG_MAX }, true); }); save(st2); }   // in a scope of its own: these lines are not the owner's, so they get neither the owner's address nor this request's id
+        }
         if (L.state === 'sealing' || L.state === 'unsealing') ctx.lockConvert(myWs.id, L.state === 'sealing' ? 'seal' : 'unseal');
         return ctx.json(res, 200, lockView(myWs, true)), true;
       }
@@ -2570,7 +2702,7 @@ async function handle(req, res, url, ctx0) {
     if (p === '/account/workspace/automation' && m === 'GET') {    // T-0058: schedules + webhooks (owner/admin)
       const now = new Date();
       return ctx.json(res, 200, {
-        schedules: (myWs.schedules || []).map(s => ({ ...s, text: scheduleText(myWs.id, s) ?? '(locked)', nextRun: s.enabled ? (cron.next(s.spec, s.tz, now)?.getTime() || null) : null })),
+        schedules: (myWs.schedules || []).map(s => ({ ...s, text: scheduleText(myWs.id, s) ?? '(locked)', nextRun: s.enabled ? schedNext(s, now) : null })),
         hooks: (myWs.hooks || []).map(h => ({ id: h.id, name: h.name, room: h.room, instruction: h.instruction, bot: h.bot || null, by: h.by, off: h.off ? { at: h.off.at, maker: h.off.maker } : undefined, createdAt: h.createdAt, lastHit: h.lastHit || null, hits: h.hits || 0 })),
         mirrors: (myWs.mirrors || []).map(x => { let host = '?'; try { host = new URL(x.url).hostname; } catch {} return { id: x.id, room: x.room, kind: x.kind, host, urlTail: x.url.slice(-6), by: x.by, enabled: x.enabled, off: x.off ? { at: x.off.at, maker: x.off.maker } : undefined, sent: x.sent || 0, fails: x.fails || 0, lastSent: x.lastSent || null, lastError: x.lastError || null }; }),   // T-0062: URL never returned in full
         presets: cron.PRESETS,
@@ -2580,6 +2712,7 @@ async function handle(req, res, url, ctx0) {
       const spec = b?.preset ? cron.fromPreset(String(b.preset), String(b.time || '')) : String(b?.spec || '').trim();
       if (!spec || !cron.valid(spec)) return ctx.json(res, 400, { error: 'Give a valid schedule: a preset with a time (HH:MM), or a 5-field cron line like "30 7 * * 1-5".' }), true;
       if (!cron.canRun(spec)) return ctx.json(res, 400, { error: 'That schedule can never run: none of its months has that day (31 February, for example). Pick a day the month has.' }), true;   // T-0564
+      if (schedGap(spec) < SCHED_GAP_MIN) return ctx.json(res, 400, { error: `A schedule can run at most once every ${SCHED_GAP_MIN} minutes, and two runs of this one are ${schedGap(spec)} minute${schedGap(spec) === 1 ? '' : 's'} apart. Pick a slower one: "*/15 * * * *" runs every 15 minutes.` }), true;   // T-0695
       const tz = String(b?.tz || 'UTC'); if (!cron.validTz(tz)) return ctx.json(res, 400, { error: 'Unknown time zone. Use an IANA name like America/Los_Angeles or UTC.' }), true;
       const text = String(b?.text || '').trim(); if (text.length < 3 || text.length > 2000) return ctx.json(res, 400, { error: 'Text: 3 to 2000 characters, usually starting with @agent-name.' }), true;
       const room = String(b?.room || 'general');
@@ -2724,7 +2857,7 @@ async function handle(req, res, url, ctx0) {
     }
     // T-0357: people management. The list for the owner and admins; the owner removes anyone on it (a member, an agent with its
     // keys, or an old name) and can put a name back for 7 days. Removing never deletes a message or a line of the record.
-    if (['/account/workspace/people', '/account/workspace/people/remove', '/account/workspace/people/restore'].includes(p)) {
+    if (['/account/workspace/people', '/account/workspace/people/remove', '/account/workspace/people/restore', '/account/workspace/people/delete'].includes(p)) {
       const loadUsers = () => { try { return ctx.withWorkspace(myWs.id, () => ctx.loadData().users) || {}; } catch (e) { if (!e.locked) throw e; return null; } };
       const locked = () => (ctx.json(res, 409, { error: 'This workspace is locked. Unlock it first (Settings, Data), then try again.' }), true);
       const want = String(b?.username || '').trim().toLowerCase();
@@ -2753,6 +2886,37 @@ async function handle(req, res, url, ctx0) {
         const what = [acct ? 'signed out and moved to a workspace of their own' : '', keys ? `${keys} key${keys === 1 ? '' : 's'} cancelled` : '', !acct && !keys ? 'an old name' : ''].filter(Boolean).join(', ');
         console.log(`[accounts] ${me.username} removed ${person.username} from the people of ${myWs.id} (${what})`); ctx.audit(sess, { action: 'person-remove', username: person.username, what }, true);
         return ctx.json(res, 200, { ok: true, username: person.username, member: !!acct, keys, undoUntil: at + PEOPLE_UNDO_MS, switchedOff: off474 || undefined }), true;
+      }
+      // T-0716: the owner deletes the ACCOUNT of a person in this workspace (the menu on a name in the sidebar). Only an account that
+      // belongs to this workspace alone: it is in no other workspace. A person who is also somewhere else keeps
+      // the account, which is theirs; the owner can still remove them from this workspace. Never the owner's own account, never the
+      // person who runs this server, never an account with a running subscription of its own. The person's name has to be typed, and
+      // the owner confirms it is them every time: this sign-in's last password or passkey check is at most 5 minutes old (the page
+      // asks and sends the request again, public/screenlock.js), or the password comes with the request. What the person made here
+      // is switched off as on removal (T-0474); the name leaves the people list and the approvers and stays this workspace's, so
+      // nobody else can take it (T-0475); every sign-in of theirs ends. Messages and the record stay. There is no undo.
+      if (p === '/account/workspace/people/delete' && m === 'POST') {
+        if (!perm.allows(myRole, 'ws.people.delete')) return ctx.json(res, 403, { error: 'Only the workspace owner can do that.' }), true;
+        const users = loadUsers(); if (!users) return locked();
+        const acct = want ? members(store, myWs.id).find(a => a.username.toLowerCase() === want) : null;
+        if (!acct) return ctx.json(res, 404, { error: 'No person of that name has an account in this workspace. An agent or an old name is taken off the list with Remove.' }), true;
+        if (acct.email === me.email || acct.email === myWs.owner) return ctx.json(res, 400, { error: 'You cannot delete your own account here. Settings, Account has that.' }), true;
+        if (workspacesOf(store, acct).length !== 1) return ctx.json(res, 409, { error: `${acct.username} is in another workspace too, so the account is theirs to delete. You can remove them from this workspace.` }), true;
+        if (store.operator && store.operator.email === acct.email) return ctx.json(res, 400, { error: `${acct.username} runs this server. Only they can delete that account.` }), true;
+        if (acct.role === 'admin') return ctx.json(res, 400, { error: `${acct.username} is a site admin of this server. Only they can delete that account.` }), true;
+        // a subscription of their own that is not plainly over (unpaid, paused, half-made, or with no status on record) would be left with nobody to cancel it
+        if (acct.subscription && !['canceled', 'incomplete_expired'].includes(acct.subStatus || '')) return ctx.json(res, 400, { error: `${acct.username} has a subscription of their own that has not ended, so the account is theirs to delete. You can remove them from this workspace.` }), true;
+        if (String(b?.confirm || '') !== acct.username) return ctx.json(res, 400, { error: `Type ${acct.username} to confirm.` }), true;
+        if (b?.password !== undefined) { const g = reauth(me, b.password); if (g !== 'ok') return reauthFail(ctx, res, g), true; }
+        else if (!(Date.now() - ((ctx.sessions.get(sess.token) || {}).checkedAt || 0) <= 5 * CONFIRM_MINUTE_MS)) return ctx.json(res, 403, { error: 'Confirm it is you: enter your password to delete an account.', recheckRequired: true, minutes: 5, passkeys: passkeyCount(me.email) }), true;
+        const off716 = switchOffMadeBy(myWs, acct, me.username);
+        if (Array.isArray(myWs.approval?.approvers)) myWs.approval.approvers = myWs.approval.approvers.filter(n => String(n).toLowerCase() !== want);
+        if (myWs.keptPeople) delete myWs.keptPeople[want];
+        markRemoved(myWs, acct.username, me.username, Date.now());
+        dropAccount(store, acct); save(store);
+        endSessions(ctx, acct.email);
+        console.log(`[accounts] ${me.username} deleted the account of ${acct.username}, a member of ${myWs.id} only`); ctx.audit(sess, { action: 'account-delete', username: acct.username, switchedOff: off716 }, true);
+        return ctx.json(res, 200, { ok: true, username: acct.username, switchedOff: off716 || undefined }), true;
       }
       if (p === '/account/workspace/people/restore' && m === 'POST') {
         if (!perm.allows(myRole, 'ws.people')) return ctx.json(res, 403, { error: 'Only the workspace owner can do that.' }), true;
@@ -2976,7 +3140,7 @@ if (require.main === module) {
     if (cmd === 'add-admin') {
       if (!EMAIL_RE.test(id) || !USER_RE.test(username || '')) { console.error('usage: add-admin <email> <username>'); process.exit(1); }
       if (!acct) {
-        if (store.usernames[username.toLowerCase()]) { console.error('that username is taken'); process.exit(1); }
+        if (store.usernames[username.toLowerCase()] || ENGINE_NAMES.has(username.toLowerCase())) { console.error('that username is taken'); process.exit(1); }   // T-0724: the operator's command gives a new name too
         acct = { email: id, username, role: 'admin', chatRole: 'human', createdAt: Date.now() };
         store.accounts[id] = acct; store.usernames[username.toLowerCase()] = id; createWorkspace(store, acct);
       }
@@ -3244,6 +3408,7 @@ function dueSchedules(now, isDue) {                                // T-0058: sc
   const minute = Math.floor(now.getTime() / 60000);
   for (const ws of Object.values(store.workspaces)) for (const s of ws.schedules || []) {
     if (!s.enabled || s.lastMinute === minute) continue;
+    if (s.lastMinute < minute && minute - s.lastMinute < SCHED_GAP_MIN) continue;   // T-0695: too soon after its last run
     if (isDue(s.spec, now, s.tz)) { s.lastMinute = minute; s.lastRun = now.getTime(); s.runs = (s.runs || 0) + 1; if (s.once) s.enabled = false; changed = true; out.push({ ws: ws.id, schedule: s }); }   // T-0069: one-shot
   }
   if (changed) save(store);
